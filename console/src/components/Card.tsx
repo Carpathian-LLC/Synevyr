@@ -1,0 +1,80 @@
+import type { JSX, ParentProps } from "solid-js";
+import { Show } from "solid-js";
+
+import { Icon, type IconName } from "./Icon";
+
+export interface CardProps extends ParentProps {
+  title?: string;
+  detail?: string;
+  icon?: IconName;
+  actions?: JSX.Element;
+}
+
+export function Card(props: CardProps) {
+  return (
+    <section class="card">
+      <Show when={props.title !== undefined || props.actions !== undefined}>
+        <div class="card-header">
+          <div class="card-heading">
+            <Show when={props.icon}>{(name) => <Icon name={name()} />}</Show>
+            <div>
+              <h2 class="card-title">{props.title}</h2>
+              <Show when={props.detail}>
+                <p class="card-detail">{props.detail}</p>
+              </Show>
+            </div>
+          </div>
+          {props.actions}
+        </div>
+      </Show>
+      {props.children}
+    </section>
+  );
+}
+
+export function CardList(props: ParentProps) {
+  return <div class="card-list">{props.children}</div>;
+}
+
+export interface RowProps extends ParentProps {
+  lead?: JSX.Element;
+  title: string;
+  detail?: string;
+  trail?: JSX.Element;
+  onOpen?: () => void;
+}
+
+export function Row(props: RowProps) {
+  const body = (
+    <>
+      <Show when={props.lead}>
+        <div class="row-lead">{props.lead}</div>
+      </Show>
+      <div class="row-body">
+        <div class="row-title">{props.title}</div>
+        <Show when={props.detail}>
+          <div class="row-detail">{props.detail}</div>
+        </Show>
+        {props.children}
+      </div>
+    </>
+  );
+  return (
+    <div class="list-row">
+      <Show when={props.onOpen} fallback={<div class="row-main">{body}</div>}>
+        {(open) => (
+          <button type="button" class="row-main row-open" onClick={() => open()()}>
+            {body}
+          </button>
+        )}
+      </Show>
+      <Show when={props.trail}>
+        <div class="row-trail">{props.trail}</div>
+      </Show>
+    </div>
+  );
+}
+
+export function RowList(props: ParentProps) {
+  return <div class="row-list">{props.children}</div>;
+}

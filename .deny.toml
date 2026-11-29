@@ -1,0 +1,57 @@
+# cargo deny, run by `cargo xtask check`: licenses, security advisories, duplicate versions
+# and where crates come from.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Permissive licenses only. The LLVM exception only loosens Apache-2.0.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "ISC",
+    "BSD-3-Clause",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+# MPL-2.0's copyleft covers only the files of the crate that carries it, never Synevyr's own
+# code, so it's allowed crate by crate and a new MPL crate needs its own line: option-ext under
+# the home-folder lookup, and the CSS parsing crates under the desktop app's webview.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+]
+
+# Workspace crates carry the repository's own license and are never published.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+# A workspace crate names another by path, which has no version. Applies only to unpublished crates.
+allow-wildcard-paths = true
+skip = [
+    { crate = "syn@2.0.119", reason = "platform-only macro crates (zbus on Linux, jni on Android, tracing-attributes) still build on syn 2; the rest of the tree is on syn 3" },
+]
+# The desktop app's window toolkit pins its own versions of crates the rest of the workspace
+# also uses, per platform (GTK on Linux, JNI on Android). Duplicates inside it cost build time
+# and binary size only in the app, and Synevyr can't upgrade them on Tauri's behalf.
+skip-tree = [
+    { crate = "tauri@2.13.0", reason = "the app's window toolkit pins its own dependency versions" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

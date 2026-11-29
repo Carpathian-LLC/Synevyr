@@ -1,0 +1,154 @@
+//! Conformance: the handshake and the JSON-RPC errors every method shares.
+
+#![cfg(unix)]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test code may panic, because a panic is how a test fails (coding.md section 2)"
+)]
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use synevyr_protocol::methods::{AddProviderParams, Wire};
+use synevyr_protocol::{ErrorCode, Message, Response, message::Outcome};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+/// A reply far larger than any socket buffer, so a client that stops reading blocks the writes.
+const PIECES: usize = 64;
+const PIECE_BYTES: usize = 64 * 1024;
+/// Far longer than a clean stop takes; reached only when the daemon hangs.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+
+/// A connection that sends exact bytes, for messages the typed client would never send.
+struct Raw(BufReader<UnixStream>);
+
+impl Raw {
+    async fn open(daemon: &TestDaemon) -> Self {
+        Self(BufReader::new(UnixStream::connect(daemon.home().endpoint().unwrap()).await.unwrap()))
+    }
+
+    async fn exchange(&mut self, line: &str) -> Response {
+        self.0.get_mut().write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        self.0.read_line(&mut answer).await.unwrap();
+        match Message::parse(&answer).unwrap() {
+            Message::Response(response) => response,
+            other @ (Message::Request(_) | Message::Notification(_)) => {
+                panic!("expected a response, got {other:?}")
+            }
+        }
+    }
+
+    async fn negotiated(daemon: &TestDaemon) -> Self {
+        let mut raw = Self::open(daemon).await;
+        let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "protocol.version",
+                           "params": {"client": "raw/1", "versions": [{"major": 1, "minor": 0}]}});
+        assert!(matches!(raw.exchange(&hello.to_string()).await.outcome, Outcome::Result(_)));
+        raw
+    }
+}
+
+fn code(response: &Response) -> ErrorCode {
+    match &response.outcome {
+        Outcome::Error(error) => error.code,
+        Outcome::Result(value) => panic!("expected an error, got {value}"),
+    }
+}
+
+fn request(id: u64, method: &str, params: &Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+#[tokio::test]
+async fn protocol_version_agrees_and_reports_the_daemon_release() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let client = daemon.client().await.unwrap();
+    assert_eq!(client.version().version, synevyr_protocol::version::CURRENT);
+    assert_eq!(client.version().daemon, synevyr_daemon::VERSION);
+}
+
+#[tokio::test]
+async fn protocol_version_with_no_shared_major_is_refused_with_the_supported_list() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::open(&daemon).await;
+    let params = json!({"client": "old/0", "versions": [{"major": 0, "minor": 9}]});
+    let response = raw.exchange(&request(1, "protocol.version", &params)).await;
+    assert_eq!(code(&response), ErrorCode::VERSION_UNSUPPORTED);
+    let Outcome::Error(error) = response.outcome else { unreachable!() };
+    let supported = json!({"supported": synevyr_protocol::version::SUPPORTED});
+    assert_eq!(error.data, Some(supported));
+}
+
+#[tokio::test]
+async fn any_method_before_protocol_version_is_refused() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::open(&daemon).await;
+    let response = raw.exchange(&request(1, "daemon.status", &json!({}))).await;
+    assert_eq!(code(&response), ErrorCode::NOT_NEGOTIATED);
+    assert_eq!(response.id, Some(synevyr_protocol::RequestId::Number(1)));
+}
+
+#[tokio::test]
+async fn text_that_is_not_json_is_a_parse_error_with_no_id() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    let response = raw.exchange("this is not json").await;
+    assert_eq!(code(&response), ErrorCode::PARSE_ERROR);
+    assert_eq!(response.id, None);
+}
+
+#[tokio::test]
+async fn json_that_is_not_a_request_is_an_invalid_request() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    assert_eq!(code(&raw.exchange(r#"{"hello": "world"}"#).await), ErrorCode::INVALID_REQUEST);
+}
+
+#[tokio::test]
+async fn unknown_method_is_method_not_found() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    let response = raw.exchange(&request(2, "router.teleport", &json!({}))).await;
+    assert_eq!(code(&response), ErrorCode::METHOD_NOT_FOUND);
+}
+
+#[tokio::test]
+async fn wrong_params_are_invalid_params() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    let response = raw.exchange(&request(3, "session.complete", &json!({"messages": 5}))).await;
+    assert_eq!(code(&response), ErrorCode::INVALID_PARAMS);
+}
+
+#[tokio::test]
+async fn shutdown_with_a_client_that_stopped_reading_still_stops() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let pieces = vec!["x".repeat(PIECE_BYTES); PIECES];
+    let fake = FakeProvider::start(Wire::OpenAi, &["m"], Reply::Text(pieces)).await.unwrap();
+    let local = AddProviderParams {
+        catalog: "ollama".into(),
+        name: None,
+        base_url: Some(fake.base_url()),
+        api_key: None,
+    };
+    daemon.client().await.unwrap().add_provider(&local).await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    let ask = json!({"messages": [{"role": "user", "content": "hi"}]});
+    let line = format!("{}\n", request(1, "session.complete", &ask));
+    raw.0.get_mut().write_all(line.as_bytes()).await.unwrap();
+    let mut first_delta = String::new();
+    raw.0.read_line(&mut first_delta).await.unwrap();
+    let stopped = tokio::time::timeout(STOP_LIMIT, daemon.stop()).await;
+    assert!(stopped.is_ok(), "the daemon waited on a client that never reads");
+}
+
+#[tokio::test]
+async fn daemon_status_reports_version_and_provider_count() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let status = daemon.client().await.unwrap().status().await.unwrap();
+    assert_eq!(status.daemon, synevyr_daemon::VERSION);
+    assert_eq!(status.providers, 0);
+}

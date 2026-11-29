@@ -1,0 +1,35 @@
+# Build output
+/target/
+/console/dist/
+node_modules/
+# Schemas tauri-build writes for the desktop app on every build
+/crates/app/gen/
+
+# Test, coverage and mutation-testing output
+*.profraw
+lcov.info
+/mutants.out*/
+**/fuzz/artifacts/
+**/fuzz/corpus/
+**/fuzz/coverage/
+
+# Python bytecode from the hooks
+__pycache__/
+
+# Hook state and personal Claude Code settings, which belong to one machine
+/.claude/hooks/.state/
+/.claude/settings.local.json
+
+# Secrets never live in the repository: Synevyr keeps keys in the OS keychain
+.env
+.env.*
+*.pem
+*.key
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~

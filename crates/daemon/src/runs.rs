@@ -1,0 +1,123 @@
+//! `run.list`, `run.get`, `run.watch`, `run.approve` and `run.cancel`.
+
+use serde_json::Value;
+use synevyr_protocol::methods::{
+    self, ApproveRunParams, ListRunsParams, RunChangedParams, RunInfo, RunParams, RunsResult,
+    StepStatus,
+};
+use synevyr_protocol::{ErrorCode, RpcError};
+use tokio::sync::broadcast::{self, error::RecvError};
+
+use crate::context::{Call, cancelled, internal, result, send_notification};
+
+/// The most recent runs, newest first.
+///
+/// # Errors
+///
+/// Fails when the store can't be read.
+pub async fn list(call: &Call, params: ListRunsParams) -> Result<Value, RpcError> {
+    let runs = call.shared.store.runs(params.workflow).await?;
+    result(methods::RUN_LIST, &RunsResult { runs })
+}
+
+/// One run with every step, including what its running step has streamed so far.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number.
+pub async fn get(call: &Call, params: RunParams) -> Result<Value, RpcError> {
+    result(methods::RUN_GET, &load(call, params.run).await?)
+}
+
+/// Sends the run as `run.changed` now and on every change, and answers with it once it
+/// finishes or waits for approval.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number, or `CANCELLED`.
+pub async fn watch(call: &Call, params: RunParams) -> Result<Value, RpcError> {
+    let mut updates = call.shared.engine.subscribe();
+    loop {
+        let run = load(call, params.run).await?;
+        let note = RunChangedParams { request: call.id.clone(), run: run.clone() };
+        send_notification(&call.out, methods::RUN_CHANGED, &note);
+        if run.summary.status.is_resting() {
+            return result(methods::RUN_WATCH, &run);
+        }
+        next_change(call, &mut updates, params.run).await?;
+    }
+}
+
+/// Approves or rejects the step run `run` is waiting on, and answers once the run has moved
+/// on: past that step after an approval, finished after a rejection. A later approval step
+/// the run reaches doesn't hold the answer back.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND`, or `RUN_NOT_WAITING` when no step is waiting.
+pub async fn approve(call: &Call, params: ApproveRunParams) -> Result<Value, RpcError> {
+    let mut updates = call.shared.engine.subscribe();
+    load(call, params.run).await?;
+    let Some(position) = call.shared.engine.decide(params.run, params.approve) else {
+        let why = format!("Run {} isn't waiting for an approval.", params.run);
+        return Err(RpcError::new(ErrorCode::RUN_NOT_WAITING, why));
+    };
+    loop {
+        next_change(call, &mut updates, params.run).await?;
+        let run = load(call, params.run).await?;
+        let passed = run.steps.get(position).is_some_and(|step| step.status == StepStatus::Done);
+        if run.summary.finished_at.is_some() || (params.approve && passed) {
+            return result(methods::RUN_APPROVE, &run.summary);
+        }
+    }
+}
+
+/// Stops run `run`, and answers once it has recorded how it ended. A finished run is left
+/// as it is.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number.
+pub async fn cancel(call: &Call, params: RunParams) -> Result<Value, RpcError> {
+    let mut updates = call.shared.engine.subscribe();
+    let run = load(call, params.run).await?;
+    if run.summary.status.is_resting() && run.summary.finished_at.is_some() {
+        return result(methods::RUN_CANCEL, &run.summary);
+    }
+    if call.shared.engine.cancel(params.run) {
+        while load(call, params.run).await?.summary.finished_at.is_none() {
+            next_change(call, &mut updates, params.run).await?;
+        }
+    }
+    result(methods::RUN_CANCEL, &load(call, params.run).await?.summary)
+}
+
+async fn load(call: &Call, id: u64) -> Result<RunInfo, RpcError> {
+    let shared = &call.shared;
+    shared
+        .engine
+        .load_run(&shared.store, id)
+        .await?
+        .ok_or_else(|| RpcError::new(ErrorCode::RUN_NOT_FOUND, format!("There's no run {id}.")))
+}
+
+/// Waits until run `id` changes. A watcher that fell behind takes that as a change, since it
+/// reloads the run either way.
+async fn next_change(
+    call: &Call,
+    updates: &mut broadcast::Receiver<u64>,
+    id: u64,
+) -> Result<(), RpcError> {
+    loop {
+        let update = tokio::select! {
+            () = call.cancel.cancelled() => return Err(cancelled()),
+            update = updates.recv() => update,
+        };
+        match update {
+            Ok(run) if run == id => return Ok(()),
+            Ok(_) => {}
+            Err(RecvError::Lagged(_)) => return Ok(()),
+            Err(RecvError::Closed) => return Err(internal("The run engine stopped.")),
+        }
+    }
+}

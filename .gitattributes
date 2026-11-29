@@ -1,0 +1,3 @@
+# Every checkout writes LF, on Windows too, so rustfmt's Unix newline style and the generated
+# indexes match the files on disk on all six release targets.
+* text=auto eol=lf

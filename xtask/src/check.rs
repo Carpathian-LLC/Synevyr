@@ -1,0 +1,81 @@
+//! `cargo xtask check`: every gate a change must pass, in the order
+//! `Documentation/agent/standards/testing.md` section 5 lists them, stopping at the first failure.
+
+#[cfg(test)]
+mod tests;
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+use crate::{boundaries, console, docs, index, output};
+
+/// One gate, run as a cargo subcommand or inside this process.
+pub(crate) enum Gate {
+    /// The arguments passed to cargo.
+    Cargo(&'static [&'static str]),
+    /// A check this runner carries out itself.
+    InProcess(fn(&Path) -> Result<()>),
+}
+
+/// The gates, in order.
+pub(crate) const GATES: &[(&str, Gate)] = &[
+    // First, because the desktop app embeds the console's bundle when it compiles.
+    ("console", Gate::InProcess(console::verify)),
+    ("format", Gate::Cargo(&["fmt", "--all", "--check"])),
+    ("lints", Gate::Cargo(&["clippy", "--workspace", "--all-targets", "--", "--deny", "warnings"])),
+    ("tests", Gate::Cargo(&["test", "--workspace", "--quiet"])),
+    ("indexes", Gate::InProcess(index::verify)),
+    ("docs", Gate::InProcess(docs::verify)),
+    ("crate boundaries", Gate::InProcess(boundaries::verify)),
+    ("dependencies", Gate::Cargo(&["deny", "--log-level", "error", "check"])),
+];
+
+/// Runs every gate against the repository at `root`.
+///
+/// # Errors
+///
+/// Fails naming the first gate that fails. The gates after it don't run.
+pub(crate) fn run_all(root: &Path) -> Result<()> {
+    let cargo = std::env::var_os("CARGO")
+        .context("CARGO is not set. Run this as `cargo xtask check`, which sets it")?;
+    run_gates(GATES, |label, gate| {
+        output::line(&format!("==> {label}"));
+        match gate {
+            Gate::Cargo(args) => run_cargo(&cargo, root, args),
+            Gate::InProcess(check) => check(root),
+        }
+    })?;
+    output::line("All checks passed.");
+    Ok(())
+}
+
+/// Runs each gate through `run` in order, stopping at the first failure.
+///
+/// # Errors
+///
+/// Returns the first gate's error, naming the gate.
+pub(crate) fn run_gates<G>(
+    gates: &[(&str, G)],
+    mut run: impl FnMut(&str, &G) -> Result<()>,
+) -> Result<()> {
+    for (label, gate) in gates {
+        run(label, gate).with_context(|| format!("the {label} check failed"))?;
+    }
+    Ok(())
+}
+
+fn run_cargo(cargo: &OsStr, root: &Path, args: &[&str]) -> Result<()> {
+    let shown = args.join(" ");
+    let status = Command::new(cargo)
+        .args(args)
+        .current_dir(root)
+        .status()
+        .with_context(|| format!("could not start cargo {shown}"))?;
+    if !status.success() {
+        bail!("cargo {shown} exited with {status}");
+    }
+    Ok(())
+}

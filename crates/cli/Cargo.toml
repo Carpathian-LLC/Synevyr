@@ -1,0 +1,29 @@
+[package]
+name = "synevyr-cli"
+description = "The synevyr command: runs the daemon and talks to it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "synevyr"
+path = "src/main.rs"
+
+[dependencies]
+synevyr-client.workspace = true
+synevyr-daemon.workspace = true
+synevyr-protocol.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rpassword.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+synevyr-testkit.workspace = true
+assert_cmd.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

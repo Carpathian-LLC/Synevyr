@@ -1,0 +1,206 @@
+# Method index
+
+Every JSON-RPC method and notification the daemon speaks, with the types that carry it and the tutorial that teaches it. `cargo xtask index` generates this file from `CATALOG` in `crates/protocol/src/methods.rs` and the tutorials' `covers:` lists, so never edit it by hand: `cargo xtask check` fails when it doesn't match.
+
+Every method can also fail with `PARSE_ERROR` (-32700), `INVALID_REQUEST` (-32600), `METHOD_NOT_FOUND` (-32601), `INVALID_PARAMS` (-32602), `INTERNAL` (-32603).
+
+## `protocol.version`
+
+Agrees on a protocol version. Must be the first call on every connection.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `VersionParams`
+- Result: `VersionResult`
+- Errors: `VERSION_UNSUPPORTED` (1000)
+- Taught in: [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `daemon.status`
+
+Reports the daemon's version, uptime and configured providers.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `StatusResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `provider.catalog`
+
+Lists the AI platforms the daemon knows how to reach.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `CatalogResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `provider.add`
+
+Connects a provider: probes it, finds its models, stores its key in the keychain.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `AddProviderParams`
+- Result: `ProviderInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `UNKNOWN_CATALOG_ENTRY` (1103), `PROVIDER_EXISTS` (1104), `KEY_REQUIRED` (1107), `PROVIDER_FAILED` (1106), `CANCELLED` (1002)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `provider.list`
+
+Lists the configured providers.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `ProvidersResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `provider.remove`
+
+Disconnects a provider and deletes its key.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RemoveProviderParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `PROVIDER_NOT_FOUND` (1105)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `model.list`
+
+Lists every model the configured providers offer, asking each afresh.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `ModelsResult`
+- Errors: `NOT_NEGOTIATED` (1001), `CANCELLED` (1002)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `session.complete`
+
+Routes a conversation to a model and streams the reply as session.delta.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `CompleteParams`
+- Result: `CompleteResult`
+- Errors: `NOT_NEGOTIATED` (1001), `NO_PROVIDER` (1100), `MODEL_NOT_FOUND` (1101), `MODEL_REQUIRED` (1102), `PROVIDER_FAILED` (1106), `CANCELLED` (1002)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `session.delta`
+
+One piece of a streamed reply, sent while session.complete runs.
+
+- Direction: notification, daemon to client
+- Params: `DeltaParams`
+- Errors: none
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `$/cancel`
+
+Stops a request in flight, including its upstream call.
+
+- Direction: notification, client to daemon
+- Params: `CancelParams`
+- Errors: none
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `workflow.save`
+
+Saves a workflow, replacing one of the same name.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WorkflowSpec`
+- Result: `WorkflowInfo`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `workflow.list`
+
+Lists every workflow with its most recent run.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `WorkflowsResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `workflow.remove`
+
+Deletes a workflow. Its past runs are kept.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RemoveWorkflowParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `WORKFLOW_NOT_FOUND` (1200)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `workflow.run`
+
+Starts a run of a workflow and answers at once with the run.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RunWorkflowParams`
+- Result: `RunSummary`
+- Errors: `NOT_NEGOTIATED` (1001), `WORKFLOW_NOT_FOUND` (1200)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.list`
+
+Lists the most recent runs, newest first.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ListRunsParams`
+- Result: `RunsResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.get`
+
+Reports one run with every step and its output.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RunParams`
+- Result: `RunInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.watch`
+
+Streams a run as run.changed until it finishes or waits for approval.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RunParams`
+- Result: `RunInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `CANCELLED` (1002)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.changed`
+
+A watched run changed, sent while run.watch runs.
+
+- Direction: notification, daemon to client
+- Params: `RunChangedParams`
+- Errors: none
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.approve`
+
+Approves or rejects the step a run is waiting on.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ApproveRunParams`
+- Result: `RunSummary`
+- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `RUN_NOT_WAITING` (1202), `CANCELLED` (1002)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.cancel`
+
+Stops a run. A finished run is left as it is.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RunParams`
+- Result: `RunSummary`
+- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `CANCELLED` (1002)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## Keywords
+
+method index, protocol methods, JSON-RPC, notifications, error codes, params, results, tutorials, covers, generated, xtask index
