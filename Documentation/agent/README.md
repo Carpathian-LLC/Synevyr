@@ -27,7 +27,8 @@ Every change, by anyone, follows the same path:
 | Document | Covers |
 | --- | --- |
 | [architecture.md](design/architecture.md) | Process boundaries, the core and the Synevyr agent, IPC, extension model, security defaults, packaging |
-| [palette.md](design/palette.md) | The approved console palette (Routing Teal) and the options it was chosen from |
+| [palette.md](design/palette.md) | The console palette in use (Lake Blue) and the options it was chosen from |
+| [logo.md](design/logo.md) | The master logo files in `design/logo/`, their colors, and how the sidebar logo, app icons and tray icon are cut from them |
 | [networking.md](design/networking.md) | Transports, pairing, relays, DDoS and firewall, agent egress |
 | [agent-rbac.md](design/agent-rbac.md) | Agent identity, roles, permissions, delegation, offboarding |
 | [action-classification.md](design/action-classification.md) | Consequence grading and approval gates |
@@ -52,4 +53,4 @@ The hooks have their own tests: `python3 .claude/hooks/selftest.py`.
 
 ## Keywords
 
-agent documentation, building Synevyr, rules of engagement, ROE, standards, coding standard, testing standard, documentation standard, tone, repository layout, design docs, hooks, enforcement, skills, reviewer, finish line
+agent documentation, building Synevyr, rules of engagement, ROE, standards, coding standard, testing standard, documentation standard, tone, repository layout, design docs, logo, hooks, enforcement, skills, reviewer, finish line

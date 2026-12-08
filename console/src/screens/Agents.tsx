@@ -1,4 +1,4 @@
-import { For, Show, createResource } from "solid-js";
+import { Index, Show, createResource } from "solid-js";
 
 import * as api from "../api";
 import { Card, Row, RowList } from "../components/Card";
@@ -31,7 +31,7 @@ export function Agents() {
   return (
     <Page
       title="Agents"
-      lead="The controllers that start runs: this app, the synevyr command, and any agent you connect."
+      lead="The controllers that start runs: this app and any agent you connect."
     >
       <Card
         icon="agents"
@@ -48,30 +48,33 @@ export function Agents() {
           }
         >
           <RowList>
-            <For each={controllers()}>
+            <Index each={controllers()}>
               {(controller) => {
-                const waiting = () => controller.runs.filter((r) => r.status === "waiting").length;
-                const failed = () => controller.runs.filter((r) => r.status === "failed").length;
+                const waiting = () =>
+                  controller().runs.filter((r) => r.status === "waiting").length;
+                const failed = () => controller().runs.filter((r) => r.status === "failed").length;
+                const active = () => {
+                  const latest = controller().runs[0];
+                  return latest
+                    ? `Active ${ago(latest.started_at, nowSeconds()).toLowerCase()}`
+                    : "";
+                };
                 return (
                   <Row
                     lead={<Icon name="agents" />}
-                    title={controller.name}
+                    title={controller().name}
                     detail={[
-                      plural(controller.runs.length, "run"),
+                      plural(controller().runs.length, "run"),
                       waiting() > 0 ? `${waiting()} waiting for you` : "",
                       failed() > 0 ? `${failed()} failed` : "",
                     ]
                       .filter((part) => part !== "")
                       .join(" · ")}
-                    trail={
-                      controller.runs[0]
-                        ? `Active ${ago(controller.runs[0].started_at, nowSeconds()).toLowerCase()}`
-                        : ""
-                    }
+                    trail={active()}
                   />
                 );
               }}
-            </For>
+            </Index>
           </RowList>
         </Show>
       </Card>

@@ -2,8 +2,9 @@ import { For, Show, createEffect, createMemo, createResource, on } from "solid-j
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { Card } from "../components/Card";
-import { Decision } from "../components/Decision";
+import { CallList } from "../components/CallCard";
+import { Card, CardList } from "../components/Card";
+import { Decision, awaiting } from "../components/Decision";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { LIVE_MS, every, useNav } from "../nav";
@@ -19,7 +20,7 @@ export function Approvals() {
   return (
     <Page
       title="Approvals"
-      lead="Runs stopped at an approval step. Nothing goes further until you decide."
+      lead="Runs stopped at an approval step or at a tool call that asks first. Nothing goes further until you decide."
     >
       <Show
         when={waiting().length > 0}
@@ -27,15 +28,17 @@ export function Approvals() {
           <Card
             icon="approvals"
             title="Nothing to approve"
-            detail="When a run reaches an approval step, it waits here for you."
+            detail="When a run reaches an approval step or a tool call that asks first, it waits here for you."
           />
         }
       >
-        <div class="card-list">
+        <CardList>
           <For each={waiting()}>
-            {(id) => <Waiting id={id} done={stepsDone(id)} onDecided={() => void refetch()} />}
+            {(id) => (
+              <Waiting id={id} done={stepsDone(id)} onDecided={() => api.refreshed(refetch)} />
+            )}
           </For>
-        </div>
+        </CardList>
       </Show>
       <Show when={runs.error}>
         {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
@@ -44,11 +47,19 @@ export function Approvals() {
   );
 }
 
-function Waiting(props: { id: number; done: number; onDecided: () => void }) {
+const waitingCalls = (run: api.Run) =>
+  run.steps.flatMap((step) => step.calls).filter((call) => call.status === "waiting");
+
+function Waiting(props: { id: number; done: number; onDecided: () => Promise<void> }) {
   const go = useNav();
   const [run, { refetch }] = createResource(() => props.id, api.run);
   const done = createMemo(() => props.done);
   createEffect(on(done, () => void refetch(), { defer: true }));
+  every(LIVE_MS, () => {
+    const shown = api.loaded(run);
+    if (shown && !awaiting(shown)) void refetch();
+  });
+  const decided = () => Promise.all([api.refreshed(refetch), props.onDecided()]);
   return (
     <Show when={api.loaded(run)}>
       {(found) => (
@@ -63,6 +74,7 @@ function Waiting(props: { id: number; done: number; onDecided: () => void }) {
           }
         >
           <Decision run={found()} onDecided={() => props.onDecided()} />
+          <CallList calls={waitingCalls(found())} onDecided={decided} />
         </Card>
       )}
     </Show>

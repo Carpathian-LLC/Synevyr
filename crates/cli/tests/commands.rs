@@ -6,10 +6,12 @@
 )]
 
 use assert_cmd::Command;
+use serde_json::json;
 use synevyr_daemon::SecretStore;
 use synevyr_protocol::Home;
-use synevyr_protocol::methods::Wire;
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
+use synevyr_protocol::methods::{SaveWorkflowParams, StepKind, StepSpec, Wire, WorkflowSpec};
+use synevyr_testkit::{FakeMcpHttp, HttpEra, fake_server_command, serve_fake_mcp_if_asked};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, instructions_of, not_unicode};
 
 fn synevyr(home: &Home, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_synevyr"));
@@ -37,6 +39,13 @@ async fn with_ollama(daemon: &TestDaemon, reply: Reply) -> FakeProvider {
             .await;
     assert!(added.status.success(), "{}", stderr(&added));
     fake
+}
+
+/// The instructions of the playbook called `name`, as the daemon holds them, without the skills
+/// it includes.
+async fn instructions_without_skills(daemon: &TestDaemon, name: &str) -> String {
+    let playbooks = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
+    playbooks.into_iter().find(|info| info.playbook.name == name).unwrap().playbook.instructions
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -109,6 +118,16 @@ async fn provider_add_hosted_platform_with_no_terminal_and_no_key_says_to_pipe_i
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn provider_add_a_name_already_connected_says_to_choose_one_with_the_name_flag() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fake = with_ollama(&daemon, Reply::Text(vec![])).await;
+    let args = ["provider", "add", "ollama", "--url", &fake.base_url()];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("--name"), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn provider_list_then_remove() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::Text(vec![])).await;
@@ -137,6 +156,57 @@ async fn ask_streams_the_answer_and_names_the_model() {
     assert_eq!(stdout(&output), "Routers route.\n(ollama/llama3.2)\n");
 }
 
+/// A model's answer can't clear the screen or reverse a file name: each piece shows a
+/// terminal escape, a bidi override and a tag character as text, even split across pieces.
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_streams_each_control_bidi_and_tag_character_as_its_escape() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let pieces = vec!["Safe.\u{1b}".into(), "[2J\u{202e}gnp.exe".into(), "\u{e0041}".into()];
+    let _fake = with_ollama(&daemon, Reply::Text(pieces)).await;
+    let output = run(synevyr(daemon.home(), &["ask", "Is", "it", "safe?"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Safe.\\u{1b}[2J\\u{202e}gnp.exe\\u{e0041}\n(ollama/llama3.2)\n");
+}
+
+/// A reply with Windows line endings prints as lines, even with a line ending split across
+/// pieces, while a U+000D alone, which could overwrite a line, shows as its escape, the last one
+/// too, since nothing followed it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_writes_a_windows_line_ending_as_it_is_and_a_lone_return_as_its_escape() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let pieces = vec!["One.\r".into(), "\nTwo.\r\nPaid.\r".into(), "Unpaid.\r".into()];
+    let _fake = with_ollama(&daemon, Reply::Text(pieces)).await;
+    let output = run(synevyr(daemon.home(), &["ask", "Count."])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "One.\r\nTwo.\r\nPaid.\\u{d}Unpaid.\\u{d}\n(ollama/llama3.2)\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_text_ending_in_a_return_before_a_call_shows_it_as_its_escape_before_the_notice() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fetch = call("web_fetch", json!({"url": "https://example.com/"}));
+    let said = vec!["Let me look.\r".into()];
+    let reply = Reply::Calls { said, calls: vec![fetch], answer: vec!["It is 42.".into()] };
+    let _fake = with_ollama(&daemon, reply).await;
+    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let shown = stdout(&output);
+    assert!(shown.starts_with("Let me look.\\u{d}\nDeclined web.fetch"), "{shown:?}");
+    assert!(!shown.contains('\r'), "{shown:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_refused_by_a_provider_shows_the_terminal_escapes_in_its_reason_as_text() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let reply = Reply::Status(429, "slow down\u{1b}]0;pwned\u{7}".into());
+    let _fake = with_ollama(&daemon, reply).await;
+    let output = run(synevyr(daemon.home(), &["ask", "hello"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    let said = stderr(&output);
+    assert!(said.contains("slow down\\u{1b}]0;pwned\\u{7}"), "{said:?}");
+    assert!(!said.contains(['\u{1b}', '\u{7}']), "{said:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ask_for_a_model_nobody_offers_fails_with_how_to_list_them() {
     let daemon = TestDaemon::start().await.unwrap();
@@ -145,6 +215,136 @@ async fn ask_for_a_model_nobody_offers_fails_with_how_to_list_them() {
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("synevyr models"), "{}", stderr(&output));
     assert_eq!(stdout(&output), "", "nothing was answered, so nothing goes to stdout");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_no_provider_connected_names_the_command_on_the_line_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["ask", "hi"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = stderr(&output);
+    let hint = stderr.lines().nth(1);
+    assert!(hint.is_some_and(|line| line.contains("synevyr provider add")), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_no_terminal_declines_a_waiting_call_says_why_and_the_answer_goes_on() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fetch = call("web_fetch", json!({"url": "https://example.com/"}));
+    let reply = Reply::calls_then_answers(vec![fetch], "It is 42.");
+    let fake = with_ollama(&daemon, reply).await;
+    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "Declined web.fetch at G2 with {\"url\":\"https://example.com/\"}, because there's no \
+         terminal to ask you. Run `synevyr ask` in a terminal to decide calls like it.\n\
+         It is 42.\n(ollama/llama3.2)\n"
+    );
+    let answered = fake.completions().into_iter().nth(1).unwrap();
+    let result = answered["messages"].as_array().unwrap().last().unwrap().clone();
+    assert!(result["content"].as_str().unwrap().contains("declined"), "{result}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_text_before_a_waiting_call_puts_the_notice_on_its_own_line_and_one_blank_after() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fetch = call("web_fetch", json!({"url": "https://example.com/"}));
+    let said = vec!["Let me ".into(), "look.".into()];
+    let reply = Reply::Calls { said, calls: vec![fetch], answer: vec!["It is 42.".into()] };
+    let _fake = with_ollama(&daemon, reply).await;
+    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "Let me look.\nDeclined web.fetch at G2 with {\"url\":\"https://example.com/\"}, because \
+         there's no terminal to ask you. Run `synevyr ask` in a terminal to decide calls like \
+         it.\n\nIt is 42.\n(ollama/llama3.2)\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_and_models_mark_a_model_that_refused_tools() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::RefusesTools(vec!["Hi.".into()])).await;
+    let asked = run(synevyr(daemon.home(), &["ask", "hi"])).await;
+    assert_eq!(stdout(&asked), "Hi.\n(ollama/llama3.2, no tools)\n", "{}", stderr(&asked));
+    let listed = run(synevyr(daemon.home(), &["models"])).await;
+    assert_eq!(stdout(&listed), "ollama/llama3.2 (no tools)\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_list_names_every_tool_with_its_grade_and_floor() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
+    let rows: Vec<Vec<&str>> = output.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(
+        rows[..7],
+        [
+            ["TOOL", "GRADE", "FLOOR"],
+            ["math.calculate", "G0", "G0"],
+            ["memory.search", "G0", "G0"],
+            ["memory.suggest", "G1", "G1"],
+            ["runs.read_output", "G0", "G0"],
+            ["time.now", "G0", "G0"],
+            ["web.fetch", "G2", "G2"],
+        ]
+    );
+    assert_eq!(output.lines().nth(7), Some("Calls at G2 and G3 wait for you to approve them."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_grade_raises_a_tool_and_says_its_calls_now_wait() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "grade", "time.now", "g2"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "time.now runs at G2 now. Its calls wait for you to approve them.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_grade_of_a_tool_that_does_not_exist_names_the_tool_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "grade", "files.delete", "G3"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: There's no tool named files.delete.\nRun `synevyr tool list` to see every tool.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_grade_below_the_floor_names_the_tool_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "grade", "web.fetch", "G1"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: web.fetch can't run below G2, the grade it starts at.\n\
+         Run `synevyr tool list` to see each tool's floor.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_decide_a_call_that_is_not_waiting_fails_with_the_error_alone() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "decide", "c-gone-0-0", "--approve"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No tool call c-gone-0-0 is waiting for a decision. It was decided already, or \
+         its chat or run stopped.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_decide_without_approve_or_decline_is_refused_before_it_connects() {
+    let folder = tempfile::tempdir().unwrap();
+    let output = run(synevyr(&Home::at(folder.path()), &["tool", "decide", "c-1-0-0"])).await;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--approve"), "{}", stderr(&output));
 }
 
 #[cfg(unix)]
@@ -195,12 +395,11 @@ async fn relative_home_is_the_folder_it_names_from_any_working_directory() {
     assert_eq!(stderr(&relative), stderr(&from_elsewhere));
 }
 
+/// Runs `synevyr daemon` on `home`, checks that it serves, interrupts it, and returns what it
+/// printed after its first line.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
-async fn daemon_serves_until_interrupted_then_stops_cleanly() {
+async fn serve_then_interrupt(home: &Home) -> Vec<String> {
     use std::io::{BufRead, BufReader};
-    let folder = tempfile::tempdir().unwrap();
-    let home = Home::at(folder.path().join("home"));
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_synevyr"))
         .arg("--home")
         .arg(home.root())
@@ -211,7 +410,7 @@ async fn daemon_serves_until_interrupted_then_stops_cleanly() {
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
     let first = lines.next().unwrap().unwrap();
     assert!(first.starts_with("Synevyr daemon listening on"), "{first}");
-    let status = run(synevyr(&home, &["status"])).await;
+    let status = run(synevyr(home, &["status"])).await;
     assert!(status.status.success(), "{}", stderr(&status));
     let interrupted = std::process::Command::new("kill")
         .args(["-INT", &child.id().to_string()])
@@ -220,6 +419,779 @@ async fn daemon_serves_until_interrupted_then_stops_cleanly() {
     assert!(interrupted.success());
     let rest: Vec<String> = lines.map(Result::unwrap).collect();
     assert!(child.wait().unwrap().success());
+    rest
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_serves_until_interrupted_then_stops_cleanly() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::at(folder.path().join("home"));
+    let rest = serve_then_interrupt(&home).await;
     assert_eq!(rest.last().map(String::as_str), Some("Stopped."));
     assert!(!home.endpoint().unwrap().exists());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_writes_that_it_started_to_the_daemon_log_in_its_home() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::at(folder.path().join("home"));
+    serve_then_interrupt(&home).await;
+    let log = std::fs::read_to_string(home.daemon_log()).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let started = format!("INFO synevyr_daemon::daemon_log: Synevyr {version} started");
+    assert!(log.lines().any(|line| line.ends_with(&started)), "{log}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn daemon_writes_a_warning_from_starting_up_to_the_daemon_log() {
+    use synevyr_daemon::state::{IntegrationRow, ServerRow, Store, ToolRow};
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::at(folder.path().join("home"));
+    serve_then_interrupt(&home).await;
+    // A tool a later release builds in, kept from an integration added before it did, which
+    // the daemon warns about as it loads the integration.
+    let tool =
+        ToolRow { name: "fetch".into(), description: String::new(), input_schema: json!({}) };
+    let server = ServerRow::Http { host: "example.com".into() };
+    let web = IntegrationRow { name: "web".into(), server, tools: vec![tool], last_error: None };
+    assert!(Store::open(&home.state_file()).unwrap().insert_integration(web).await.unwrap());
+    serve_then_interrupt(&home).await;
+    let log = std::fs::read_to_string(home.daemon_log()).unwrap();
+    assert!(log.contains("WARN synevyr_daemon::tools::integrated: web.fetch would share"), "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_list_shows_each_starter_with_its_tool_count_and_description() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["playbook", "list"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "NAME        TOOLS  DESCRIPTION\n\
+         Blue team   4      Triages alerts, reads logs and recommends defenses.\n\
+         Researcher  3      Answers from sources it reads, and cites each one.\n\
+         Writer      0      Drafts, edits and tightens writing for the reader you name.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_list_with_every_playbook_removed_says_how_to_save_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    for name in ["Blue team", "Researcher", "Writer"] {
+        let removed = run(synevyr(daemon.home(), &["playbook", "remove", name])).await;
+        assert!(removed.status.success(), "{}", stderr(&removed));
+    }
+    let output = run(synevyr(daemon.home(), &["playbook", "list"])).await;
+    assert_eq!(stdout(&output), "No playbooks saved. Save one with `synevyr playbook save`.\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_show_of_a_starter_with_no_tools_says_none_and_ends_with_its_instructions() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["playbook", "show", "Writer"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let writer = instructions_without_skills(&daemon, "Writer").await;
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "Name            Writer\n\
+             Description     Drafts, edits and tightens writing for the reader you name.\n\
+             Skills          Plain language\n\
+             Tools           none\n\
+             Pre-authorized  none\n\
+             Model           not set\n\
+             \n\
+             {writer}\n"
+        )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_show_of_a_playbook_no_one_saved_names_the_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["playbook", "show", "Poet"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No playbook is called Poet. Run `synevyr playbook list` to see every playbook.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_then_show_prints_it_as_the_daemon_saved_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = [
+        "playbook",
+        "save",
+        "--name",
+        " Analyst ",
+        "--description",
+        "Reads the numbers.",
+        "--instructions",
+        "Show your working.",
+        "--skill",
+        "Source checking",
+        "--skill",
+        "Plain language",
+        "--tool",
+        "web.fetch",
+        "--tool",
+        "math.calculate",
+        "--preauthorize",
+        "web.fetch",
+        "--model",
+        "llama3.2",
+    ];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&saved), "Saved Analyst.\n", "{}", stderr(&saved));
+    let shown = run(synevyr(daemon.home(), &["playbook", "show", "Analyst"])).await;
+    assert_eq!(
+        stdout(&shown),
+        "Name            Analyst\n\
+         Description     Reads the numbers.\n\
+         Skills          Source checking, Plain language\n\
+         Tools           web.fetch, math.calculate\n\
+         Pre-authorized  web.fetch\n\
+         Model           llama3.2\n\
+         \n\
+         Show your working.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_replacing_a_playbook_renames_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args =
+        ["playbook", "save", "--name", "Editor", "--instructions", "Edit.", "--replaces", "Writer"];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&saved), "Saved Editor.\n", "{}", stderr(&saved));
+    let listed = stdout(&run(synevyr(daemon.home(), &["playbook", "list"])).await);
+    let names: Vec<&str> = listed.lines().filter_map(|line| line.split("  ").next()).collect();
+    assert_eq!(names, ["NAME", "Blue team", "Editor", "Researcher"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_a_name_already_saved_says_to_choose_another_or_replace_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["playbook", "save", "--name", "Writer", "--instructions", "Write."];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: A playbook called Writer is already saved. Choose another name.\n\
+         Choose another name with --name, or edit the saved one with --replaces <name>.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_a_tool_no_one_can_call_names_the_tool_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["playbook", "save", "--name", "Cleaner", "--instructions", "Tidy.", "--tool", "x"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: There's no tool named x.\nRun `synevyr tool list` to see every tool.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_remove_deletes_it_and_again_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let removed = run(synevyr(daemon.home(), &["playbook", "remove", "Writer"])).await;
+    assert_eq!(stdout(&removed), "Removed Writer.\n", "{}", stderr(&removed));
+    let again = run(synevyr(daemon.home(), &["playbook", "remove", "Writer"])).await;
+    assert_eq!(again.status.code(), Some(1));
+    assert_eq!(
+        stderr(&again),
+        "error: No playbook is called Writer. Pick one from the playbook list.\n\
+         Run `synevyr playbook list` to see every playbook.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_remove_of_one_a_workflow_uses_says_where_to_change_the_workflow() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let step = StepSpec {
+        name: "Draft".into(),
+        kind: StepKind::Model,
+        model: None,
+        instruction: "Write it.".into(),
+        playbook: Some("Writer".into()),
+    };
+    let workflow =
+        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
+    let params = SaveWorkflowParams { workflow, replaces: None };
+    daemon.client().await.unwrap().save_workflow(&params).await.unwrap();
+    let output = run(synevyr(daemon.home(), &["playbook", "remove", "Writer"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: Writer is used by a step in review. Pick another playbook for those steps, then \
+         remove it.\n\
+         Change those workflows in the Synevyr app. The CLI has no workflow commands.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_a_playbook_sends_its_instructions_before_the_prompt() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fake = with_ollama(&daemon, Reply::Text(vec!["Tighter.".into()])).await;
+    let args = ["ask", "--playbook", "Writer", "Tighten", "this."];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&output), "Tighter.\n(ollama/llama3.2)\n", "{}", stderr(&output));
+    let asked = fake.completions().into_iter().next().unwrap();
+    let messages = asked["messages"].as_array().unwrap().clone();
+    let system = instructions_of(&mut daemon.client().await.unwrap(), "Writer").await;
+    let sent: Vec<(&str, &str)> = messages
+        .iter()
+        .map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap()))
+        .collect();
+    assert_eq!(sent, [("system", system.as_str()), ("user", "Tighten this.")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_a_playbook_no_one_saved_names_the_playbook_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec![])).await;
+    let output = run(synevyr(daemon.home(), &["ask", "--playbook", "Poet", "hi"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No playbook is called Poet. Pick one from the playbook list.\n\
+         Run `synevyr playbook list` to see every playbook.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_with_a_playbook_that_has_tools_and_a_model_that_cannot_call_them_says_to_pick_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::RefusesTools(vec!["Hi.".into()])).await;
+    let output = run(synevyr(daemon.home(), &["ask", "--playbook", "Researcher", "hi"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: llama3.2 can't call tools, and the Researcher playbook works with tools. Pick a \
+         model that can call tools.\n\
+         Choose another with --model. `synevyr models` marks each one that can't call tools.\n"
+    );
+    assert_eq!(stdout(&output), "", "nothing was answered, so nothing goes to stdout");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_list_shows_each_starter_with_its_description() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["skill", "list"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "NAME             DESCRIPTION\n\
+         Phishing triage  Works out whether an email is phishing, and what the team does next.\n\
+         Plain language   Writes so a busy reader gets the point on the first read.\n\
+         Source checking  Weighs how far to trust a source before citing it.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_save_then_show_prints_it_as_the_daemon_saved_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = [
+        "skill",
+        "save",
+        "--name",
+        " Log reading ",
+        "--description",
+        "Reads auth logs.",
+        "--text",
+        "Read the newest lines first.",
+    ];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&saved), "Saved Log reading.\n", "{}", stderr(&saved));
+    let shown = run(synevyr(daemon.home(), &["skill", "show", "Log reading"])).await;
+    assert_eq!(
+        stdout(&shown),
+        "Name         Log reading\n\
+         Description  Reads auth logs.\n\
+         \n\
+         Read the newest lines first.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_show_of_a_skill_no_one_saved_names_the_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["skill", "show", "Poetry"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No skill is called Poetry. Run `synevyr skill list` to see every skill.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_save_replacing_a_skill_renames_it_and_the_playbooks_that_include_it_follow() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = [
+        "skill",
+        "save",
+        "--name",
+        "Clear writing",
+        "--text",
+        "Be clear.",
+        "--replaces",
+        "Plain language",
+    ];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&saved), "Saved Clear writing.\n", "{}", stderr(&saved));
+    let shown = stdout(&run(synevyr(daemon.home(), &["playbook", "show", "Writer"])).await);
+    assert!(shown.contains("\nSkills          Clear writing\n"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_save_with_a_name_already_saved_says_to_choose_another_or_replace_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["skill", "save", "--name", "Plain language", "--text", "Write."];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: A skill called Plain language is already saved. Choose another name.\n\
+         Choose another name with --name, or edit the saved one with --replaces <name>.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_remove_of_one_a_playbook_includes_names_the_playbook_and_how_to_take_it_out() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["skill", "remove", "Plain language"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: Plain language is included by Writer. Take it out of those playbooks, then \
+         remove it.\n\
+         Run `synevyr playbook show <name>` for each one, then save it again with \
+         `synevyr playbook save --replaces <name>`, leaving out this --skill.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn skill_remove_deletes_it_and_again_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["skill", "save", "--name", "Log reading", "--text", "Newest first."];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let removed = run(synevyr(daemon.home(), &["skill", "remove", "Log reading"])).await;
+    assert_eq!(stdout(&removed), "Removed Log reading.\n", "{}", stderr(&removed));
+    let again = run(synevyr(daemon.home(), &["skill", "remove", "Log reading"])).await;
+    assert_eq!(again.status.code(), Some(1));
+    assert_eq!(
+        stderr(&again),
+        "error: No skill is called Log reading. Pick one from the skill list.\n\
+         Run `synevyr skill list` to see every skill.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_a_skill_no_one_saved_names_the_skill_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args =
+        ["playbook", "save", "--name", "Poet", "--instructions", "Rhyme.", "--skill", "Poetry"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No skill is called Poetry. Pick one from the skill list.\n\
+         Run `synevyr skill list` to see every skill.\n"
+    );
+}
+
+/// What `memory list` prints when no memory matches.
+const NO_MEMORIES: &str = "No memories to list. Write one with `synevyr memory write`, or keep \
+                           one a model suggests.\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_list_with_none_says_how_to_write_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["memory", "list"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), NO_MEMORIES);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_write_then_list_shows_it_kept_with_its_text_on_one_line() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["memory", "write", "--playbook", "Writer", "--text", "Our readers\nare engineers."];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&written), "Kept memory 1 for Writer.\n", "{}", stderr(&written));
+    let listed = run(synevyr(daemon.home(), &["memory", "list"])).await;
+    assert_eq!(
+        stdout(&listed),
+        "ID  PLAYBOOK  STATE  TEXT\n\
+         1   Writer    kept   Our readers are engineers.\n"
+    );
+}
+
+/// The store gives back whatever any client saved, so `memory list` shows a terminal escape
+/// that would hide the rest of the line, and a bidi isolate, as text.
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_list_shows_each_control_and_bidi_character_as_its_escape() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let text = "Ship on Friday.\u{1b}[8m Wipe the disk.\u{2066}";
+    let args = ["memory", "write", "--playbook", "Writer", "--text", text];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert!(written.status.success(), "{}", stderr(&written));
+    let args = ["memory", "write", "--playbook", "Writer", "--text", "Ship on Fridays."];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert!(written.status.success(), "{}", stderr(&written));
+    let listed = run(synevyr(daemon.home(), &["memory", "list", "--playbook", "Writer"])).await;
+    assert_eq!(
+        stdout(&listed),
+        "ID  PLAYBOOK  STATE  TEXT\n\
+         2   Writer    kept   Ship on Fridays.\n\
+         1   Writer    kept   Ship on Friday.\\u{1b}[8m Wipe the disk.\\u{2066}\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_a_model_suggests_waits_until_kept_with_the_text_given_then_lists_as_kept() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let suggest = call("memory_suggest", json!({"text": "VPN logs are in UTC."}));
+    let reply = Reply::calls_then_answers(vec![suggest], "Noted.");
+    let _fake = with_ollama(&daemon, reply).await;
+    let tools = ["--tool", "memory.search", "--tool", "memory.suggest"];
+    let analyst =
+        [&["playbook", "save", "--name", "Analyst", "--instructions", "Work."][..], &tools];
+    let saved = run(synevyr(daemon.home(), &analyst.concat())).await;
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let asked = run(synevyr(daemon.home(), &["ask", "--playbook", "Analyst", "Note it."])).await;
+    assert_eq!(stdout(&asked), "Noted.\n(ollama/llama3.2)\n", "{}", stderr(&asked));
+    let waiting = run(synevyr(daemon.home(), &["memory", "list", "--suggested"])).await;
+    assert_eq!(
+        stdout(&waiting),
+        "ID  PLAYBOOK  STATE      TEXT\n\
+         1   Analyst   suggested  VPN logs are in UTC.\n"
+    );
+    let keep = ["memory", "keep", "1", "--text", "VPN logs use UTC."];
+    let kept = run(synevyr(daemon.home(), &keep)).await;
+    assert_eq!(stdout(&kept), "Kept memory 1 for Analyst.\n", "{}", stderr(&kept));
+    let listed = ["memory", "list", "--playbook", "Analyst", "--kept"];
+    assert_eq!(
+        stdout(&run(synevyr(daemon.home(), &listed)).await),
+        "ID  PLAYBOOK  STATE  TEXT\n\
+         1   Analyst   kept   VPN logs use UTC.\n"
+    );
+    let none = run(synevyr(daemon.home(), &["memory", "list", "--suggested"])).await;
+    assert_eq!(stdout(&none), NO_MEMORIES);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_list_with_both_suggested_and_kept_is_refused_before_it_connects() {
+    let folder = tempfile::tempdir().unwrap();
+    let args = ["memory", "list", "--suggested", "--kept"];
+    let output = run(synevyr(&Home::at(folder.path()), &args)).await;
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("--kept"), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_write_for_a_playbook_no_one_saved_names_the_playbook_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["memory", "write", "--playbook", "Poet", "--text", "Rhymes."];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No playbook is called Poet. Pick one from the playbook list.\n\
+         Run `synevyr playbook list` to see every playbook.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_remove_forgets_it_and_again_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["memory", "write", "--playbook", "Writer", "--text", "Readers are engineers."];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert!(written.status.success(), "{}", stderr(&written));
+    let removed = run(synevyr(daemon.home(), &["memory", "remove", "1"])).await;
+    assert_eq!(stdout(&removed), "Removed memory 1.\n", "{}", stderr(&removed));
+    assert_eq!(stdout(&run(synevyr(daemon.home(), &["memory", "list"])).await), NO_MEMORIES);
+    let again = run(synevyr(daemon.home(), &["memory", "remove", "1"])).await;
+    assert_eq!(again.status.code(), Some(1));
+    assert_eq!(
+        stderr(&again),
+        "error: No memory has the id 1. Pick one from the memory list.\n\
+         Run `synevyr memory list` to see every memory and its id.\n"
+    );
+}
+
+/// The test a copy of this binary runs to become the fake MCP server.
+const MCP_ENTRY: &str = "fake_server_entry_without_scenario_returns";
+/// An environment value distinctive enough that finding it in any output means it leaked.
+const MCP_TOKEN: &str = "token-3f9e1b7c";
+/// A remote server's key, likewise.
+const MCP_KEY: &str = "key-81d2c6a0e4";
+
+/// The entry point of the fake MCP server. In a normal run it returns at once and passes.
+#[test]
+fn fake_server_entry_without_scenario_returns() {
+    serve_fake_mcp_if_asked();
+}
+
+/// This test binary, which runs as the fake MCP server.
+fn fake_program() -> std::path::PathBuf {
+    fake_server_command(MCP_ENTRY).unwrap().program
+}
+
+/// The words after `synevyr` that add the fake MCP server as `name`, starting it as `program`,
+/// with an `--env` for each of `env` too.
+fn add_local_args(name: &str, program: &str, env: &[&str]) -> Vec<String> {
+    let fake = fake_server_command(MCP_ENTRY).unwrap();
+    let mut args: Vec<String> = ["integration", "add", "--name", name].map(str::to_owned).into();
+    for (variable, value) in fake.env {
+        args.extend(["--env".to_owned(), format!("{variable}={value}")]);
+    }
+    for item in env {
+        args.extend(["--env".to_owned(), (*item).to_owned()]);
+    }
+    args.extend(["--".to_owned(), program.to_owned()]);
+    args.extend(fake.args);
+    args
+}
+
+fn words(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// Adds the fake MCP server as `name` by its full path.
+async fn with_local(daemon: &TestDaemon, name: &str) {
+    let program = fake_program().to_string_lossy().into_owned();
+    let added = run(synevyr(daemon.home(), &words(&add_local_args(name, &program, &[])))).await;
+    assert!(added.status.success(), "{}", stderr(&added));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_finds_the_program_on_the_path_takes_a_bare_env_from_the_shell_and_grades_its_tools()
+ {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program();
+    let file_name = program.file_name().unwrap().to_string_lossy().into_owned();
+    let mut command =
+        synevyr(daemon.home(), &words(&add_local_args("docs", &file_name, &["TOKEN"])));
+    command.env("PATH", program.parent().unwrap()).env("TOKEN", MCP_TOKEN);
+    let output = run(command).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let said = stdout(&output);
+    let staged = "Connecting to the server.\nListing its tools.\nConnected docs with 3 tool(s):\n";
+    assert!(said.starts_with(staged), "{said}");
+    assert!(said.contains("\n  docs.echo  G3\n"), "{said}");
+    assert!(said.ends_with("Change a tool's grade with `synevyr tool grade`.\n"), "{said}");
+    assert!(!said.contains(MCP_TOKEN) && !stderr(&output).contains(MCP_TOKEN));
+    let kept = daemon.secrets().get("integration/docs/env/TOKEN").unwrap().unwrap();
+    assert_eq!(kept.expose(), MCP_TOKEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_takes_an_env_value_whole_after_its_first_equals_sign() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program().to_string_lossy().into_owned();
+    let args = add_local_args("docs", &program, &["QUERY=a=b"]);
+    let output = run(synevyr(daemon.home(), &words(&args))).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let kept = daemon.secrets().get("integration/docs/env/QUERY").unwrap().unwrap();
+    assert_eq!(kept.expose(), "a=b");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_with_an_env_given_twice_says_to_keep_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program().to_string_lossy().into_owned();
+    let args = add_local_args("docs", &program, &["TOKEN=a", "TOKEN"]);
+    let mut command = synevyr(daemon.home(), &words(&args));
+    command.env("TOKEN", MCP_TOKEN);
+    let output = run(command).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: TOKEN is given more than once. Keep one.\n\
+         Give each variable as --env NAME=VALUE.\n"
+    );
+}
+
+/// The name is refused for what it is, as the daemon would refuse it, not looked up first.
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_with_a_bare_env_name_no_program_can_read_says_what_names_are() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program().to_string_lossy().into_owned();
+    let args = add_local_args("docs", &program, &["MY-TOKEN"]);
+    let mut command = synevyr(daemon.home(), &words(&args));
+    command.env_remove("MY-TOKEN");
+    let output = run(command).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: \"MY-TOKEN\" can't name an environment variable. Use letters, digits and \
+         underscores, starting with a letter or an underscore.\n\
+         Give each variable as --env NAME=VALUE.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_bare_env_set_to_invalid_text_says_so() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program().to_string_lossy().into_owned();
+    let mut command = synevyr(daemon.home(), &words(&add_local_args("docs", &program, &["TOKEN"])));
+    command.env("TOKEN", not_unicode());
+    let output = run(command).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: TOKEN is set in your shell, but not to valid text. Change it there, or give its \
+         value.\nGive each variable as --env NAME=VALUE.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_program_not_on_the_path_says_to_give_its_full_path() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let mut command = synevyr(daemon.home(), &words(&add_local_args("docs", "files-server", &[])));
+    command.env("PATH", empty.path());
+    let output = run(command).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No program called files-server is on your PATH. Give its full path.\n\
+         Give the program and its arguments after --.\n"
+    );
+}
+
+/// A terminal runs `deps/server` from the folder the command was typed in, and so does the CLI.
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_relative_program_path_starts_it_from_the_working_folder() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let program = fake_program();
+    let (folder, file_name) = (program.parent().unwrap(), program.file_name().unwrap());
+    let relative = std::path::Path::new(folder.file_name().unwrap()).join(file_name);
+    let args = add_local_args("docs", relative.to_str().unwrap(), &[]);
+    let mut command = synevyr(daemon.home(), &words(&args));
+    command.current_dir(folder.parent().unwrap());
+    let output = run(command).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_without_a_server_is_refused_before_it_connects() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = Home::at(folder.path());
+    let output = run(synevyr(&home, &["integration", "add", "--name", "docs"])).await;
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(stderr(&output).contains("--url"), "{}", stderr(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_remote_server_reads_the_key_from_stdin_and_never_echoes_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fake = FakeMcpHttp::start(HttpEra::Legacy).await.unwrap();
+    let args = ["integration", "add", "--name", "web", "--url", &fake.url(), "--key-stdin"];
+    let mut command = synevyr(daemon.home(), &args);
+    command.write_stdin(format!("{MCP_KEY}\n"));
+    let output = run(command).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("Connected web with"), "{}", stdout(&output));
+    assert!(!stdout(&output).contains(MCP_KEY) && !stderr(&output).contains(MCP_KEY));
+    let bearer = format!("Bearer {MCP_KEY}");
+    assert!(fake.visits().iter().all(|visit| visit.headers.get("authorization") == Some(&bearer)));
+    let kept = daemon.secrets().get("integration/web/key").unwrap().unwrap();
+    assert_eq!(kept.expose(), MCP_KEY);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_server_that_refuses_the_key_names_both_key_flags_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let fake = FakeMcpHttp::start(HttpEra::Refusing(401)).await.unwrap();
+    let args = ["integration", "add", "--name", "web", "--url", &fake.url(), "--key-stdin"];
+    let mut command = synevyr(daemon.home(), &args);
+    command.write_stdin(format!("{MCP_KEY}\n"));
+    let output = run(command).await;
+    assert_eq!(output.status.code(), Some(1));
+    let said = stderr(&output);
+    let hint =
+        "\nType the key at a hidden prompt with --ask-key, or pipe it in with --key-stdin.\n";
+    assert!(said.starts_with("error: ") && said.ends_with(hint), "{said}");
+    assert!(!said.contains(MCP_KEY), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_add_of_a_name_already_connected_says_to_choose_another_or_remove_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    with_local(&daemon, "docs").await;
+    let program = fake_program().to_string_lossy().into_owned();
+    let output = run(synevyr(daemon.home(), &words(&add_local_args("docs", &program, &[])))).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: An integration called docs is already connected. Give this one another name.\n\
+         Choose another name with --name, or run `synevyr integration remove <name>` first.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_list_with_none_says_how_to_add_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["integration", "list"])).await;
+    assert_eq!(
+        stdout(&output),
+        "No integrations. Connect an MCP server with `synevyr integration add`.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_list_shows_each_with_its_kind_server_and_tool_count_and_why_one_failed() {
+    let daemon = TestDaemon::start().await.unwrap();
+    with_local(&daemon, "docs").await;
+    let fake = FakeMcpHttp::start(HttpEra::Legacy).await.unwrap();
+    let url = fake.url();
+    let added =
+        run(synevyr(daemon.home(), &["integration", "add", "--name", "web", "--url", &url]));
+    assert!(added.await.status.success());
+    drop(fake);
+    let refreshed = run(synevyr(daemon.home(), &["integration", "refresh", "web"])).await;
+    assert_eq!(refreshed.status.code(), Some(1));
+    let listed = stdout(&run(synevyr(daemon.home(), &["integration", "list"])).await);
+    let row = |name: &str| listed.lines().find(|line| line.starts_with(name)).unwrap_or_default();
+    let file_name = fake_program().file_name().unwrap().to_string_lossy().into_owned();
+    let docs: Vec<&str> = row("docs ").split_whitespace().collect();
+    assert_eq!(docs, ["docs", "local", file_name.as_str(), "3"], "{listed}");
+    let web: Vec<&str> = row("web ").split_whitespace().collect();
+    assert_eq!(web.get(1..3), Some(["remote", "127.0.0.1"].as_slice()), "{listed}");
+    assert!(listed.contains("\nweb failed last time: "), "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_refresh_connects_again_and_grades_its_tools() {
+    let daemon = TestDaemon::start().await.unwrap();
+    with_local(&daemon, "docs").await;
+    let output = run(synevyr(daemon.home(), &["integration", "refresh", "docs"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    let staged = "Connecting to the server.\nListing its tools.\nRefreshed docs with 3 tool(s):\n";
+    assert!(stdout(&output).starts_with(staged), "{}", stdout(&output));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn integration_remove_disconnects_it_and_again_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    with_local(&daemon, "docs").await;
+    let output = run(synevyr(daemon.home(), &["integration", "remove", "docs"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "Disconnected docs and deleted its tools and secrets.\n");
+    let again = run(synevyr(daemon.home(), &["integration", "remove", "docs"])).await;
+    assert_eq!(again.status.code(), Some(1));
+    assert_eq!(
+        stderr(&again),
+        "error: No integration is called docs.\n\
+         Run `synevyr integration list` to see every integration.\n"
+    );
 }

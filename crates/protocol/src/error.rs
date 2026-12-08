@@ -14,14 +14,24 @@ pub enum ProtocolError {
         /// What serde reported.
         reason: String,
     },
-    /// No home folder could be found for this user.
-    #[error("could not find a home folder for Synevyr. Pass --home to choose one")]
-    NoHome,
-    /// The home folder's path is too long to hold the daemon's socket.
+    /// No home folder could be found for this user. Signing in again sets the account's home
+    /// afresh, and an account with none at all needs whoever manages the computer.
     #[error(
-        "the socket path {} is longer than the {limit} bytes a Unix socket allows. Pass a \
-         shorter --home",
-        path.display()
+        "could not find a home folder for Synevyr: the system reports none for your account. \
+         Sign out and back in, then try again. If it happens again, ask whoever manages this \
+         computer to give your account a home folder"
+    )]
+    NoHome,
+    /// The home folder's path is too long to hold the daemon's socket. Only macOS and Linux
+    /// raise it, since Windows names a pipe instead. The home is the account's data folder
+    /// unless one was chosen, so the step is a home with a shorter path, and the message names
+    /// no flag because the same text reaches the app's window and the CLI.
+    #[error(
+        "Synevyr's socket, {}, is {} bytes long, more than the {limit} a Unix socket's path may \
+         hold. The socket sits in Synevyr's home folder, so choose a home folder with a shorter \
+         path, then try again",
+        path.display(),
+        path.as_os_str().len()
     )]
     SocketPathTooLong {
         /// The socket path that didn't fit.

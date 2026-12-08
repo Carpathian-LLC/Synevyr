@@ -1,15 +1,56 @@
 //! Fixtures every Synevyr test shares, so no test file grows its own copy.
 //!
 //! - [`TestDaemon`]: a daemon in this process on a temp home, with keys kept in memory.
-//! - [`FakeProvider`]: an HTTP server that speaks any supported wire format, records what it
-//!   was sent, and can hold a reply open to test cancellation.
+//! - [`FakeProvider`]: an HTTP server that streams any supported wire format the way its
+//!   provider does, records what it was sent, and can hold a reply open to test cancellation.
+//!   [`FakeProvider::hung_up`] fails the test when no client hangs up on it in time, instead
+//!   of hanging. [`FakeProvider::add_to`] adds
+//!   it to a daemon through the `ollama` preset, and [`FakeProvider::add_through`] through any
+//!   preset, name and key. [`Reply::calls_then_answers`] scripts a model that calls tools and
+//!   then answers.
+//! - [`connected_daemon`]: a daemon, a client of it and a fake provider added to it, where a
+//!   test of a chat or a run starts. [`connected_daemon_through`] adds a fake on another wire
+//!   format, through another preset, name or key.
+//! - [`FakeSite`]: a website with the pages a test gives it, for testing a web fetch without
+//!   the network.
+//! - [`ScriptedPeer`] and the fake stdio server: MCP servers over stdin and stdout, scripted
+//!   message by message or run as a copy of the test binary.
+//! - [`FakeMcpHttp`]: an MCP server over HTTP, in the modern or the older era.
+//! - Readers of an outcome: [`refusal`], [`at`] and [`code`] for an error the daemon
+//!   refused with, and [`refusal_with_message`] for its message too, [`watched`] for a run
+//!   once it rests, [`conversed`] for each call a chat made, [`instructions_of`] for the
+//!   system message a playbook opens with, [`tools_offered`] for the tools a model was
+//!   offered, [`results_sent`] for the tool results it was sent, [`assert_names_no_command`]
+//!   for text the app's window shows, and [`assert_says_what_to_do_next`] for an error that
+//!   ends with the step to take.
+//! - [`not_unicode`]: an argument or a variable's value no Unicode string can hold.
 //!
-//! Fixtures return `Result` and leave unwrapping to the test, since a library crate may not
-//! panic.
+//! Fixtures that start something return `Result` and leave unwrapping to the test. The
+//! connected daemon is the exception: it panics when its setup fails, so the files that use
+//! it share no error type. Readers of an outcome panic when it isn't the kind they read,
+//! because a panic is how a test fails (coding.md section 2).
 
+mod connected;
 mod daemon;
+mod fake_mcp;
+mod fake_mcp_http;
 mod fake_provider;
+mod fake_site;
 mod http;
+mod os_text;
+mod outcome;
 
+pub use connected::{connected_daemon, connected_daemon_through};
 pub use daemon::TestDaemon;
-pub use fake_provider::{FakeProvider, Recorded, Reply};
+pub use fake_mcp::{
+    CRASH_CODE, CRASH_LINE, EXTRA_TOOLS, FakeServerCommand, LISTING_FAILS, ScriptedPeer,
+    fake_server_command, serve_fake_mcp_if_asked,
+};
+pub use fake_mcp_http::{FakeMcpHttp, HttpEra, McpVisit, SESSION_ID};
+pub use fake_provider::{FakeProvider, INPUT_TOKENS, OUTPUT_TOKENS, Recorded, Reply, call};
+pub use fake_site::{Compression, FakeSite, Page, Visit};
+pub use os_text::not_unicode;
+pub use outcome::{
+    assert_names_no_command, assert_says_what_to_do_next, at, code, conversed, instructions_of,
+    refusal, refusal_with_message, results_sent, tools_offered, watched,
+};

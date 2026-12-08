@@ -73,6 +73,29 @@ fn decode_wrong_shape_names_the_method() {
 }
 
 #[test]
+fn rpc_error_invalid_field_is_invalid_params_pointing_at_the_field_in_its_data() {
+    let error = RpcError::invalid_field("/steps/2/name", "Every step needs a name.");
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    assert_eq!(error.data, Some(json!({"field": "/steps/2/name"})));
+    assert_eq!(error.field(), Some("/steps/2/name"));
+}
+
+#[test]
+fn rpc_error_with_field_keeps_its_code_and_points_at_the_field() {
+    let error = RpcError::with_field(ErrorCode::KEY_REQUIRED, "/api_key", "It needs a key.");
+    assert_eq!(error.code, ErrorCode::KEY_REQUIRED);
+    assert_eq!(error.message, "It needs a key.");
+    assert_eq!(error.field(), Some("/api_key"));
+}
+
+#[test]
+fn rpc_error_field_without_a_pointer_in_its_data_is_none() {
+    let error = RpcError::new(ErrorCode::MODEL_NOT_FOUND, "no model x").with_data(json!(["y"]));
+    assert_eq!(error.field(), None);
+    assert_eq!(RpcError::new(ErrorCode::INVALID_PARAMS, "x").field(), None);
+}
+
+#[test]
 fn rpc_error_displays_its_message_and_code() {
     let error = RpcError::new(ErrorCode::CANCELLED, "cancelled");
     assert_eq!(error.to_string(), "cancelled (code 1002)");
@@ -83,6 +106,54 @@ fn error_code_names_match_their_constants_and_unknown_codes_say_so() {
     assert_eq!(ErrorCode::MODEL_NOT_FOUND.name(), "MODEL_NOT_FOUND");
     assert_eq!(ErrorCode::PARSE_ERROR.name(), "PARSE_ERROR");
     assert_eq!(ErrorCode(4_242).name(), "UNKNOWN");
+}
+
+#[test]
+fn error_code_playbook_codes_are_named_and_sit_in_the_1400_range() {
+    let codes = [
+        (ErrorCode::PLAYBOOK_NOT_FOUND, "PLAYBOOK_NOT_FOUND"),
+        (ErrorCode::PLAYBOOK_EXISTS, "PLAYBOOK_EXISTS"),
+        (ErrorCode::PLAYBOOK_IN_USE, "PLAYBOOK_IN_USE"),
+        (ErrorCode::PLAYBOOK_NEEDS_TOOLS, "PLAYBOOK_NEEDS_TOOLS"),
+    ];
+    for (code, name) in codes {
+        assert_eq!(code.name(), name);
+        assert!((1_400..1_500).contains(&code.0), "{name} is {}", code.0);
+    }
+}
+
+#[test]
+fn error_code_integration_codes_are_named_and_sit_in_the_1500_range() {
+    let codes = [
+        (ErrorCode::INTEGRATION_EXISTS, "INTEGRATION_EXISTS"),
+        (ErrorCode::INTEGRATION_NOT_FOUND, "INTEGRATION_NOT_FOUND"),
+        (ErrorCode::INTEGRATION_FAILED, "INTEGRATION_FAILED"),
+        (ErrorCode::TOOL_NAME_CONFLICT, "TOOL_NAME_CONFLICT"),
+        (ErrorCode::INTEGRATION_IN_USE, "INTEGRATION_IN_USE"),
+    ];
+    for (code, name) in codes {
+        assert_eq!(code.name(), name);
+        assert!((1_500..1_600).contains(&code.0), "{name} is {}", code.0);
+    }
+}
+
+#[test]
+fn error_code_skill_codes_are_named_and_sit_in_the_1600_range() {
+    let codes = [
+        (ErrorCode::SKILL_NOT_FOUND, "SKILL_NOT_FOUND"),
+        (ErrorCode::SKILL_EXISTS, "SKILL_EXISTS"),
+        (ErrorCode::SKILL_IN_USE, "SKILL_IN_USE"),
+    ];
+    for (code, name) in codes {
+        assert_eq!(code.name(), name);
+        assert!((1_600..1_700).contains(&code.0), "{name} is {}", code.0);
+    }
+}
+
+#[test]
+fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
+    assert_eq!(ErrorCode::MEMORY_NOT_FOUND.name(), "MEMORY_NOT_FOUND");
+    assert!((1_700..1_800).contains(&ErrorCode::MEMORY_NOT_FOUND.0));
 }
 
 #[test]

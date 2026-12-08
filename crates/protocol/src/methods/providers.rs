@@ -106,6 +106,9 @@ pub struct ModelInfo {
     pub id: String,
     /// The provider's name.
     pub provider: String,
+    /// The model refused the tools it was offered, so it answers without them (protocol 1.4).
+    #[serde(default)]
+    pub no_tools: bool,
 }
 
 /// A provider that couldn't be asked for its models.

@@ -2,6 +2,11 @@ import { For } from "solid-js";
 
 const SHAPES = {
   home: ["M3 11 12 4l9 7", "M5 10v10h14V10", "M10 20v-6h4v6"],
+  chat: [
+    "M6 4h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-4 3.5V17a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2",
+    "M8 9h8",
+    "M8 12.5h5",
+  ],
   approvals: ["M4 13h4l2 3h4l2-3h4", "M4 13 6.5 5h11L20 13v6H4z"],
   workflows: [
     "M5 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5",
@@ -18,6 +23,13 @@ const SHAPES = {
     "M15 14h.01",
   ],
   connections: ["M9 3v5", "M15 3v5", "M6 8h12v3a6 6 0 0 1-12 0z", "M12 17v4"],
+  integrations: [
+    "M5 4h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1",
+    "M5 14h14a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1",
+    "M8 7h.01",
+    "M8 17h.01",
+    "M12 10v4",
+  ],
   settings: [
     "M4 6h9",
     "M19 6h1",
@@ -43,6 +55,15 @@ const SHAPES = {
   next: ["M9 6l6 6-6 6"],
   back: ["M15 6l-6 6 6 6"],
   model: ["M12 3 20 7.5v9L12 21l-8-4.5v-9z", "M4 7.5 12 12l8-4.5", "M12 12v9"],
+  toolkit: ["M4 9h16v10H4z", "M9 9V6h6v3", "M4 13h16", "M11 13v2h2v-2"],
+  playbooks: ["M4 19V5a2 2 0 0 1 2-2h13v14H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h13v-4", "M8 7h7"],
+  skills: [
+    "M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3",
+    "M9.5 19h5",
+    "M10.5 21.5h3",
+  ],
+  memories: ["M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1"],
+  logs: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
 } as const;
 
 export type IconName = keyof typeof SHAPES;

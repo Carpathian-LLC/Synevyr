@@ -4,7 +4,7 @@ use std::io;
 use std::sync::Arc;
 
 use synevyr_client::{Client, ClientError};
-use synevyr_daemon::{Daemon, DaemonError, MemoryStore, SecretStore};
+use synevyr_daemon::{Daemon, MemoryStore, SecretStore};
 use synevyr_protocol::Home;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -15,7 +15,7 @@ pub struct TestDaemon {
     home: Home,
     secrets: Arc<MemoryStore>,
     stop: Option<oneshot::Sender<()>>,
-    task: Option<JoinHandle<Result<(), DaemonError>>>,
+    task: Option<JoinHandle<()>>,
     folder: tempfile::TempDir,
 }
 
@@ -71,20 +71,31 @@ impl TestDaemon {
     ///
     /// # Errors
     ///
-    /// Fails when the old daemon's run failed or the new one can't start.
+    /// Fails when the old daemon's task panicked or the new one can't start.
     pub async fn restart(mut self) -> io::Result<Self> {
         self.halt().await?;
         let Self { folder, home, secrets, .. } = self;
         Self::serve(folder, home, secrets).await
     }
 
-    /// Stops the daemon and waits for it to finish, returning how its run ended.
+    /// Stops the daemon and waits for it to finish.
     ///
     /// # Errors
     ///
-    /// Fails when the daemon's run failed or its task panicked.
+    /// Fails when the daemon's task panicked.
     pub async fn stop(mut self) -> io::Result<()> {
         self.halt().await
+    }
+
+    /// Stops the daemon, so every pending line of its model log is written, and returns the
+    /// log's text, read before the temp home goes.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the daemon's task panicked or the log can't be read.
+    pub async fn model_log(mut self) -> io::Result<String> {
+        self.halt().await?;
+        std::fs::read_to_string(self.home.model_log())
     }
 
     async fn halt(&mut self) -> io::Result<()> {
@@ -93,7 +104,7 @@ impl TestDaemon {
             let _ = stop.send(());
         }
         match self.task.take() {
-            Some(task) => task.await.map_err(io::Error::other)?.map_err(io::Error::other),
+            Some(task) => task.await.map_err(io::Error::other),
             None => Ok(()),
         }
     }

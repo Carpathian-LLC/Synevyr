@@ -22,6 +22,7 @@ The protocol is the contract between the daemon and every harness, CLI and conso
 
 - Adding a method or an optional field is a minor change.
 - Removing or renaming a method, or changing a field's meaning, is a major change. The daemon keeps serving the previous major for one release cycle, as `architecture.md` section 4 requires.
+- Until Synevyr's first release, a change to a field's meaning is a minor change, since every client lives in this repository and changes with the daemon. `architecture.md` section 4 names the changes made this way; add yours there. The first release ends the exception.
 - `protocol.version` negotiation is tested for N and N-1 in every major change.
 
 ## Keywords

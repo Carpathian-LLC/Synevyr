@@ -1,12 +1,12 @@
 import type { JSX } from "solid-js";
-import { For, Show } from "solid-js";
+import { Index, Show } from "solid-js";
 
 import { Icon, type IconName } from "./Icon";
 
 export interface StatProps {
   icon: IconName;
   label: string;
-  value: number | string;
+  value: number | string | undefined;
   detail?: JSX.Element;
   tone?: "waiting" | "error" | "running" | "success" | undefined;
   onOpen?: (() => void) | undefined;
@@ -23,7 +23,7 @@ export function Stat(props: StatProps) {
         class="stat-value"
         classList={{ [`tone-${props.tone ?? ""}`]: props.tone !== undefined }}
       >
-        {props.value}
+        {props.value ?? " "}
       </div>
       <Show when={props.detail}>
         <div class="stat-detail">{props.detail}</div>
@@ -71,7 +71,7 @@ export function Progress(props: ProgressProps) {
 }
 
 export interface TabsProps<K extends string> {
-  tabs: { key: K; label: string; count?: number }[];
+  tabs: { key: K; label: string; count?: number | undefined }[];
   current: K;
   onSelect: (key: K) => void;
 }
@@ -79,22 +79,22 @@ export interface TabsProps<K extends string> {
 export function Tabs<K extends string>(props: TabsProps<K>) {
   return (
     <div class="tabs" role="tablist">
-      <For each={props.tabs}>
+      <Index each={props.tabs}>
         {(tab) => (
           <button
             type="button"
             role="tab"
             class="tab"
-            aria-selected={props.current === tab.key}
-            onClick={() => props.onSelect(tab.key)}
+            aria-selected={props.current === tab().key}
+            onClick={() => props.onSelect(tab().key)}
           >
-            {tab.label}
-            <Show when={tab.count !== undefined}>
-              <span class="tab-count">{tab.count}</span>
+            {tab().label}
+            <Show when={tab().count !== undefined}>
+              <span class="tab-count">{tab().count}</span>
             </Show>
           </button>
         )}
-      </For>
+      </Index>
     </div>
   );
 }

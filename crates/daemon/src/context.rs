@@ -15,9 +15,11 @@ use tokio_util::task::TaskTracker;
 
 use crate::catalog;
 use crate::engine::Engine;
+use crate::model_log::ModelLog;
 use crate::providers::Endpoint;
 use crate::secrets::{SecretStore, provider_account};
 use crate::state::{ProviderRow, StateError, Store};
+use crate::tools::{Gate, Registry};
 
 /// State shared by every connection.
 pub struct Shared {
@@ -27,10 +29,16 @@ pub struct Shared {
     pub secrets: Arc<dyn SecretStore>,
     /// The HTTP client for provider calls.
     pub http: reqwest::Client,
+    /// Where every model call is recorded.
+    pub model_log: ModelLog,
     /// When the daemon started.
     pub started: Instant,
     /// The workflow runs in progress.
     pub engine: Engine,
+    /// The tools models call.
+    pub tools: Registry,
+    /// The tool calls waiting for a person's decision.
+    pub gate: Gate,
     /// Fires when the daemon starts stopping.
     pub stopping: CancellationToken,
     /// Work that outlives the request that started it, such as a run. The daemon waits for it

@@ -12,4 +12,22 @@ export default [
     ...solid,
     languageOptions: { ...solid.languageOptions, globals: globals.browser },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/api.ts", "src/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@tauri-apps/api/core",
+              message:
+                "Call the app through src/api.ts, where commands.test.ts checks that the app registers each command.",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ];

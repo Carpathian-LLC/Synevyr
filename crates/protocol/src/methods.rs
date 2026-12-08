@@ -7,20 +7,47 @@
 mod tests;
 
 mod daemon;
+mod integrations;
+mod memories;
+mod playbooks;
 mod providers;
 mod sessions;
+mod skills;
+mod tools;
 mod workflows;
 
 pub use daemon::{StatusResult, VersionParams, VersionResult};
+pub use integrations::{
+    AddIntegrationParams, INTEGRATION_ADD, INTEGRATION_LIST, INTEGRATION_PROGRESS,
+    INTEGRATION_REFRESH, INTEGRATION_REMOVE, IntegrationInfo, IntegrationKind, IntegrationParams,
+    IntegrationProgressParams, IntegrationStage, IntegrationsResult, ServerSpec, VariableNames,
+    given_twice, is_variable, not_a_variable, variable_field,
+};
+pub use memories::{
+    KeepMemoryParams, ListMemoriesParams, MAX_MEMORY_CHARS, MEMORY_KEEP, MEMORY_LIST,
+    MEMORY_REMOVE, MEMORY_WRITE, MemoriesResult, MemoryInfo, MemoryState, RemoveMemoryParams,
+    WriteMemoryParams,
+};
+pub use playbooks::{
+    PlaybookInfo, PlaybookSpec, PlaybooksResult, RemovePlaybookParams, SavePlaybookParams,
+};
 pub use providers::{
     AddProviderParams, CatalogEntry, CatalogResult, ModelInfo, ModelsResult, ProviderFailure,
     ProviderInfo, ProvidersResult, RemoveProviderParams, Wire,
 };
 pub use sessions::{CancelParams, ChatMessage, CompleteParams, CompleteResult, DeltaParams, Role};
+pub use skills::{
+    RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo, SkillSpec,
+    SkillsResult,
+};
+pub use tools::{
+    CallStatus, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolCallParams, ToolInfo,
+    ToolsResult,
+};
 pub use workflows::{
     ApproveRunParams, ListRunsParams, RemoveWorkflowParams, RunChangedParams, RunInfo, RunParams,
-    RunStatus, RunStepInfo, RunSummary, RunWorkflowParams, RunsResult, StepKind, StepSpec,
-    StepStatus, WorkflowInfo, WorkflowSpec, WorkflowsResult,
+    RunStatus, RunStepInfo, RunSummary, RunWorkflowParams, RunsResult, SaveWorkflowParams,
+    StepKind, StepSpec, StepStatus, WorkflowInfo, WorkflowSpec, WorkflowsResult,
 };
 
 use crate::ErrorCode;
@@ -43,9 +70,11 @@ pub const MODEL_LIST: &str = "model.list";
 pub const SESSION_COMPLETE: &str = "session.complete";
 /// Notification: one piece of a streamed reply.
 pub const SESSION_DELTA: &str = "session.delta";
+/// Notification: a tool call the model made changed, such as one now waiting for a person.
+pub const SESSION_TOOL: &str = "session.tool";
 /// Notification: stop a request in flight, including the upstream call it made.
 pub const CANCEL: &str = "$/cancel";
-/// Saves a workflow, replacing one of the same name.
+/// Saves a new or edited workflow, never over another one.
 pub const WORKFLOW_SAVE: &str = "workflow.save";
 /// Lists every workflow with its most recent run.
 pub const WORKFLOW_LIST: &str = "workflow.list";
@@ -53,7 +82,7 @@ pub const WORKFLOW_LIST: &str = "workflow.list";
 pub const WORKFLOW_REMOVE: &str = "workflow.remove";
 /// Starts a run of a workflow and answers at once with the run's number.
 pub const WORKFLOW_RUN: &str = "workflow.run";
-/// Lists the most recent runs, newest first.
+/// Lists recent runs and every run still waiting for approval, newest first.
 pub const RUN_LIST: &str = "run.list";
 /// Reports one run with every step and its output.
 pub const RUN_GET: &str = "run.get";
@@ -65,6 +94,18 @@ pub const RUN_CHANGED: &str = "run.changed";
 pub const RUN_APPROVE: &str = "run.approve";
 /// Stops a run.
 pub const RUN_CANCEL: &str = "run.cancel";
+/// Lists every tool models can call, with the grade each runs at.
+pub const TOOL_LIST: &str = "tool.list";
+/// Changes the grade a tool's calls run at.
+pub const TOOL_GRADE: &str = "tool.grade";
+/// Approves or declines a tool call waiting for a person.
+pub const TOOL_DECIDE: &str = "tool.decide";
+/// Lists every playbook.
+pub const PLAYBOOK_LIST: &str = "playbook.list";
+/// Saves a new or edited playbook, never over another one.
+pub const PLAYBOOK_SAVE: &str = "playbook.save";
+/// Deletes a playbook no saved workflow uses.
+pub const PLAYBOOK_REMOVE: &str = "playbook.remove";
 
 /// Who sends a message and whether it expects an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +212,9 @@ pub const CATALOG: &[MethodSpec] = &[
             ErrorCode::MODEL_NOT_FOUND,
             ErrorCode::MODEL_REQUIRED,
             ErrorCode::PROVIDER_FAILED,
+            ErrorCode::ROUND_LIMIT,
+            ErrorCode::PLAYBOOK_NOT_FOUND,
+            ErrorCode::PLAYBOOK_NEEDS_TOOLS,
             ErrorCode::CANCELLED,
         ],
     },
@@ -179,6 +223,14 @@ pub const CATALOG: &[MethodSpec] = &[
         direction: Direction::ToClient,
         summary: "One piece of a streamed reply, sent while session.complete runs.",
         params: "DeltaParams",
+        result: "-",
+        errors: &[],
+    },
+    MethodSpec {
+        name: SESSION_TOOL,
+        direction: Direction::ToClient,
+        summary: "A tool call changed, sent while session.complete runs; waiting means decide it.",
+        params: "ToolCallParams",
         result: "-",
         errors: &[],
     },
@@ -193,10 +245,14 @@ pub const CATALOG: &[MethodSpec] = &[
     MethodSpec {
         name: WORKFLOW_SAVE,
         direction: Direction::Request,
-        summary: "Saves a workflow, replacing one of the same name.",
-        params: "WorkflowSpec",
+        summary: "Saves a new or edited workflow, never over another one.",
+        params: "SaveWorkflowParams",
         result: "WorkflowInfo",
-        errors: &[ErrorCode::NOT_NEGOTIATED],
+        errors: &[
+            ErrorCode::NOT_NEGOTIATED,
+            ErrorCode::WORKFLOW_EXISTS,
+            ErrorCode::PLAYBOOK_NOT_FOUND,
+        ],
     },
     MethodSpec {
         name: WORKFLOW_LIST,
@@ -225,7 +281,7 @@ pub const CATALOG: &[MethodSpec] = &[
     MethodSpec {
         name: RUN_LIST,
         direction: Direction::Request,
-        summary: "Lists the most recent runs, newest first.",
+        summary: "Lists recent runs and every run still waiting for approval, newest first.",
         params: "ListRunsParams",
         result: "RunsResult",
         errors: &[ErrorCode::NOT_NEGOTIATED],
@@ -257,7 +313,7 @@ pub const CATALOG: &[MethodSpec] = &[
     MethodSpec {
         name: RUN_APPROVE,
         direction: Direction::Request,
-        summary: "Approves or rejects the step a run is waiting on.",
+        summary: "Approves or rejects the step, or the tool call, a run is waiting on.",
         params: "ApproveRunParams",
         result: "RunSummary",
         errors: &[
@@ -275,4 +331,47 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "RunSummary",
         errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::RUN_NOT_FOUND, ErrorCode::CANCELLED],
     },
+    MethodSpec {
+        name: TOOL_LIST,
+        direction: Direction::Request,
+        summary: "Lists every tool models can call, with the grade each runs at.",
+        params: "none",
+        result: "ToolsResult",
+        errors: &[ErrorCode::NOT_NEGOTIATED],
+    },
+    MethodSpec {
+        name: TOOL_GRADE,
+        direction: Direction::Request,
+        summary: "Changes the grade a tool's calls run at, never below its floor.",
+        params: "GradeToolParams",
+        result: "ToolInfo",
+        errors: &[
+            ErrorCode::NOT_NEGOTIATED,
+            ErrorCode::TOOL_NOT_FOUND,
+            ErrorCode::GRADE_BELOW_FLOOR,
+        ],
+    },
+    MethodSpec {
+        name: TOOL_DECIDE,
+        direction: Direction::Request,
+        summary: "Approves or declines a tool call waiting for a person, then reports it.",
+        params: "DecideCallParams",
+        result: "ToolCallInfo",
+        errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::CALL_NOT_WAITING, ErrorCode::CANCELLED],
+    },
+    playbooks::LIST,
+    playbooks::SAVE,
+    playbooks::REMOVE,
+    integrations::LIST,
+    integrations::ADD,
+    integrations::PROGRESS,
+    integrations::REFRESH,
+    integrations::REMOVE,
+    skills::LIST,
+    skills::SAVE,
+    skills::REMOVE,
+    memories::LIST,
+    memories::KEEP,
+    memories::WRITE,
+    memories::REMOVE,
 ];

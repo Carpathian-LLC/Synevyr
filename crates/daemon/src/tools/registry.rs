@@ -1,0 +1,211 @@
+//! Every tool models can call: finding the one a call names, the grade each runs at, how each
+//! is offered to a model, and running a call.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::Value;
+use synevyr_protocol::methods::{Grade, ToolInfo};
+use tokio::sync::OnceCell;
+
+use super::builtin::{Builtin, math_calculate, runs_read_output, time_now, web_fetch};
+use super::integrated::{self, Integrated, IntegratedTool};
+use super::memory;
+use super::web_fetch::{FetchLimits, NetworkGuard, WebClient};
+use crate::providers::ToolSpec;
+use crate::secrets::SecretStore;
+use crate::state::{StateError, Store};
+
+/// A tool models can call: one built into the daemon, or one an integration's server offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tool {
+    /// A tool built into the daemon.
+    Builtin(Builtin),
+    /// A tool an integration's server offers.
+    Integrated(Arc<IntegratedTool>),
+}
+
+/// The tools, and what running them shares: the web client fetches go through, built on the
+/// first fetch so a daemon whose models never fetch never builds one, and each integration's
+/// client.
+#[derive(Debug)]
+pub struct Registry {
+    guard: NetworkGuard,
+    web: OnceCell<WebClient>,
+    integrated: Integrated,
+}
+
+#[cfg(test)]
+impl Default for Registry {
+    fn default() -> Self {
+        Self::new(Arc::new(crate::secrets::MemoryStore::default()))
+    }
+}
+
+impl Registry {
+    /// The built-in tools, with integrations' secrets read from `keychain`. Integrations'
+    /// tools join with [`Integrated::load`].
+    #[must_use]
+    pub fn new(keychain: Arc<dyn SecretStore>) -> Self {
+        Self::guarded(NetworkGuard::STRICT, keychain)
+    }
+
+    fn guarded(guard: NetworkGuard, keychain: Arc<dyn SecretStore>) -> Self {
+        Self { guard, web: OnceCell::new(), integrated: Integrated::new(keychain) }
+    }
+
+    /// A registry whose fetches may reach this machine, so a test can fetch from a server on
+    /// it.
+    #[cfg(test)]
+    pub(crate) fn allowing_loopback() -> Self {
+        let keychain = Arc::new(crate::secrets::MemoryStore::default());
+        Self::guarded(NetworkGuard::allowing_loopback(), keychain)
+    }
+
+    /// The integrations' tools and clients.
+    #[must_use]
+    pub fn integrated(&self) -> &Integrated {
+        &self.integrated
+    }
+
+    /// The tool `name` names: the name a model calls it by, or the one clients use.
+    #[must_use]
+    pub fn find(&self, name: &str) -> Option<Tool> {
+        let builtin = Builtin::called(name).map(Tool::Builtin);
+        builtin.or_else(|| self.integrated.find(name).map(Tool::Integrated))
+    }
+
+    /// Every tool: the built-in ones, then each integration's.
+    fn tools(&self) -> Vec<Tool> {
+        let builtin = Builtin::ALL.into_iter().map(Tool::Builtin);
+        builtin.chain(self.integrated.tools().into_iter().map(Tool::Integrated)).collect()
+    }
+
+    /// Every tool, by name, at the grade it runs at now.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn infos(&self, store: &Store) -> Result<Vec<ToolInfo>, StateError> {
+        let raised = store.tool_grades().await?;
+        Ok(self.tools().iter().map(|tool| tool.info(tool.graded(&raised))).collect())
+    }
+
+    /// Every tool as a model is offered it, by the name the model calls it by.
+    #[must_use]
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        self.tools().iter().map(Tool::spec).collect()
+    }
+
+    /// Runs a call of `tool` with `arguments`, in an answer given with `playbook` or with none,
+    /// and returns what goes back to the model: the tool's output, or why it failed. Dropping
+    /// the future stops the call.
+    pub async fn run(
+        &self,
+        store: &Store,
+        tool: Tool,
+        arguments: &Value,
+        playbook: Option<&str>,
+    ) -> Result<String, String> {
+        match tool {
+            Tool::Builtin(Builtin::MathCalculate) => math_calculate(arguments),
+            Tool::Builtin(Builtin::MemorySearch) => {
+                memory::search(store, playbook, arguments).await
+            }
+            Tool::Builtin(Builtin::MemorySuggest) => {
+                memory::suggest(store, playbook, arguments).await
+            }
+            Tool::Builtin(Builtin::RunsReadOutput) => runs_read_output(store, arguments).await,
+            Tool::Builtin(Builtin::TimeNow) => time_now(arguments),
+            Tool::Builtin(Builtin::WebFetch) => {
+                let build = || async { WebClient::new(self.guard, FetchLimits::default()) };
+                let client = self.web.get_or_try_init(build).await.map_err(|e| e.to_string())?;
+                web_fetch(client, arguments).await
+            }
+            Tool::Integrated(tool) => self.integrated.run(store, &tool, arguments).await,
+        }
+    }
+}
+
+impl Tool {
+    /// The name clients and the protocol use.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Builtin(builtin) => builtin.name(),
+            Self::Integrated(tool) => &tool.name,
+        }
+    }
+
+    /// The name a model calls it by, which only takes letters, digits, `_` and `-`.
+    #[must_use]
+    pub fn model_name(&self) -> String {
+        match self {
+            Self::Builtin(builtin) => builtin.model_name(),
+            Self::Integrated(tool) => tool.model_name.clone(),
+        }
+    }
+
+    /// The lowest grade it can be set to.
+    #[must_use]
+    pub fn floor(&self) -> Grade {
+        match self {
+            Self::Builtin(builtin) => builtin.floor(),
+            Self::Integrated(_) => integrated::FLOOR,
+        }
+    }
+
+    /// Whether it works only in an answer given with a playbook, so an answer without one
+    /// isn't offered it.
+    #[must_use]
+    pub fn needs_playbook(&self) -> bool {
+        matches!(self, Self::Builtin(builtin) if builtin.needs_playbook())
+    }
+
+    /// The grade it runs at until a person sets another: a built-in tool's floor, and G3 for
+    /// an integration's.
+    #[must_use]
+    pub fn start(&self) -> Grade {
+        match self {
+            Self::Builtin(builtin) => builtin.floor(),
+            Self::Integrated(_) => integrated::START,
+        }
+    }
+
+    /// The grade its calls run at, given every grade a person set: the one set for it, never
+    /// below its floor, or else the grade it starts at.
+    #[must_use]
+    pub fn graded(&self, set: &HashMap<String, Grade>) -> Grade {
+        set.get(self.name()).map_or(self.start(), |grade| self.floor().max(*grade))
+    }
+
+    /// The tool as `tool.list` shows it, at `grade`.
+    #[must_use]
+    pub fn info(&self, grade: Grade) -> ToolInfo {
+        let (description, input_schema, integration) = match self {
+            Self::Builtin(builtin) => {
+                (builtin.description().to_owned(), builtin.input_schema(), None)
+            }
+            Self::Integrated(tool) => (
+                tool.description.clone(),
+                tool.input_schema.clone(),
+                Some(tool.integration.clone()),
+            ),
+        };
+        let name = self.name().to_owned();
+        ToolInfo { name, description, grade, floor: self.floor(), input_schema, integration }
+    }
+
+    /// The tool as a model is offered it.
+    #[must_use]
+    pub fn spec(&self) -> ToolSpec {
+        let (description, input_schema) = match self {
+            Self::Builtin(builtin) => (builtin.description().to_owned(), builtin.input_schema()),
+            Self::Integrated(tool) => (tool.description.clone(), tool.input_schema.clone()),
+        };
+        ToolSpec { name: self.model_name(), description, input_schema }
+    }
+}

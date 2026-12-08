@@ -20,7 +20,7 @@ The full rules are in `Documentation/agent/standards/testing.md`. This is the wo
    - A tutorial step: the tutorial itself, executed by `trycmd`.
    - A console screen: an end-to-end browser test in `console/tests/`, which also produces the screenshot the docs use.
 3. Name it `<unit>_<condition>_<outcome>`, so a failure reads as a sentence.
-4. Reuse fixtures from `crates/testkit` (temp daemon, fake provider, controlled clock). A fixture written twice gets moved there.
+4. Reuse fixtures from `crates/testkit` (temp daemon, fake provider, fake website, fake MCP servers, controlled clock). A fixture written twice gets moved there. Console test helpers live in `console/src/test-support.tsx` under the same rule.
 
 ## Rules that keep tests honest
 

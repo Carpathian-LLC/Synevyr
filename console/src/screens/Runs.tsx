@@ -21,18 +21,19 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 export function Runs() {
   const go = useNav();
-  const [runs, { refetch }] = createResource(() => api.runs());
+  const [runs, { refetch }] = createResource(() => api.runs(), {
+    storage: api.reconcileBy<api.RunSummary[]>("id"),
+  });
   const [filter, setFilter] = createSignal<Filter>("all");
   every(LIVE_MS, () => void refetch());
 
   const all = () => api.loaded(runs) ?? [];
   const shown = () => all().filter((run) => filter() === "all" || run.status === filter());
-  const tabs = () =>
-    FILTERS.map((tab) => ({
-      ...tab,
-      count:
-        tab.key === "all" ? all().length : all().filter((run) => run.status === tab.key).length,
-    }));
+  const counted = (key: Filter) => {
+    if (!api.loaded(runs)) return undefined;
+    return key === "all" ? all().length : all().filter((run) => run.status === key).length;
+  };
+  const tabs = () => FILTERS.map((tab) => ({ ...tab, count: counted(tab.key) }));
 
   return (
     <Page title="Runs" lead="Every run on this machine, newest first, whoever started it.">
@@ -41,9 +42,11 @@ export function Runs() {
         <Show
           when={shown().length > 0}
           fallback={
-            <div class="empty">
-              {all().length === 0 ? "No runs yet. Start one from Workflows." : "No runs match."}
-            </div>
+            <Show when={api.loaded(runs)}>
+              <div class="empty">
+                {all().length === 0 ? "No runs yet. Start one from Workflows." : "No runs match."}
+              </div>
+            </Show>
           }
         >
           <RowList>

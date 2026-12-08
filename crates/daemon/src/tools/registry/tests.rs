@@ -1,0 +1,169 @@
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use synevyr_protocol::methods::Grade;
+use synevyr_testkit::{FakeSite, Page};
+
+use super::{Builtin, Registry, Tool};
+use crate::state::{Store, ToolRow};
+use crate::tools::named;
+
+const PAGE: &str = "<html><head><title>Kyiv</title></head><body><p>The capital.</p></body></html>";
+
+/// A registry with the `docs` integration's `search` tool in place.
+fn with_docs() -> Registry {
+    let registry = Registry::default();
+    let search = ToolRow {
+        name: "search".into(),
+        description: "Searches the docs.".into(),
+        input_schema: json!({ "type": "object" }),
+    };
+    drop(registry.integrated().install("docs", named("docs", &[search]).unwrap(), None));
+    registry
+}
+
+fn docs_search(registry: &Registry) -> Tool {
+    registry.find("docs.search").unwrap()
+}
+
+#[test]
+fn find_takes_the_name_clients_use_and_the_name_a_model_calls() {
+    let registry = Registry::default();
+    assert_eq!(registry.find("web.fetch"), Some(Tool::Builtin(Builtin::WebFetch)));
+    assert_eq!(registry.find("web_fetch"), Some(Tool::Builtin(Builtin::WebFetch)));
+    assert_eq!(registry.find("files.delete"), None);
+}
+
+#[test]
+fn find_takes_an_integrations_tool_by_either_name() {
+    let registry = with_docs();
+    let Some(Tool::Integrated(found)) = registry.find("docs_search") else {
+        panic!("docs_search wasn't found as an integration's tool");
+    };
+    assert_eq!((found.name.as_str(), found.integration.as_str()), ("docs.search", "docs"));
+    assert_eq!(registry.find("docs.search"), Some(Tool::Integrated(found)));
+}
+
+#[test]
+fn specs_offer_an_integrations_tools_after_the_built_in_ones() {
+    let specs = with_docs().specs();
+    let last = specs.last().unwrap();
+    assert_eq!(
+        (last.name.as_str(), last.description.as_str()),
+        ("docs_search", "Searches the docs.")
+    );
+}
+
+#[test]
+fn graded_of_an_integrations_tool_is_g3_until_set_and_never_below_g1() {
+    let registry = with_docs();
+    let search = docs_search(&registry);
+    assert_eq!(search.graded(&HashMap::new()), Grade::G3);
+    let set = |grade| HashMap::from([("docs.search".to_owned(), grade)]);
+    assert_eq!(search.graded(&set(Grade::G2)), Grade::G2);
+    assert_eq!(search.graded(&set(Grade::G0)), Grade::G1);
+}
+
+#[tokio::test]
+async fn infos_show_an_integrations_tool_with_its_integration_at_g3_above_a_g1_floor() {
+    let store = Store::in_memory().unwrap();
+    let infos = with_docs().infos(&store).await.unwrap();
+    let last = infos.last().unwrap();
+    assert_eq!(
+        (last.name.as_str(), last.grade, last.floor, last.integration.as_deref()),
+        ("docs.search", Grade::G3, Grade::G1, Some("docs"))
+    );
+    assert_eq!(infos.iter().filter(|info| info.integration.is_none()).count(), Builtin::ALL.len());
+}
+
+#[test]
+fn info_of_a_built_in_tool_names_no_integration() {
+    let info = Tool::Builtin(Builtin::TimeNow).info(Grade::G0);
+    assert_eq!((info.name.as_str(), info.integration), ("time.now", None));
+}
+
+#[test]
+fn specs_offer_every_tool_by_its_model_name_with_its_schema() {
+    let specs = Registry::default().specs();
+    let names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
+    let expected = [
+        "math_calculate",
+        "memory_search",
+        "memory_suggest",
+        "runs_read_output",
+        "time_now",
+        "web_fetch",
+    ];
+    assert_eq!(names, expected);
+    assert!(specs.iter().all(|spec| spec.input_schema["type"] == "object"));
+}
+
+#[test]
+fn graded_is_the_raised_grade_and_never_below_the_floor() {
+    let raised =
+        HashMap::from([("time.now".to_owned(), Grade::G3), ("web.fetch".to_owned(), Grade::G1)]);
+    assert_eq!(Tool::Builtin(Builtin::TimeNow).graded(&raised), Grade::G3);
+    assert_eq!(Tool::Builtin(Builtin::WebFetch).graded(&raised), Grade::G2);
+    assert_eq!(Tool::Builtin(Builtin::MathCalculate).graded(&raised), Grade::G0);
+}
+
+#[tokio::test]
+async fn infos_show_each_tool_at_its_raised_grade_beside_its_floor() {
+    let store = Store::in_memory().unwrap();
+    store.set_tool_grade("math.calculate", Some(Grade::G2)).await.unwrap();
+    let infos = Registry::default().infos(&store).await.unwrap();
+    let math = infos.iter().find(|info| info.name == "math.calculate").unwrap();
+    assert_eq!((math.grade, math.floor), (Grade::G2, Grade::G0));
+}
+
+#[tokio::test]
+async fn run_of_web_fetch_returns_the_pages_title_and_text() {
+    let site = FakeSite::start(vec![("/", Page::ok("text/html", PAGE))]).await.unwrap();
+    let store = Store::in_memory().unwrap();
+    let arguments = json!({ "url": site.url("/") });
+    let fetch = Tool::Builtin(Builtin::WebFetch);
+    let fetched = Registry::allowing_loopback().run(&store, fetch, &arguments, None).await;
+    let page: Value = serde_json::from_str(&fetched.unwrap()).unwrap();
+    assert_eq!((&page["title"], &page["status"]), (&json!("Kyiv"), &json!(200)));
+    assert!(page["text"].as_str().unwrap().contains("The capital."), "{page}");
+}
+
+#[tokio::test]
+async fn run_of_web_fetch_to_this_machine_by_default_is_refused_and_says_why() {
+    let site = FakeSite::start(vec![("/", Page::ok("text/html", PAGE))]).await.unwrap();
+    let store = Store::in_memory().unwrap();
+    let arguments = json!({ "url": site.url("/") });
+    let fetch = Tool::Builtin(Builtin::WebFetch);
+    let refused = Registry::default().run(&store, fetch, &arguments, None).await;
+    let why = refused.unwrap_err();
+    assert!(why.contains("a loopback address on this machine"), "{why}");
+    assert!(site.visits().is_empty(), "the fetch reached the site");
+}
+
+#[tokio::test]
+async fn run_of_a_memory_tool_without_a_playbook_is_refused_and_saves_nothing() {
+    let store = Store::in_memory().unwrap();
+    let suggest = Tool::Builtin(Builtin::MemorySuggest);
+    let draft = json!({ "text": "Readers are engineers." });
+    let why = Registry::default().run(&store, suggest, &draft, None).await.unwrap_err();
+    assert!(why.contains("memory_suggest") && why.contains("playbook"), "{why}");
+    assert_eq!(store.memories(None, None).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn run_of_memory_suggest_with_a_playbook_saves_it_for_that_playbook() {
+    let store = Store::in_memory().unwrap();
+    let suggest = Tool::Builtin(Builtin::MemorySuggest);
+    let draft = json!({ "text": "Readers are engineers." });
+    Registry::default().run(&store, suggest, &draft, Some("Writer")).await.unwrap();
+    let saved = store.memories(Some("Writer".into()), None).await.unwrap();
+    assert_eq!(saved.len(), 1);
+}
+
+#[test]
+fn needs_playbook_is_true_for_the_memory_tools_alone() {
+    let registry = Registry::default();
+    assert!(registry.find("memory_search").unwrap().needs_playbook());
+    assert!(registry.find("memory.suggest").unwrap().needs_playbook());
+    assert!(!registry.find("time.now").unwrap().needs_playbook());
+}

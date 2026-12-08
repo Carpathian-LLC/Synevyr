@@ -1,5 +1,5 @@
 //! Workflows and their runs. A workflow is a saved list of steps; a run is one pass through
-//! them, started by a controller (the app, the CLI, or an agent) and watched by anyone.
+//! them, started by a controller (the app or an agent) and watched by anyone.
 
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StepKind {
-    /// Sends the step's input to a model, with the step's instruction as the system message.
+    /// Sends the step's input to a model, with the step's instruction as the system message,
+    /// after its playbook's instructions when it has one.
     Model,
     /// Waits for a person to approve the work so far before the run goes on.
     Approval,
@@ -26,9 +27,13 @@ pub struct StepSpec {
     /// The instruction a model step sends as its system message. Empty for an approval.
     #[serde(default)]
     pub instruction: String,
+    /// The playbook a model step takes on, by name: its instructions go before the step's, and
+    /// it's offered only the playbook's tools (protocol 1.5). `None` for an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<String>,
 }
 
-/// Parameters of `workflow.save`: the whole workflow, which replaces one of the same name.
+/// A whole workflow, as `workflow.save` takes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowSpec {
     /// Its name, unique among workflows.
@@ -38,6 +43,18 @@ pub struct WorkflowSpec {
     pub description: String,
     /// Its steps, in the order they run.
     pub steps: Vec<StepSpec>,
+}
+
+/// Parameters of `workflow.save`: the whole workflow, and which saved workflow it edits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveWorkflowParams {
+    /// The workflow as it should be saved.
+    #[serde(flatten)]
+    pub workflow: WorkflowSpec,
+    /// The name the edited workflow is saved under, or `None` for a new workflow (protocol
+    /// 1.3). When it differs from the workflow's name, the save renames that workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 /// A saved workflow, with its most recent run.
@@ -84,7 +101,7 @@ pub struct RunWorkflowParams {
 pub enum RunStatus {
     /// A step is working.
     Running,
-    /// An approval step is waiting for a person.
+    /// An approval step, or a model step's tool call, is waiting for a person.
     Waiting,
     /// Every step finished.
     Succeeded,
@@ -110,7 +127,8 @@ pub enum StepStatus {
     Pending,
     /// Working now.
     Running,
-    /// Waiting for a person's approval.
+    /// Waiting for a person's approval: of the work so far for an approval step, or of the
+    /// waiting tool call in [`RunStepInfo::calls`] for a model step.
     Waiting,
     /// Finished.
     Done,
@@ -166,6 +184,13 @@ pub struct RunStepInfo {
     pub started_at: Option<u64>,
     /// When it finished.
     pub finished_at: Option<u64>,
+    /// The tool calls a model step made, in the order the model made them (protocol 1.4).
+    #[serde(default)]
+    pub calls: Vec<super::ToolCallInfo>,
+    /// The playbook the step takes on, or `None` for none and for an approval (protocol 1.5).
+    /// A step still to finish follows a rename; a finished one keeps the name it ran with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<String>,
 }
 
 /// A run with every step: the result of `run.get` and `run.watch`, and what `run.changed`
@@ -192,7 +217,7 @@ pub struct ListRunsParams {
 /// Result of `run.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunsResult {
-    /// The most recent runs, newest first.
+    /// Recent runs and every run still waiting for approval, newest first.
     pub runs: Vec<RunSummary>,
 }
 
@@ -208,7 +233,9 @@ pub struct RunParams {
 pub struct ApproveRunParams {
     /// The run waiting for approval.
     pub run: u64,
-    /// `true` lets the run go on; `false` rejects it, and the run fails.
+    /// For an approval step, `true` lets the run go on and `false` rejects it, and the run
+    /// fails. For a waiting tool call, `true` runs it and `false` declines it, and the model
+    /// goes on without it.
     pub approve: bool,
 }
 

@@ -31,14 +31,34 @@ pub fn resolve(requested: Option<&str>, providers: &[ProviderRow]) -> Result<Rou
     if providers.is_empty() {
         return Err(RpcError::new(
             ErrorCode::NO_PROVIDER,
-            "No AI provider is connected. Run `synevyr provider catalog` to see the platforms, \
-             then `synevyr provider add <platform>`.",
+            "No AI provider is connected. Connect one, then try again.",
         ));
     }
     match requested {
         Some(model) => named(model, providers),
         None => only_model(providers),
     }
+}
+
+/// The route to `model` at `provider` and nowhere else, for a step picked back up on the model
+/// that began it. Like a model named with its provider, it routes even when the provider's
+/// last listing missed the model.
+///
+/// # Errors
+///
+/// Fails with `PROVIDER_NOT_FOUND` when `provider` is no longer connected.
+pub fn pinned(provider: &str, model: &str, providers: &[ProviderRow]) -> Result<Route, RpcError> {
+    let Some(row) = providers.iter().find(|p| p.name == provider) else {
+        return Err(RpcError::new(
+            ErrorCode::PROVIDER_NOT_FOUND,
+            format!(
+                "The step began on {model} at {provider}, and {provider} is no longer \
+                 connected, so it can't go on. Run the workflow again to start it on a \
+                 connected model."
+            ),
+        ));
+    };
+    Ok(Route { provider: row.clone(), model: model.to_owned() })
 }
 
 fn named(model: &str, providers: &[ProviderRow]) -> Result<Route, RpcError> {
@@ -55,7 +75,7 @@ fn named(model: &str, providers: &[ProviderRow]) -> Result<Route, RpcError> {
         [provider] => Ok(Route { provider: (*provider).clone(), model: model.to_owned() }),
         [] => Err(RpcError::new(
             ErrorCode::MODEL_NOT_FOUND,
-            format!("No connected provider offers {model}. Run `synevyr models` to list them."),
+            format!("No connected provider offers {model}. Choose one of the models they offer."),
         )
         .with_data(json!({ "available": qualified(providers) }))),
         // Two platforms offering one id never pick for the caller, so a prompt never reaches
@@ -81,11 +101,11 @@ fn only_model(providers: &[ProviderRow]) -> Result<Route, RpcError> {
         (Some(route), None) => Ok(route),
         (None, _) => Err(RpcError::new(
             ErrorCode::MODEL_NOT_FOUND,
-            "The connected providers report no models. Run `synevyr models` to ask them again.",
+            "The connected providers report no models. Refresh their model lists, then try again.",
         )),
         (Some(_), Some(_)) => Err(RpcError::new(
             ErrorCode::MODEL_REQUIRED,
-            "Several models can answer. Name one with --model; `synevyr models` lists them.",
+            "Several models can answer, so choose the one to use.",
         )
         .with_data(json!({ "available": all }))),
     }

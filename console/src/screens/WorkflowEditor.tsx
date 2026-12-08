@@ -1,38 +1,32 @@
-import { Index, Show, createResource, createSignal, untrack } from "solid-js";
+import { For, Show, createResource, createSignal, untrack } from "solid-js";
+import { createStore } from "solid-js/store";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
-import { SelectField, TextField } from "../components/Field";
+import { DeleteCard } from "../components/DeleteCard";
+import { TextField } from "../components/Field";
+import { ModelField } from "../components/ModelField";
 import { Notice } from "../components/Notice";
+import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
+import { PlaybookField } from "../components/PlaybookField";
 import { Tabs } from "../components/Stat";
+import { createFormFailure } from "../failure";
+import { keepFocus, moved, passFocus } from "../focus";
 import { useNav } from "../nav";
 
-const PICK_FOR_ME = "";
+const PICK_FOR_ME = { value: "", label: "The only model connected" };
 
 export interface WorkflowEditorProps {
   name: string | null;
 }
 
 export function WorkflowEditor(props: WorkflowEditorProps) {
-  const [existing] = createResource(
-    () => props.name,
-    async (name) => (await api.workflows()).find((workflow) => workflow.name === name),
-  );
   return (
-    <>
-      <Show when={props.name === null || existing.state === "ready"}>
-        <Editor original={existing()} />
-      </Show>
-      <Show when={existing.error}>
-        {(error) => (
-          <Page title={props.name ?? "Workflow"} lead="This workflow couldn't be opened.">
-            <Notice kind="error">{api.failureOf(error()).message}</Notice>
-          </Page>
-        )}
-      </Show>
-    </>
+    <Opened name={props.name} kind="Workflow" back={{ to: "workflows" }} list={api.workflows}>
+      {(original) => <Editor original={original} />}
+    </Opened>
   );
 }
 
@@ -45,54 +39,67 @@ function blankStep(kind: api.StepKind, number: number): api.StepSpec {
   };
 }
 
+const STEP_FIELDS: Record<api.StepKind, readonly (keyof api.StepSpec)[]> = {
+  model: ["name", "playbook", "model", "instruction"],
+  approval: ["name"],
+};
+
+function fieldsOnScreen(steps: api.StepSpec[]): string[] {
+  return [
+    "/name",
+    "/description",
+    ...steps.flatMap((step, at) => STEP_FIELDS[step.kind].map((key) => `/steps/${at}/${key}`)),
+  ];
+}
+
 function Editor(props: { original: api.Workflow | undefined }) {
   const go = useNav();
   const [models] = createResource(api.models);
   const original = untrack(() => props.original);
   const [name, setName] = createSignal(original?.name ?? "");
   const [description, setDescription] = createSignal(original?.description ?? "");
-  const [steps, setSteps] = createSignal<api.StepSpec[]>(
-    original?.steps ?? [blankStep("model", 1)],
-  );
+  const [draft, setDraft] = createStore({
+    steps: original?.steps.map((step) => ({ ...step })) ?? [blankStep("model", 1)],
+  });
   const [busy, setBusy] = createSignal(false);
-  const [failure, setFailure] = createSignal<string>();
-  const [deleting, setDeleting] = createSignal(false);
+  const failure = createFormFailure(() => fieldsOnScreen(draft.steps));
+  const [playbooks] = createResource(api.playbooks);
 
-  const modelChoices = () => [
-    { value: PICK_FOR_ME, label: "The only model connected" },
-    ...(api.loaded(models)?.models ?? []).map((m) => ({
-      value: `${m.provider}/${m.id}`,
-      label: `${m.provider}/${m.id}`,
-    })),
-  ];
-
-  const update = (index: number, change: Partial<api.StepSpec>) =>
-    setSteps((all) => all.map((step, at) => (at === index ? { ...step, ...change } : step)));
-  const move = (index: number, by: number) =>
-    setSteps((all) => {
-      const next = [...all];
-      const [step] = next.splice(index, 1);
-      if (step) next.splice(index + by, 0, step);
-      return next;
-    });
-  const remove = (index: number) => setSteps((all) => all.filter((_, at) => at !== index));
-  const add = (kind: api.StepKind) => setSteps((all) => [...all, blankStep(kind, all.length + 1)]);
+  const typed = (field: string, set: (value: string) => void) => (value: string) => {
+    set(value);
+    failure.clearAt(field);
+  };
+  const update = (index: number, change: Partial<api.StepSpec>) => {
+    setDraft("steps", index, change);
+    for (const key of Object.keys(change)) failure.clearAt(`/steps/${index}/${key}`);
+  };
+  const move = (index: number, by: number) => {
+    const refocus = keepFocus();
+    failure.clearInside("/steps");
+    setDraft("steps", (all) => moved(all, index, by));
+    refocus();
+  };
+  const remove = (index: number) => {
+    const pass = passFocus();
+    failure.clearInside("/steps");
+    setDraft("steps", (all) => all.filter((_, at) => at !== index));
+    pass();
+  };
+  const add = (kind: api.StepKind) =>
+    setDraft("steps", (all) => [...all, blankStep(kind, all.length + 1)]);
 
   const save = async (thenRun: boolean) => {
     setBusy(true);
-    setFailure();
     try {
       const saved = await api.saveWorkflow({
         name: name(),
         description: description(),
-        steps: steps(),
+        steps: draft.steps.map((step) => ({ ...step })),
+        ...(props.original ? { replaces: props.original.name } : {}),
       });
-      if (props.original && props.original.name !== saved.name) {
-        await api.removeWorkflow(props.original.name);
-      }
       go(thenRun ? { to: "workflows", launch: saved.name } : { to: "workflows" });
     } catch (error) {
-      setFailure(api.failureOf(error).message);
+      failure.fail(error);
       setBusy(false);
     }
   };
@@ -103,7 +110,7 @@ function Editor(props: { original: api.Workflow | undefined }) {
       await api.removeWorkflow(props.original.name);
       go({ to: "workflows" });
     } catch (error) {
-      setFailure(api.failureOf(error).message);
+      failure.fail(error);
     }
   };
 
@@ -125,33 +132,48 @@ function Editor(props: { original: api.Workflow | undefined }) {
         </>
       }
     >
-      <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+      <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+      <Show when={playbooks.error}>
+        {(error) => (
+          <Notice kind="error">
+            Couldn't load the playbooks. {api.failureOf(error()).message}
+          </Notice>
+        )}
+      </Show>
       <Card>
         <div class="form-pair">
-          <TextField label="Name" value={name()} onInput={setName} placeholder="Contract review" />
+          <TextField
+            label="Name"
+            value={name()}
+            onInput={typed("/name", setName)}
+            error={failure.errorAt("/name")}
+          />
           <TextField
             label="What it's for (optional)"
             value={description()}
-            onInput={setDescription}
+            onInput={typed("/description", setDescription)}
             placeholder="Pulls the terms out of a contract and flags risks"
+            error={failure.errorAt("/description")}
           />
         </div>
       </Card>
       <div class="steps">
-        <Index each={steps()}>
+        <For each={draft.steps}>
           {(step, index) => (
             <StepCard
-              step={step()}
-              number={index + 1}
-              first={index === 0}
-              last={index === steps().length - 1}
-              choices={modelChoices()}
-              onChange={(change) => update(index, change)}
-              onMove={(by) => move(index, by)}
-              onRemove={() => remove(index)}
+              step={step}
+              number={index() + 1}
+              first={index() === 0}
+              last={index() === draft.steps.length - 1}
+              models={api.loaded(models)?.models ?? []}
+              playbooks={api.loaded(playbooks) ?? []}
+              errorAt={(key) => failure.errorAt(`/steps/${index()}/${key}`)}
+              onChange={(change) => update(index(), change)}
+              onMove={(by) => move(index(), by)}
+              onRemove={() => remove(index())}
             />
           )}
-        </Index>
+        </For>
       </div>
       <div class="row">
         <Button icon="plus" onClick={() => add("model")}>
@@ -162,26 +184,10 @@ function Editor(props: { original: api.Workflow | undefined }) {
         </Button>
       </div>
       <Show when={props.original}>
-        <Card
-          title="Delete This Workflow"
+        <DeleteCard
+          thing="Workflow"
           detail="Its past runs stay in Runs."
-          actions={
-            <Show
-              when={deleting()}
-              fallback={
-                <Button kind="danger" onClick={() => setDeleting(true)}>
-                  Delete
-                </Button>
-              }
-            >
-              <div class="row">
-                <Button onClick={() => setDeleting(false)}>Cancel</Button>
-                <Button kind="danger" onClick={() => void deleteWorkflow()}>
-                  Delete Workflow
-                </Button>
-              </div>
-            </Show>
-          }
+          onDelete={deleteWorkflow}
         />
       </Show>
     </Page>
@@ -193,7 +199,9 @@ interface StepCardProps {
   number: number;
   first: boolean;
   last: boolean;
-  choices: { value: string; label: string }[];
+  models: api.Model[];
+  playbooks: api.Playbook[];
+  errorAt: (key: keyof api.StepSpec) => string | undefined;
   onChange: (change: Partial<api.StepSpec>) => void;
   onMove: (by: number) => void;
   onRemove: () => void;
@@ -201,8 +209,15 @@ interface StepCardProps {
 
 function StepCard(props: StepCardProps) {
   const isModel = () => props.step.kind === "model";
+  const shows = (key: keyof api.StepSpec) => STEP_FIELDS[props.step.kind].includes(key);
+  const firstModel = () => {
+    const model = api.playbookModel(props.playbooks, props.step.playbook);
+    return model
+      ? { value: PICK_FOR_ME.value, label: `The playbook's model, ${model}` }
+      : PICK_FOR_ME;
+  };
   return (
-    <section class="card" classList={{ "step-approval": !isModel() }}>
+    <Card approval={!isModel()}>
       <div class="step-head">
         <div class="row">
           <span class="step-meta">Step {props.number}</span>
@@ -214,7 +229,9 @@ function StepCard(props: StepCardProps) {
             current={props.step.kind}
             onSelect={(kind: api.StepKind) =>
               props.onChange(
-                kind === "approval" ? { kind, model: null, instruction: "" } : { kind },
+                kind === "approval"
+                  ? { kind, model: null, instruction: "", playbook: null }
+                  : { kind },
               )
             }
           />
@@ -237,26 +254,36 @@ function StepCard(props: StepCardProps) {
           <Button kind="quiet" icon="trash" label="Remove step" onClick={() => props.onRemove()} />
         </div>
       </div>
-      <TextField
-        label="Name"
-        value={props.step.name}
-        onInput={(name) => props.onChange({ name })}
-      />
-      <Show
-        when={isModel()}
-        fallback={
-          <div class="step-meta">
-            The run stops here until you approve what the steps above produced. Rejecting ends the
-            run.
-          </div>
-        }
-      >
-        <SelectField
-          label="Model"
-          value={props.step.model ?? PICK_FOR_ME}
-          choices={props.choices}
-          onChange={(model) => props.onChange({ model: model === PICK_FOR_ME ? null : model })}
+      <Show when={shows("name")}>
+        <TextField
+          label="Name"
+          value={props.step.name}
+          onInput={(name) => props.onChange({ name })}
+          error={props.errorAt("name")}
         />
+      </Show>
+      <Show when={shows("playbook")}>
+        <PlaybookField
+          label="Who does it"
+          playbooks={props.playbooks}
+          value={props.step.playbook ?? ""}
+          hint="Pick a playbook to give the model a role and its own tools."
+          error={props.errorAt("playbook")}
+          onChange={(playbook) => props.onChange({ playbook: playbook === "" ? null : playbook })}
+        />
+      </Show>
+      <Show when={shows("model")}>
+        <ModelField
+          models={props.models}
+          value={props.step.model ?? PICK_FOR_ME.value}
+          first={firstModel()}
+          onChange={(model) =>
+            props.onChange({ model: model === PICK_FOR_ME.value ? null : model })
+          }
+          error={props.errorAt("model")}
+        />
+      </Show>
+      <Show when={shows("instruction")}>
         <TextField
           label="Instruction"
           multiline
@@ -264,8 +291,15 @@ function StepCard(props: StepCardProps) {
           onInput={(instruction) => props.onChange({ instruction })}
           placeholder="Pull out every date, amount and party."
           hint="Sent to the model as its instructions. The step's input follows it."
+          error={props.errorAt("instruction")}
         />
       </Show>
-    </section>
+      <Show when={!isModel()}>
+        <div class="step-meta">
+          The run stops here until you approve what the steps above produced. Rejecting ends the
+          run.
+        </div>
+      </Show>
+    </Card>
   );
 }

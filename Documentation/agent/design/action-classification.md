@@ -25,7 +25,7 @@ This reframing matters because it makes the system's job concrete. Instead of as
 
 **G0, no effect.** Reads, queries, dry runs, plan generation. Executes freely, logged at debug level.
 
-**G1, reversible and local.** Writes inside the agent's own workspace, creating a branch, drafting a file. Executes freely, logged and undoable.
+**G1, reversible and local.** Writes inside the agent's own workspace, creating a branch, drafting a file. Executes freely, logged and undoable. Synevyr's `memory.suggest` is one: it saves a draft memory that waits for a person, who keeps it or discards it in one step, and no model reads it until it's kept.
 
 **G2, externally visible or costly.** Sending a message, opening a PR, calling a paid API above a threshold, writing to shared storage, deploying to staging. Requires approval unless the role pre-authorizes the specific class.
 
@@ -219,4 +219,4 @@ This is what makes "why was this allowed" answerable months later, which is the 
 
 ## Keywords
 
-action classification, consequence grades, approval gates, deterministic rules, classifier, escalation, refuse, measurement, reviewer, agent actions, harness pre-check, plugin rules, jurisdiction
+action classification, consequence grades, approval gates, deterministic rules, classifier, escalation, refuse, measurement, reviewer, agent actions, harness pre-check, plugin rules, jurisdiction, memory.suggest, draft memory

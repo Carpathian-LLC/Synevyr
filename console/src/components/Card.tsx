@@ -4,15 +4,16 @@ import { Show } from "solid-js";
 import { Icon, type IconName } from "./Icon";
 
 export interface CardProps extends ParentProps {
-  title?: string;
-  detail?: string;
+  title?: JSX.Element;
+  detail?: JSX.Element;
   icon?: IconName;
   actions?: JSX.Element;
+  approval?: boolean;
 }
 
 export function Card(props: CardProps) {
   return (
-    <section class="card">
+    <section class="card" classList={{ "step-approval": props.approval === true }}>
       <Show when={props.title !== undefined || props.actions !== undefined}>
         <div class="card-header">
           <div class="card-heading">
@@ -38,8 +39,9 @@ export function CardList(props: ParentProps) {
 
 export interface RowProps extends ParentProps {
   lead?: JSX.Element;
-  title: string;
-  detail?: string;
+  title?: JSX.Element;
+  wrap?: boolean;
+  detail?: JSX.Element;
   trail?: JSX.Element;
   onOpen?: () => void;
 }
@@ -51,7 +53,11 @@ export function Row(props: RowProps) {
         <div class="row-lead">{props.lead}</div>
       </Show>
       <div class="row-body">
-        <div class="row-title">{props.title}</div>
+        <Show when={props.title !== undefined}>
+          <div class="row-title" classList={{ "row-title-wrap": props.wrap === true }}>
+            {props.title}
+          </div>
+        </Show>
         <Show when={props.detail}>
           <div class="row-detail">{props.detail}</div>
         </Show>

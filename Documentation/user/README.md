@@ -17,12 +17,17 @@ This is the documentation for using Synevyr. Every feature gets a guided tutoria
 
 ## Tutorials
 
-- [The Synevyr app](tutorials/desktop-app.md): open the app, connect any AI platform, and ask a model from one window.
+- [The Synevyr app](tutorials/desktop-app.md): open the app, connect any AI platform, and chat with its models from one window.
 - [Workflows](tutorials/workflows.md): chain models and approvals, run them, and approve what they produce before it goes on.
 - [Your first answer through Synevyr](tutorials/first-answer.md): install the command, start the daemon, connect any AI platform, and stream an answer from a model.
+- [Tools models call](tutorials/tools.md): let models read the clock, work out sums and fetch web pages, and approve each call that reaches past your machine.
+- [Playbooks](tutorials/playbooks.md): give a chat or a workflow step a role, such as Writer, Researcher or Blue team, with its own instructions and the only tools it may call.
+- [Skills](tutorials/skills.md): write down how your team does a job, such as triaging a phishing report, and include it in every playbook that does it.
+- [Memories](tutorials/memories.md): keep facts a playbook carries into later answers, and decide which facts a model suggests are worth keeping.
+- [Integrations](tutorials/integrations.md): connect your own MCP servers, on your machine or at an address, so models can call their tools once you approve.
 
 The other sections are added with the first feature they describe.
 
 ## Keywords
 
-using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements
+using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements, tools, tool calls, approvals, playbooks, roles, skills, know-how, memories, facts a playbook keeps, integrations, MCP servers

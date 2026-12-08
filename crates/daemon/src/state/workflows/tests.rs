@@ -1,6 +1,22 @@
-use synevyr_protocol::methods::{StepKind, StepSpec, WorkflowSpec};
+use synevyr_protocol::methods::{StepKind, StepSpec, WorkflowInfo, WorkflowSpec};
 
-use crate::state::Store;
+use crate::state::{StateError, Store, WorkflowSave};
+
+impl Store {
+    /// Saves `spec` as a new workflow, for a test that needs one saved before it starts. It
+    /// panics when the save is refused, since `workflow.save` never saves over a workflow.
+    pub(crate) async fn save_workflow(
+        &self,
+        spec: WorkflowSpec,
+    ) -> Result<WorkflowInfo, StateError> {
+        match self.save_workflow_over(spec, None).await? {
+            WorkflowSave::Saved(info) => Ok(info),
+            refused @ (WorkflowSave::NameTaken | WorkflowSave::NoPlaybook(..)) => {
+                panic!("a fixture's workflow was refused: {refused:?}")
+            }
+        }
+    }
+}
 
 pub(crate) fn spec(name: &str, steps: &[(&str, StepKind)]) -> WorkflowSpec {
     WorkflowSpec {
@@ -17,6 +33,7 @@ pub(crate) fn spec(name: &str, steps: &[(&str, StepKind)]) -> WorkflowSpec {
                 } else {
                     String::new()
                 },
+                playbook: None,
             })
             .collect(),
     }
@@ -33,17 +50,31 @@ async fn save_workflow_then_list_returns_its_steps_in_order() {
 }
 
 #[tokio::test]
-async fn save_workflow_with_the_same_name_replaces_every_step() {
+async fn save_workflow_over_its_own_name_replaces_every_step() {
     let store = Store::in_memory().unwrap();
     store
         .save_workflow(spec("w", &[("a", StepKind::Model), ("b", StepKind::Model)]))
         .await
         .unwrap();
-    store.save_workflow(spec("w", &[("c", StepKind::Approval)])).await.unwrap();
+    store
+        .save_workflow_over(spec("w", &[("c", StepKind::Approval)]), Some("w".into()))
+        .await
+        .unwrap();
     let workflows = store.workflows().await.unwrap();
     assert_eq!(workflows.len(), 1);
     let names: Vec<&str> = workflows[0].steps.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["c"]);
+}
+
+/// A playbook removed after `workflow.save` checked it, and before the store wrote the steps.
+#[tokio::test]
+async fn save_workflow_over_with_a_step_naming_no_saved_playbook_names_that_step() {
+    let store = Store::in_memory().unwrap();
+    let mut workflow = spec("review", &[("Draft", StepKind::Model), ("Polish", StepKind::Model)]);
+    workflow.steps[1].playbook = Some("Ghost".into());
+    let saved = store.save_workflow_over(workflow, None).await.unwrap();
+    assert_eq!(saved, WorkflowSave::NoPlaybook(1, "Ghost".into()));
+    assert_eq!(store.workflow("review").await.unwrap(), None);
 }
 
 #[tokio::test]

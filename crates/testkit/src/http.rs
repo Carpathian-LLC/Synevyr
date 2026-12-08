@@ -63,19 +63,47 @@ pub async fn respond(
     content_type: &str,
     body: &str,
 ) -> io::Result<()> {
-    let head = format!(
-        "HTTP/1.1 {status} Fake\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).await?;
-    stream.write_all(body.as_bytes()).await?;
+    let headers = [("content-type".to_owned(), content_type.to_owned())];
+    respond_with(stream, status, &headers, body.as_bytes()).await
+}
+
+/// Writes a complete response with these headers and a body of known length.
+pub async fn respond_with(
+    stream: &mut TcpStream,
+    status: u16,
+    headers: &[(String, String)],
+    body: &[u8],
+) -> io::Result<()> {
+    let length = [("content-length".to_owned(), body.len().to_string())];
+    write_head(stream, status, &[headers, &length].concat()).await?;
+    stream.write_all(body).await?;
     stream.shutdown().await
 }
 
 /// Starts a streamed response whose body ends when the connection closes.
 pub async fn start_stream(stream: &mut TcpStream) -> io::Result<()> {
-    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
-    stream.write_all(head.as_bytes()).await?;
+    let headers = [("content-type".to_owned(), "text/event-stream".to_owned())];
+    write_head(stream, 200, &headers).await?;
     stream.flush().await
+}
+
+/// Waits until the client hangs up on a response it's still waiting on. The client sends
+/// nothing more on that connection, so a read ends only when it hangs up.
+pub async fn until_hang_up(stream: &mut TcpStream) {
+    let mut byte = [0_u8; 1];
+    let _ = stream.read(&mut byte).await;
+}
+
+/// Writes a response's status line and headers, saying the connection closes after it.
+pub async fn write_head(
+    stream: &mut TcpStream,
+    status: u16,
+    headers: &[(String, String)],
+) -> io::Result<()> {
+    let lines: String = headers
+        .iter()
+        .flat_map(|(name, value)| [name.as_str(), ": ", value.as_str(), "\r\n"])
+        .collect();
+    let head = format!("HTTP/1.1 {status} Fake\r\n{lines}connection: close\r\n\r\n");
+    stream.write_all(head.as_bytes()).await
 }

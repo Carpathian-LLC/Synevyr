@@ -1,10 +1,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use synevyr_client::ClientError;
 use synevyr_daemon::MemoryStore;
+use synevyr_protocol::message::to_value;
 use synevyr_protocol::methods::{
-    AddProviderParams, ChatMessage, CompleteParams, Role, RunStatus, StepKind, StepSpec, Wire,
-    WorkflowSpec,
+    AddIntegrationParams, AddProviderParams, ChatMessage, CompleteParams, Role, RunStatus,
+    SaveWorkflowParams, ServerSpec, StepKind, StepSpec, Wire, WorkflowSpec,
 };
 use synevyr_protocol::{ErrorCode, Home};
 use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
@@ -28,14 +30,29 @@ async fn attached(daemon: &TestDaemon) -> Backend {
     Backend::start(daemon.home().clone(), Arc::new(MemoryStore::default())).await.unwrap()
 }
 
-fn one_step() -> WorkflowSpec {
+/// A backend that never reaches a daemon, for what it does with a stream's stop.
+fn unconnected() -> Backend {
+    Backend {
+        home: Home::at("unused"),
+        secrets: Arc::new(MemoryStore::default()),
+        embedded: std::sync::Mutex::new(None),
+        reviving: tokio::sync::Mutex::default(),
+        streams: std::sync::Mutex::default(),
+    }
+}
+
+/// A save of a new workflow called `draft`, with one model step.
+fn one_step() -> SaveWorkflowParams {
     let step = StepSpec {
         name: "Draft".into(),
         kind: StepKind::Model,
         model: None,
         instruction: String::new(),
+        playbook: None,
     };
-    WorkflowSpec { name: "draft".into(), description: String::new(), steps: vec![step] }
+    let workflow =
+        WorkflowSpec { name: "draft".into(), description: String::new(), steps: vec![step] };
+    SaveWorkflowParams { workflow, replaces: None }
 }
 
 #[tokio::test]
@@ -85,7 +102,8 @@ async fn cancel_stops_a_watch_and_leaves_the_run_going() {
 fn hello() -> CompleteParams {
     CompleteParams {
         model: None,
-        messages: vec![ChatMessage { role: Role::User, content: "hi".into() }],
+        messages: vec![ChatMessage { role: Role::User, content: "hi".into(), echo: None }],
+        playbook: None,
     }
 }
 
@@ -130,7 +148,8 @@ async fn ask_streams_each_piece_and_returns_the_answer() {
     let backend = attached(&daemon).await;
     backend.add_provider(&ollama(&fake)).await.unwrap();
     let mut pieces = Vec::new();
-    let answer = backend.ask("r1".into(), &hello(), |p| pieces.push(p.to_owned())).await.unwrap();
+    let on_piece = |p: &str| pieces.push(p.to_owned());
+    let answer = backend.ask("r1".into(), &hello(), on_piece, |_| {}).await.unwrap();
     assert_eq!((answer.text.as_str(), answer.model.as_str()), ("Hello", "llama3.2"));
     assert_eq!(pieces, ["Hel", "lo"]);
 }
@@ -147,11 +166,16 @@ async fn cancel_stops_an_answer_in_progress_and_the_provider_call() {
     let call = tokio::spawn(async move {
         let mut first = Some(first);
         asking
-            .ask("r1".into(), &hello(), |_| {
-                if let Some(first) = first.take() {
-                    let _ = first.send(());
-                }
-            })
+            .ask(
+                "r1".into(),
+                &hello(),
+                |_| {
+                    if let Some(first) = first.take() {
+                        let _ = first.send(());
+                    }
+                },
+                |_| {},
+            )
             .await
     });
     arrived.await.unwrap();
@@ -174,7 +198,7 @@ async fn cancel_while_the_app_starts_a_daemon_stops_the_answer() {
     backend.shut_down().await;
     let starting = backend.reviving.lock().await;
     let question = hello();
-    let ask = backend.ask("r1".into(), &question, |_| {});
+    let ask = backend.ask("r1".into(), &question, |_| {}, |_| {});
     tokio::pin!(ask);
     tokio::select! {
         biased;
@@ -190,6 +214,63 @@ async fn cancel_while_the_app_starts_a_daemon_stops_the_answer() {
     backend.shut_down().await;
 }
 
+/// The window's Stop and its ask travel separately, so Stop can reach the app first. An ask
+/// listens for its stop before it connects, and a stop that is already there sends the daemon
+/// `$/cancel` straight after the question.
+#[tokio::test]
+async fn cancel_that_arrives_before_its_ask_stops_the_ask_as_it_starts() {
+    let backend = unconnected();
+    backend.cancel("r1");
+    let stopped = backend.stoppable("r1");
+    tokio::pin!(stopped);
+    tokio::select! {
+        biased;
+        () = &mut stopped => {}
+        () = std::future::ready(()) => panic!("Stop that reached the app before its ask was lost"),
+    }
+}
+
+/// The add form shows Cancel as soon as it adds, which can be while the app still reads the
+/// user's shell to find the program. That read can take seconds, and nothing waits on it.
+#[tokio::test]
+async fn cancel_while_an_integration_is_prepared_stops_the_add_at_once() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let backend = attached(&daemon).await;
+    let never = std::future::pending::<Result<AddIntegrationParams, ClientError>>();
+    let add = backend.add_integration("a1".into(), never, |_| {});
+    tokio::pin!(add);
+    tokio::select! {
+        biased;
+        _ = &mut add => panic!("the add ended while its params were prepared"),
+        () = std::future::ready(()) => {}
+    }
+    backend.cancel("a1");
+    let ended = tokio::time::timeout(ANSWER_LIMIT, add).await;
+    let error = ended.expect("Cancel pressed while the add was prepared was lost").unwrap_err();
+    assert_eq!(error.code, ErrorCode::CANCELLED.0);
+    assert_eq!(backend.integrations().await.unwrap(), []);
+}
+
+/// An add the daemon refuses has ended, so a Stop with its request id waits for the next
+/// stream to take that id, as a Stop for any other ended stream does.
+#[tokio::test]
+async fn add_integration_the_daemon_refuses_forgets_its_stream() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let backend = attached(&daemon).await;
+    let server = ServerSpec::Http { url: "https://mcp.example.com/mcp".into(), key: None };
+    let unnamed = AddIntegrationParams { name: " ".into(), server };
+    let refused = backend.add_integration("a1".into(), async { Ok(unnamed) }, |_| {}).await;
+    assert_eq!(refused.unwrap_err().code, ErrorCode::INVALID_PARAMS.0);
+    backend.cancel("a1");
+    let stopped = backend.stoppable("a1");
+    tokio::pin!(stopped);
+    tokio::select! {
+        biased;
+        () = &mut stopped => {}
+        () = std::future::ready(()) => panic!("the refused add's stream was never forgotten"),
+    }
+}
+
 #[tokio::test]
 async fn failed_command_carries_the_protocol_code_and_message() {
     let daemon = TestDaemon::start().await.unwrap();
@@ -199,17 +280,31 @@ async fn failed_command_carries_the_protocol_code_and_message() {
     assert!(error.message.contains("nobody"), "{}", error.message);
 }
 
+#[tokio::test]
+async fn failed_save_sends_the_window_the_field_the_daemon_pointed_at() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let backend = attached(&daemon).await;
+    let mut unnamed = one_step();
+    unnamed.workflow.name = " ".into();
+    let error = backend.save_workflow(&unnamed).await.unwrap_err();
+    let sent = to_value("workflow.save", &error).unwrap();
+    assert_eq!(sent.get("field").and_then(|field| field.as_str()), Some("/name"), "{sent}");
+}
+
+#[tokio::test]
+async fn failed_command_naming_no_field_sends_the_window_no_field() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let backend = attached(&daemon).await;
+    let error = backend.remove_provider("nobody").await.unwrap_err();
+    let sent = to_value("provider.remove", &error).unwrap();
+    assert!(sent.get("field").is_none(), "{sent}");
+}
+
 /// The window reuses a request id when it follows a run again, so a stream can end after a
 /// newer one with the same id has started.
 #[tokio::test]
 async fn stream_ending_leaves_a_newer_stream_with_the_same_request_running() {
-    let backend = Backend {
-        home: Home::at("unused"),
-        secrets: Arc::new(MemoryStore::default()),
-        embedded: std::sync::Mutex::new(None),
-        reviving: tokio::sync::Mutex::default(),
-        streams: std::sync::Mutex::default(),
-    };
+    let backend = unconnected();
     let older = backend.stoppable("w1");
     let newer = backend.stoppable("w1");
     drop(older);

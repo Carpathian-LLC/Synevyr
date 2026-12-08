@@ -6,28 +6,33 @@ import { Icon, type IconName } from "./Icon";
 export type ButtonKind = "primary" | "secondary" | "danger" | "quiet";
 
 export interface ButtonProps extends ParentProps {
-  kind?: ButtonKind;
+  kind?: ButtonKind | undefined;
   type?: "button" | "submit";
-  icon?: IconName;
+  icon?: IconName | undefined;
   large?: boolean;
   disabled?: boolean;
   label?: string;
+  describedBy?: string | undefined;
   onClick?: () => void;
 }
+
+export const buttonLook = (kind: ButtonKind | undefined, large = false) => ({
+  "button-primary": kind === "primary",
+  "button-secondary": kind === "secondary",
+  "button-danger": kind === "danger",
+  "button-quiet": kind === "quiet",
+  "button-large": large,
+});
 
 export function Button(props: ButtonProps) {
   return (
     <button
       type={props.type ?? "button"}
       class="button"
-      classList={{
-        "button-primary": props.kind === "primary",
-        "button-danger": props.kind === "danger",
-        "button-quiet": props.kind === "quiet",
-        "button-large": props.large === true,
-      }}
+      classList={buttonLook(props.kind, props.large === true)}
       disabled={props.disabled}
       aria-label={props.label}
+      aria-describedby={props.describedBy}
       title={props.label}
       onClick={(event) => {
         event.stopPropagation();

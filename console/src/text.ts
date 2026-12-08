@@ -30,3 +30,49 @@ export function elapsed(start: number, end: number): string {
   const seconds = Math.max(0, end - start);
   return seconds < MINUTE ? `${seconds}s` : duration(seconds);
 }
+
+export interface TextPart {
+  text: string;
+  hidden: boolean;
+}
+
+const HIDDEN: [number, number][] = [
+  [0x0, 0x8],
+  [0xb, 0x1f],
+  [0x7f, 0x9f],
+  [0x200b, 0x200b],
+  [0x202a, 0x202e],
+  [0x2060, 0x2060],
+  [0x2066, 0x2069],
+  [0xe0000, 0xe007f],
+];
+
+const isHidden = (point: number) => HIDDEN.some(([first, last]) => point >= first && point <= last);
+
+const codeOf = (point: number) => `U+${point.toString(16).toUpperCase().padStart(4, "0")}`;
+
+export const writtenSoFar = (written: string, writing = false) =>
+  writing && written.endsWith("\r") ? written.slice(0, -1) : written;
+
+export function revealed(written: string, writing = false): TextPart[] {
+  const text = writtenSoFar(written.replaceAll("\r\n", "\n"), writing);
+  const parts: TextPart[] = [];
+  let from = 0;
+  let at = 0;
+  for (const char of text) {
+    const point = char.codePointAt(0) ?? 0;
+    if (isHidden(point)) {
+      if (at > from) parts.push({ text: text.slice(from, at), hidden: false });
+      parts.push({ text: codeOf(point), hidden: true });
+      from = at + char.length;
+    }
+    at += char.length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), hidden: false });
+  return parts;
+}
+
+export const revealedText = (text: string) =>
+  revealed(text)
+    .map((part) => part.text)
+    .join("");

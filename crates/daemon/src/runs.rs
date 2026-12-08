@@ -9,8 +9,9 @@ use synevyr_protocol::{ErrorCode, RpcError};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::context::{Call, cancelled, internal, result, send_notification};
+use crate::tool_admin;
 
-/// The most recent runs, newest first.
+/// The most recent runs, newest first, with every run still waiting for approval however old.
 ///
 /// # Errors
 ///
@@ -50,17 +51,18 @@ pub async fn watch(call: &Call, params: RunParams) -> Result<Value, RpcError> {
 
 /// Approves or rejects the step run `run` is waiting on, and answers once the run has moved
 /// on: past that step after an approval, finished after a rejection. A later approval step
-/// the run reaches doesn't hold the answer back.
+/// the run reaches doesn't hold the answer back. A model step waiting on a tool call has the
+/// call approved or declined, as `tool.decide` would, and answers once the call is running or
+/// declined.
 ///
 /// # Errors
 ///
-/// Fails with `RUN_NOT_FOUND`, or `RUN_NOT_WAITING` when no step is waiting.
+/// Fails with `RUN_NOT_FOUND`, or `RUN_NOT_WAITING` when nothing in the run is waiting.
 pub async fn approve(call: &Call, params: ApproveRunParams) -> Result<Value, RpcError> {
     let mut updates = call.shared.engine.subscribe();
     load(call, params.run).await?;
     let Some(position) = call.shared.engine.decide(params.run, params.approve) else {
-        let why = format!("Run {} isn't waiting for an approval.", params.run);
-        return Err(RpcError::new(ErrorCode::RUN_NOT_WAITING, why));
+        return approve_call(call, &params).await;
     };
     loop {
         next_change(call, &mut updates, params.run).await?;
@@ -70,6 +72,20 @@ pub async fn approve(call: &Call, params: ApproveRunParams) -> Result<Value, Rpc
             return result(methods::RUN_APPROVE, &run.summary);
         }
     }
+}
+
+/// Approves or declines the tool call run `run` waits on, and answers with the run once the
+/// call is running or declined.
+async fn approve_call(call: &Call, params: &ApproveRunParams) -> Result<Value, RpcError> {
+    let decided = match call.shared.gate.take_for_run(params.run) {
+        Some(decide) => tool_admin::deliver(&call.cancel, decide, params.approve).await?,
+        None => None,
+    };
+    if decided.is_none() {
+        let why = format!("Run {} isn't waiting for an approval.", params.run);
+        return Err(RpcError::new(ErrorCode::RUN_NOT_WAITING, why));
+    }
+    result(methods::RUN_APPROVE, &load(call, params.run).await?.summary)
 }
 
 /// Stops run `run`, and answers once it has recorded how it ended. A finished run is left

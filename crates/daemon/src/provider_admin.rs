@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::future::join_all;
+use reqwest::StatusCode;
 use serde_json::Value;
 use synevyr_protocol::methods::{
     self, AddProviderParams, ModelInfo, ModelsResult, ProviderFailure, ProviderInfo,
@@ -10,12 +11,29 @@ use synevyr_protocol::methods::{
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
+use crate::addresses::is_this_machine;
 use crate::catalog::{self, Preset};
 use crate::context::{Call, Shared, cancelled, failed, internal, result};
 use crate::names;
-use crate::providers::{self, Endpoint};
+use crate::providers::{self, Endpoint, ProviderError};
 use crate::secrets::{Secret, provider_account};
 use crate::state::ProviderRow;
+
+/// Where `provider.add`'s platform param sits, for an error that points at it.
+const CATALOG: &str = "/catalog";
+/// Where `provider.add`'s name param sits.
+const NAME: &str = "/name";
+/// Where `provider.add`'s address param sits.
+const BASE_URL: &str = "/base_url";
+/// Where `provider.add`'s key param sits.
+const API_KEY: &str = "/api_key";
+/// The statuses a platform answers with when it refuses the key itself.
+const KEY_REFUSED: [StatusCode; 2] = [StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN];
+/// The reason Google's APIs, Gemini among them, give for a key they don't accept. They answer
+/// `400 INVALID_ARGUMENT` with this reason in the body, not 401 or 403.
+const KEY_INVALID_REASON: &str = "API_KEY_INVALID";
+/// What to do when the name a provider would take is already connected.
+const NAME_TAKEN_FIX: &str = "Give this one another name.";
 
 /// Connects a provider: checks the request, probes the provider for its models, then stores
 /// the provider and its key. Nothing is stored unless the probe succeeds.
@@ -23,33 +41,32 @@ use crate::state::ProviderRow;
 /// # Errors
 ///
 /// Fails on an unknown catalog entry, an invalid name or address, a missing key, a name
-/// already in use, a provider that can't be reached, or a cancelled request.
+/// already in use, a provider that can't be reached, or a cancelled request. A failure about
+/// one param points at it in the error's data: `/catalog`, `/name`, `/base_url` or `/api_key`.
+/// A platform that refuses the key points at `/api_key`, and one that can't be reached at
+/// `/base_url`.
 pub async fn add(call: &Call, request: AddProviderParams) -> Result<Value, RpcError> {
     let preset = catalog::find(&request.catalog).ok_or_else(|| {
-        RpcError::new(
-            ErrorCode::UNKNOWN_CATALOG_ENTRY,
-            format!("No platform is called {}. Run `synevyr provider catalog`.", request.catalog),
-        )
+        let why =
+            format!("No platform is called {}. Choose one from the catalog.", request.catalog);
+        RpcError::with_field(ErrorCode::UNKNOWN_CATALOG_ENTRY, CATALOG, why)
     })?;
     let name = request.name.clone().unwrap_or_else(|| preset.id.to_owned());
     if !names::is_valid(&name) {
-        return Err(invalid(format!(
-            "{name} can't name a provider: use up to 32 lowercase letters, digits and dashes, \
-             starting with a letter."
-        )));
+        let why = "A provider's name is up to 32 lowercase letters, digits and dashes, starting \
+                   with a letter.";
+        return Err(RpcError::invalid_field(NAME, why));
     }
     let endpoint = endpoint_for(preset, &request)?;
     let shared = &call.shared;
     if shared.store.providers().await?.iter().any(|p| p.name == name) {
-        return Err(RpcError::new(
-            ErrorCode::PROVIDER_EXISTS,
-            format!("A provider called {name} is already connected. Pass --name to add another."),
-        ));
+        let why = format!("A provider called {name} is already connected. {NAME_TAKEN_FIX}");
+        return Err(RpcError::with_field(ErrorCode::PROVIDER_EXISTS, NAME, why));
     }
     let probe = providers::list_models(&shared.http, &endpoint);
     let models = tokio::select! {
         () = call.cancel.cancelled() => return Err(cancelled()),
-        models = probe => models.map_err(|e| failed(preset.label, &e))?,
+        models = probe => models.map_err(|e| probe_failed(preset.label, &e))?,
     };
     let row = ProviderRow {
         name: name.clone(),
@@ -58,7 +75,8 @@ pub async fn add(call: &Call, request: AddProviderParams) -> Result<Value, RpcEr
         models,
     };
     if !shared.store.insert_provider(row.clone()).await? {
-        return Err(RpcError::new(ErrorCode::PROVIDER_EXISTS, format!("{name} was just added.")));
+        let why = format!("A provider called {name} was just connected. {NAME_TAKEN_FIX}");
+        return Err(RpcError::with_field(ErrorCode::PROVIDER_EXISTS, NAME, why));
     }
     // A key left under this name by a wiped state file or a failed remove must never reach the
     // new provider, so the keychain always ends up holding exactly what this request gave.
@@ -120,6 +138,7 @@ pub async fn models(call: &Call) -> Result<Value, RpcError> {
             Err(reason) => unreachable.push(ProviderFailure { provider: row.name.clone(), reason }),
         }
     }
+    let refused = &shared.store.models_without_tools().await?;
     let models = shared
         .store
         .providers()
@@ -127,7 +146,11 @@ pub async fn models(call: &Call) -> Result<Value, RpcError> {
         .into_iter()
         .flat_map(|row| {
             let provider = row.name;
-            row.models.into_iter().map(move |id| ModelInfo { id, provider: provider.clone() })
+            row.models.into_iter().map(move |id| ModelInfo {
+                no_tools: refused.contains(&(provider.clone(), id.clone())),
+                id,
+                provider: provider.clone(),
+            })
         })
         .collect();
     result(methods::MODEL_LIST, &ModelsResult { models, unreachable })
@@ -141,35 +164,49 @@ async fn ask_models(shared: &Shared, row: &ProviderRow) -> Result<Vec<String>, S
 fn endpoint_for(preset: &Preset, request: &AddProviderParams) -> Result<Endpoint, RpcError> {
     let given = request.base_url.as_deref().map(str::trim).filter(|url| !url.is_empty());
     let base_url = given.unwrap_or(preset.base_url).trim_end_matches('/').to_owned();
+    let at_address = |why: String| RpcError::invalid_field(BASE_URL, why);
     if base_url.is_empty() {
-        return Err(invalid(format!("{} has no fixed address. Pass it with --url.", preset.label)));
+        let why = format!("{} has no fixed address. Give the address of yours.", preset.label);
+        return Err(at_address(why));
     }
     let parsed = reqwest::Url::parse(&base_url)
-        .map_err(|e| invalid(format!("{base_url} is not a valid address: {e}")))?;
+        .map_err(|e| at_address(format!("{base_url} is not a valid address: {e}")))?;
     if !matches!(parsed.scheme(), "https" | "http") {
-        return Err(invalid(format!("{base_url} must start with https:// or http://.")));
+        return Err(at_address(format!("{base_url} must start with https:// or http://.")));
     }
     let key = request.api_key.as_deref().map(str::trim).filter(|key| !key.is_empty());
     if key.is_some() && parsed.scheme() == "http" && !is_this_machine(&parsed) {
-        return Err(invalid(format!(
+        return Err(at_address(format!(
             "{base_url} would carry your API key unencrypted across the network. Use https://, \
              or leave the key out for a server that doesn't need one."
         )));
     }
     if preset.needs_key && key.is_none() {
-        return Err(RpcError::new(
-            ErrorCode::KEY_REQUIRED,
-            format!("{} needs an API key. Pass it with --key-stdin.", preset.label),
-        ));
+        let why = format!("{} needs an API key.", preset.label);
+        return Err(RpcError::with_field(ErrorCode::KEY_REQUIRED, API_KEY, why));
     }
     Ok(Endpoint { wire: preset.wire, base_url, key: key.map(|k| Secret::new(k.to_owned())) })
 }
 
-/// Whether `url` names this machine, where plain HTTP never leaves the computer.
-fn is_this_machine(url: &reqwest::Url) -> bool {
-    let host = url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+/// Why the probe failed, pointing at the param it's about when the daemon can tell: the key
+/// for a platform that refused it, the address for one nothing answered at. Any other failure
+/// points at nothing.
+fn probe_failed(label: &str, error: &ProviderError) -> RpcError {
+    let failure = failed(label, error);
+    let field = match error {
+        ProviderError::Unreachable(_) => BASE_URL,
+        ProviderError::Refused { status, body } if key_refused(*status, body) => API_KEY,
+        ProviderError::Refused { .. }
+        | ProviderError::Unexpected(_)
+        | ProviderError::NoTools(_) => return failure,
+    };
+    RpcError::with_field(failure.code, field, failure.message)
+}
+
+/// Whether a platform that answered `status` with `body` refused the key itself.
+fn key_refused(status: u16, body: &str) -> bool {
+    KEY_REFUSED.iter().any(|refused| refused.as_u16() == status)
+        || body.contains(KEY_INVALID_REASON)
 }
 
 /// Stores `key` as `name`'s key, or deletes whatever `name` held when there is none.
@@ -193,8 +230,4 @@ fn info(row: &ProviderRow, preset: &Preset) -> ProviderInfo {
         base_url: row.base_url.clone(),
         models: row.models.clone(),
     }
-}
-
-fn invalid(message: String) -> RpcError {
-    RpcError::new(ErrorCode::INVALID_PARAMS, message)
 }

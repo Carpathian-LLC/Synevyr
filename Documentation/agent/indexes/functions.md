@@ -2,6 +2,13 @@
 
 Every public function in `crates/`, by file. `cargo xtask index` generates this file from the source, so never edit it by hand: `cargo xtask check` fails when it doesn't match.
 
+## `crates/app/src/backend/integrations.rs`
+
+- `Backend::integrations`: Every integration with its tools.
+- `Backend::add_integration`: Prepares the params `params` resolves to, then connects the server they name, handing each stage to `on_stage` as it starts, until it's kept or [`Self::cancel`] is called with the same `request`. The stop is listened for first, so a cancel sent while the params are prepared ends the add at once, before the daemon hears of it or starts a program.
+- `Backend::refresh_integration`: Connects to the integration `name`'s server afresh and takes the tools it offers now, handing each stage to `on_stage`, until it's done or [`Self::cancel`] is called with the same `request`, which keeps the tools it had.
+- `Backend::remove_integration`: Disconnects an integration no saved playbook offers a tool of, and deletes its tools.
+
 ## `crates/app/src/backend.rs`
 
 - `Backend::start`: Uses the daemon already serving `home`, or starts one in this process with `secrets` as its key store.
@@ -13,31 +20,73 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::add_provider`: (no doc comment)
 - `Backend::remove_provider`: (no doc comment)
 - `Backend::models`: (no doc comment)
-- `Backend::ask`: Streams the answer to `params` through `on_piece` until it ends or [`Self::cancel`] is called with the same `request`.
+- `Backend::ask`: Streams the answer to `params` through `on_piece` until it ends or [`Self::cancel`] is called with the same `request`. Each tool call the model makes goes to `on_call` every time it changes. A call that waits stays waiting until [`Self::decide_call`] decides it from any connection; cancelling the answer takes it out of the wait unrun.
+- `Backend::tools`: Every tool models can call, with the grade each runs at.
+- `Backend::grade_tool`: Sets the grade `tool` runs at, from its floor up to G3.
+- `Backend::decide_call`: Runs or declines a waiting tool call, from a chat or a run.
 - `Backend::workflows`: Every workflow with its most recent run.
-- `Backend::save_workflow`: (no doc comment)
+- `Backend::save_workflow`: Saves a workflow, or edits the saved one `params.replaces` names.
 - `Backend::remove_workflow`: (no doc comment)
+- `Backend::playbooks`: Every playbook, by name.
+- `Backend::save_playbook`: Saves a playbook, or edits the saved one `params.replaces` names.
+- `Backend::remove_playbook`: Deletes a playbook no saved workflow uses.
+- `Backend::skills`: Every skill, by name.
+- `Backend::save_skill`: Saves a skill, or edits the saved one `params.replaces` names.
+- `Backend::remove_skill`: Deletes a skill no playbook includes.
+- `Backend::memories`: The memories `filter` picks, newest first.
+- `Backend::keep_memory`: Keeps a suggested memory, or edits a kept one, with the text `params` gives if any.
+- `Backend::write_memory`: Saves a kept memory the user wrote for a playbook.
+- `Backend::remove_memory`: Discards a suggested memory or forgets a kept one.
 - `Backend::run_workflow`: Starts a run with this app as its controller.
 - `Backend::runs`: (no doc comment)
 - `Backend::run`: (no doc comment)
 - `Backend::watch_run`: Passes run `run` to `on_change` now and on every change until it finishes or waits, or until [`Self::cancel`] is called with the same `request`.
 - `Backend::approve_run`: (no doc comment)
 - `Backend::cancel_run`: (no doc comment)
-- `Backend::cancel`: Stops the answer or watch streaming for `request`. Unknown or finished requests are ignored.
+- `Backend::cancel`: Stops the answer, watch or integration stream for `request`. The window's Stop can reach the app before the request it stops does, so a request with no stream yet is stopped as soon as its stream starts.
+
+## `crates/app/src/commands/integrations.rs`
+
+- `integrations`: Every integration with its tools, for the Integrations screen.
+- `add_integration`: Connects the server `integration` names and keeps it once its tools are listed. Each stage goes to `on_stage` as it starts, and [`super::cancel`] with the same `request` stops the add, keeping nothing.
+- `refresh_integration`: Connects to the integration `name`'s server afresh and takes the tools it offers now, each stage going to `on_stage`. [`super::cancel`] with the same `request` stops it, and the integration keeps the tools it had.
+- `remove_integration`: Disconnects an integration and deletes its tools. One whose tools a saved playbook offers stays, and the error names the playbooks.
+- `pick_program`: Asks the system's file picker for a local server's program, over `window`, and gives its full path, or `None` when the user closes the picker.
+
+## `crates/app/src/commands/logs.rs`
+
+- `open_logs_folder`: Opens the home folder, where both logs live, in the system's file manager. The window can't name the folder, so it can't have this command open any other. The call waits on the system, so it runs off the main thread and the window keeps responding meanwhile.
 
 ## `crates/app/src/commands.rs`
 
 - `status`: (no doc comment)
-- `runs_its_own_daemon`: Whether the daemon runs inside this app, and so stops when the window closes.
+- `runs_its_own_daemon`: Whether the daemon runs inside this app, and so stops when the app quits.
+- `opens_at_login`: Whether Synevyr opens in the background when the user logs in. Without a launcher it fails with why, and Settings shows that under the switch, which stays off and disabled.
+- `set_opens_at_login`: Turns opening at login on or off.
+- `quit`: Quits the app, which stops the daemon too when the app runs its own.
+- `open_synevyr_page`: Opens Synevyr's page in the user's default browser, never in the app's window. The window can't name the address, so it can't have this command open any other.
 - `catalog`: (no doc comment)
 - `providers`: (no doc comment)
 - `add_provider`: (no doc comment)
 - `remove_provider`: (no doc comment)
 - `models`: (no doc comment)
-- `ask`: (no doc comment)
+- `ask`: Answers `question`, the chat so far, taking on the playbook it names, if any. The text streams to `on_delta` and each tool call change to `on_call`; the window decides a waiting call with [`decide_call`].
+- `tools`: Every tool a model can call, with its grade and floor, for the Toolkit.
+- `grade_tool`: Sets the grade `tool` runs at, from its floor up to G3.
+- `decide_call`: Runs or declines a tool call waiting in a chat or a run.
 - `workflows`: (no doc comment)
-- `save_workflow`: (no doc comment)
+- `save_workflow`: Saves the workflow the editor holds. The console sends it as `spec`, with `replaces` naming the saved workflow it edits, so an edit or a rename never saves a second workflow.
 - `remove_workflow`: (no doc comment)
+- `playbooks`: Every playbook, for the Playbooks screen and the pickers in Chat and the workflow editor.
+- `save_playbook`: Saves the playbook the editor holds. The console sends it as `spec`, with `replaces` naming the saved playbook it edits, so an edit or a rename never saves a second playbook.
+- `remove_playbook`: Deletes a playbook. A playbook a saved workflow's step uses stays, and the error names the workflows.
+- `skills`: Every skill, for the Skills screen and the skill picker in the playbook editor.
+- `save_skill`: Saves the skill the editor holds, sent as `spec` with `replaces` naming the saved skill it edits. A rename carries over to every playbook that includes the skill.
+- `remove_skill`: Deletes a skill. A skill a playbook includes stays, and the error names the playbooks.
+- `memories`: The memories of one playbook or all, suggested, kept or both, newest first. Each filter left out lists more.
+- `keep_memory`: Keeps memory `id`, as written or with `text` in its place. Keeping a kept memory with new text edits it.
+- `write_memory`: Saves `text` as a kept memory of `playbook`.
+- `remove_memory`: Discards a suggested memory or forgets a kept one.
 - `run_workflow`: (no doc comment)
 - `runs`: (no doc comment)
 - `run`: (no doc comment)
@@ -46,23 +95,149 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `cancel_run`: (no doc comment)
 - `cancel`: (no doc comment)
 
+## `crates/app/src/login.rs`
+
+- `follow_this_copy`: Points a login item that's on at this copy of the app. The item keeps the path from when it was turned on, so without this it starts nothing once the app moves or an update renames it.
+- `turn_on`: Has the system start this copy of Synevyr when this user signs in.
+- `Launcher::available`: The launcher, when the system could build one.
+- `launcher`: Builds the login launcher for the copy of the app that's running.
+
+## `crates/app/src/navigation.rs`
+
+- `Console::of_this_build`: The console this build of the app shows, chosen the way Tauri chooses the window's address.
+- `guard`: The plugin that keeps the app's windows on `console`. Tauri asks it before each navigation: a page of the console loads, a web page opens in the user's browser instead, and anything else is refused.
+
+## `crates/app/src/picker.rs`
+
+- `pick_program`: Shows the picker over `window` and waits for the user. Gives the full path of the file they chose, or `None` when they closed the picker.
+- `pick_program`: Shows the picker over `window` and waits for the user. Gives the full path of the file they chose, or `None` when they closed the picker.
+
+## `crates/app/src/shell.rs`
+
+- `Vars::get`: The value of `name`, if it's set, as the system holds it, valid Unicode or not.
+- `Shell::of_this_user`: The shell of the user running the app: their login shell on macOS and Linux when the app wasn't started from a terminal, or else this process's own variables.
+- `Shell::login`: The login shell at `shell`, given `limit` to print its variables.
+- `Shell::with`: A shell whose variables are `vars`.
+- `Shell::vars`: The shell's variables, read the first time they're needed and kept. A login shell that can't start, fails, prints more than [`READ_LIMIT`], or takes longer than its limit, [`SHELL_LIMIT`] for the user's own, leaves this process's own for this use alone, the daemon log says why, and the next use asks it again.
+- `Shell::read_again`: Has the next use read the shell again: an add found its program isn't on the `PATH` there, or a variable it needs isn't set there or isn't valid text, and the user may fix their startup files and try again.
+
+## `crates/app/src/startup.rs`
+
+- `started`: Runs the startup `steps` on `app`. When one fails, nothing after it runs, its error goes to `show`, and the answer is false, so the caller can exit with [`FAILED`].
+- `show_box`: Shows `message` in a system alert on macOS or a `MessageBoxW` on Windows, titled [`TITLE`], and waits for the user to close it. Neither needs the event loop, so this works on the main thread before the loop starts or inside one of its callbacks.
+- `show_box`: Shows `message` in a GTK dialog titled [`TITLE`] and waits for the user to close it. It runs on the main thread, which owns GTK's main context once the window toolkit has started, so the dialog's own loop works before the event loop starts or inside one of its callbacks. With no display for GTK to start on, nothing shows.
+
+## `crates/app/src/tray.rs`
+
+- `place_icon`: Gives the menu bar or tray icon its menu to open or quit, and its clicks.
+
+## `crates/app/src/window.rs`
+
+- `build_main`: Builds the main window from its entry in `tauri.conf.json`, hidden until [`show`]. The config sets `"create": false`, since Tauri panics inside its own setup when a window it builds won't open, and built here a failure is a startup error the app can show.
+- `is_background_launch`: Whether this launch came from the login item, judged by the process arguments. They're read as the system passed them, since an argument that isn't Unicode is no reason to stop.
+- `show`: Brings the main window back and to the front.
+- `on_run_event`: Hides the main window when it's closed instead of closing it, and on macOS shows it again when the Dock icon is clicked.
+
+## `crates/cli/src/commands/integrations.rs`
+
+- `integrations`: `synevyr integration list`.
+- `add_integration`: `synevyr integration add`: connects the server, then names each tool it added.
+- `refresh_integration`: `synevyr integration refresh`.
+- `remove_integration`: `synevyr integration remove`.
+
+## `crates/cli/src/commands/memories.rs`
+
+- `memories`: `synevyr memory list`: newest first, each memory's text on one line.
+- `keep_memory`: `synevyr memory keep`: keeps a suggested memory, or edits a kept one's text.
+- `write_memory`: `synevyr memory write`: a memory you write is kept as soon as it's saved.
+- `remove_memory`: `synevyr memory remove`.
+
+## `crates/cli/src/commands/playbooks.rs`
+
+- `playbooks`: `synevyr playbook list`.
+- `show_playbook`: `synevyr playbook show`: each field on a line of its own, then the instructions below a blank line, since they run to many lines.
+- `save_playbook`: `synevyr playbook save`: a new playbook, or an edit of the saved one `params.replaces` names.
+- `remove_playbook`: `synevyr playbook remove`.
+
+## `crates/cli/src/commands/skills.rs`
+
+- `skills`: `synevyr skill list`.
+- `show_skill`: `synevyr skill show`: its name and description, then its text below a blank line, since it runs to many lines.
+- `save_skill`: `synevyr skill save`: a new skill, or an edit of the saved one `params.replaces` names.
+- `remove_skill`: `synevyr skill remove`.
+
+## `crates/cli/src/commands/toolkit.rs`
+
+- `tools`: `synevyr tool list`.
+- `grade_tool`: `synevyr tool grade`.
+- `decide_call`: `synevyr tool decide`.
+- `parse_grade`: Reads `G0` to `G3`, in either case, for `synevyr tool grade`.
+- `terminal_lines`: The lines typed at the terminal from now on, or `None` when standard input is no terminal, so there's nobody to ask.
+- `decision`: How `synevyr ask` decides `call`, or `None` when it isn't waiting. The question or notice starts a line of its own, and `cursor` follows it. At a terminal it asks, and the first line typed after the question decides: `y` or `yes` runs the call, anything else declines it. Without one it declines the call and says why.
+- `answer_piece`: Prints a piece of the answer from where `cursor` stands, and moves it to where the piece ends.
+- `end_line`: Ends the line a piece or a question left open, so what's printed next starts a line of its own.
+
 ## `crates/cli/src/commands.rs`
 
-- `daemon`: `synevyr daemon`: serves until Ctrl-C.
+- `daemon`: `synevyr daemon`: serves until Ctrl-C, writing what goes wrong to the daemon log.
 - `status`: `synevyr status`.
 - `catalog`: `synevyr provider catalog`.
 - `add_provider`: `synevyr provider add`. A hosted platform's key comes from a hidden prompt, or from standard input with `--key-stdin`, never from the command line where `ps` would show it.
 - `providers`: `synevyr provider list`.
 - `remove_provider`: `synevyr provider remove`.
 - `models`: `synevyr models`.
-- `ask`: `synevyr ask`: streams the answer, then names the model that gave it.
+- `ask`: `synevyr ask`: streams the answer, then names the model that gave it. A tool call that waits for a person is asked about at the terminal, or declined when there's none. With a `playbook`, the model takes on that role.
+
+## `crates/cli/src/know_how.rs`
+
+- `skill_command`: Runs `synevyr skill`.
+- `memory_command`: Runs `synevyr memory`.
 
 ## `crates/cli/src/output.rs`
 
-- `line`: Prints one line.
-- `piece`: Prints a piece of a streamed reply as it arrives, with no newline.
-- `columns`: Prints rows as aligned columns, the first row as the header.
-- `failure`: Reports the error that stopped the command.
+- `line`: Prints one line, as [`shown_line`] shows it.
+- `shown_line`: What [`line`] prints for `text`: it, with any character that could hide text shown as its escape, and a newline.
+- `piece`: Prints `text` with no newline, such as a question that waits on its line for the answer typed after it, with any character that could hide text shown as its escape.
+- `stream_piece`: Prints `text`, the next piece of a streamed answer, as it arrives, with no newline, and any character that could hide text shown as its escape. `after_return` says the piece before ended on a U+000D it held back, which this piece decides, and the result says whether this one holds one back in turn. Once the answer ends or a call breaks into it, [`line`] of `"\r"` shows a U+000D still held back, as its escape.
+- `columns`: Prints rows as aligned columns, the first row as the header, each cell as `line` shows it.
+- `failure`: Reports the error that stopped the command, with any character that could hide text shown as its escape, then the flag or command that fixes it, when the CLI has one for that error.
+
+## `crates/client/src/client/chat.rs`
+
+- `Client::complete`: Sends a conversation to be routed and answered. Each piece of the reply goes to `on_delta` as it arrives. Every tool call that waits for a person is declined, so the model goes on without it; use [`Client::converse`] to decide them. When `cancel` resolves first, the daemon is told to stop, and the call ends with its `CANCELLED` error.
+- `Client::converse`: Sends a conversation to be routed and answered, the way [`Client::complete`] does, and shows each tool call the model makes. `on_call` gets every call each time its status changes. For a call that is [`CallStatus::Waiting`], the future it returns is the person's decision: `true` runs the call and `false` declines it. The decision goes to the daemon with `tool.decide` on this connection while the conversation stays open. A decision still pending when its call stops waiting, or when `cancel` resolves, is dropped unsent. A future returned for any other status is dropped too.
+
+## `crates/client/src/client/integrations.rs`
+
+- `Client::integrations`: Every integration, with its tools.
+- `Client::add_integration`: Connects the server `params` names and keeps it once its tools are listed, handing each stage to `on_stage` as it starts. When `cancel` resolves first, the daemon is told to stop, and nothing is kept.
+- `Client::refresh_integration`: Connects to the integration `name`'s server afresh and takes the tools it offers now, handing each stage to `on_stage` as it starts. When `cancel` resolves first, the daemon is told to stop, and the integration keeps the tools it had.
+- `Client::remove_integration`: Disconnects the integration `name` and deletes its tools and secrets.
+
+## `crates/client/src/client/memories.rs`
+
+- `Client::memories`: The memories `params` picks: one playbook's or every playbook's, suggested, kept or both, newest first.
+- `Client::keep_memory`: Keeps a memory, as it's written or with `params.text` in its place. Keeping a kept memory with new text edits it.
+- `Client::write_memory`: Saves a kept memory for a playbook.
+- `Client::remove_memory`: Discards a suggested memory or forgets a kept one.
+
+## `crates/client/src/client/playbooks.rs`
+
+- `Client::playbooks`: Every playbook, by name.
+- `Client::save_playbook`: Saves a playbook: a new one when `params.replaces` is `None`, otherwise an edit of the saved playbook it names, renamed when the names differ.
+- `Client::remove_playbook`: Deletes a playbook no saved workflow uses, and forgets its memories with it.
+
+## `crates/client/src/client/skills.rs`
+
+- `Client::skills`: Every skill, by name.
+- `Client::save_skill`: Saves a skill: a new one when `params.replaces` is `None`, otherwise an edit of the saved skill it names, renamed when the names differ, along with every playbook that includes it.
+- `Client::remove_skill`: Deletes a skill no playbook includes.
+
+## `crates/client/src/client/tools.rs`
+
+- `Client::tools`: Every tool models can call, with its grade.
+- `Client::grade_tool`: Sets the grade of `tool`, which decides whether its calls wait for a person.
+- `Client::decide_call`: Decides the tool call `call`, which is waiting for a person: `true` runs it and `false` declines it. Answers once the call has started or been declined.
 
 ## `crates/client/src/client.rs`
 
@@ -70,7 +245,6 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::over`: Negotiates over an already open stream.
 - `Client::version`: The version this connection speaks and the daemon's release.
 - `Client::call`: Calls `method` and waits for its result, ignoring notifications meant for other calls.
-- `Client::complete`: Sends a conversation to be routed and answered. Each piece of the reply goes to `on_delta` as it arrives. When `cancel` resolves first, the daemon is told to stop, and the call ends with its `CANCELLED` error.
 - `Client::watch_run`: Follows run `run`: `on_change` gets the run now and after every change, until it finishes or waits for approval, which is what the call returns. When `cancel` resolves first, the watch stops with `CANCELLED` and the run carries on.
 - `Client::status`: The daemon's version, uptime and provider count.
 - `Client::catalog`: Every AI platform the daemon can connect to.
@@ -78,22 +252,33 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::providers`: Every connected provider.
 - `Client::remove_provider`: Disconnects a provider and deletes its key.
 - `Client::models`: Every model the connected providers offer, asked afresh.
-- `Client::save_workflow`: Saves a workflow, replacing one of the same name.
+- `Client::save_workflow`: Saves a workflow: a new one when `params.replaces` is `None`, otherwise an edit of the saved workflow it names, renamed when the names differ.
 - `Client::workflows`: Every workflow with its most recent run.
 - `Client::remove_workflow`: Deletes a workflow, keeping its runs.
 - `Client::run_workflow`: Starts a run of `workflow` on `input`, with this client as its controller.
-- `Client::runs`: The most recent runs, newest first, of `workflow` or of every workflow.
+- `Client::runs`: The most recent runs, newest first, of `workflow` or of every workflow, with every older run of theirs still waiting for approval.
 - `Client::run`: One run with every step.
-- `Client::approve_run`: Approves, or with `approve` false rejects, the step run `run` is waiting on.
+- `Client::approve_run`: Approves, or with `approve` false rejects, the step run `run` is waiting on. When a model step's tool call is what waits, `true` runs the call and `false` declines it.
 - `Client::cancel_run`: Stops run `run`. A finished run is left as it is.
 
 ## `crates/client/src/error.rs`
 
 - `ClientError::rpc`: The daemon's error, when the daemon answered with one.
+- `ClientError::field`: The JSON Pointer to the param to fix: the one the daemon refused, or the one this crate couldn't prepare, such as `/server/command` for a program it couldn't find, or `/server/env/TOKEN` for a variable `TOKEN` given twice or that the shell has no value for, or `/server/env/MY-TOKEN` for a name no program can read.
+
+## `crates/client/src/local_server.rs`
+
+- `variables`: The variables a local server gets: each `given` with its value, or with the value `lookup` finds for it in the user's shell when it has none.
+- `located`: The full path of the program `command` names, as text: itself when it's a full path, from the current folder when it names a folder and `relative` allows it, or else the first match in the folders `path` lists, as the `PATH` variable does. A folder there that isn't a full path, an empty entry included, follows `relative` too: searched from the current folder, or passed over. Each name is tried as Windows' `cmd.exe` tries it with `PATHEXT`, here `extensions`: a name whose extension isn't one of them is tried as given and then with each added, a name with none only with each added, and a name ending in a period only as given. A full or relative path that no file matches is kept as given, so the daemon's refusal to start it names the path the user gave.
+- `pathext`: The extensions this platform tries on a program named without one: those Windows' `PATHEXT` lists, and none elsewhere or when it's unset.
 
 ## `crates/client/src/transport.rs`
 
 - `open`: Connects to the daemon listening at `endpoint`.
+
+## `crates/daemon/src/addresses.rs`
+
+- `is_this_machine`: Whether `url` names this machine, where plain HTTP never leaves the computer: `localhost` or a loopback address.
 
 ## `crates/daemon/src/catalog.rs`
 
@@ -115,28 +300,108 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `cancelled`: The request was cancelled before it finished.
 - `failed`: A provider call failed, named for the platform.
 
+## `crates/daemon/src/cut.rs`
+
+- `cap_chars`: `text` cut to `limit` characters, and whether it was cut.
+
+## `crates/daemon/src/daemon_log.rs`
+
+- `DaemonLog::install`: Sends what this process logs to the daemon log in `home` from now on, starting with the line that marks the start. Lines wait, up to [`MAX_QUEUED`], until [`Self::start`]. Only the first call in a process installs the log, and later calls return a handle on that one. Each host calls this once, before it binds a daemon, so the log keeps what binding warns about: the `synevyr daemon` command and the desktop app. Starting a daemon doesn't, so a test that starts one never sends the whole test binary's events to a file.
+- `DaemonLog::start`: Writes the lines waiting, and each one after. A host calls this once a daemon has made the home folder private, so the log never puts a file in a folder that binding would then refuse for holding files others can open. A handle a later [`Self::install`] returned starts nothing.
+- `DaemonLog::flush`: Waits up to [`FLUSH_WAIT`] for every line logged so far to reach the file. A host calls this as it exits, since lines still waiting are lost with the process. Before [`Self::start`] nothing writes them, so it returns at once.
+
 ## `crates/daemon/src/engine.rs`
 
 - `Engine::subscribe`: A receiver of the number of every run that changes from now on.
 - `Engine::cancel`: Stops run `id`. Returns `false` when it isn't being driven.
 - `Engine::decide`: Delivers a decision to run `id`'s approval step and returns that step's position, or `None` when no step is waiting.
 - `Engine::load_run`: Run `id` as stored, with the output its running step has streamed so far, or `None` when there's no such run.
-- `start`: Starts driving run `id` through `steps` from `input`, in the background. The run stops when it ends, is cancelled, or the daemon stops.
+- `start`: Starts driving run `id`, started by `controller`, through `steps` from `input`, in the background. The run stops when it ends, is cancelled, or the daemon stops. A run waiting for approval when the daemon stops stays waiting, for [`resume`] to pick back up.
+- `resume`: Picks back up every run left waiting for a person when the daemon last stopped, so `run.approve`, `tool.decide` and `run.cancel` work on it again. Approved, it goes on from where it waited; rejected, it goes on as a run rejected or declined before the stop would.
 
 ## `crates/daemon/src/handlers.rs`
 
 - `dispatch`: Handles one request after the connection has negotiated a version.
 - `negotiate`: Agrees on a protocol version, the one call allowed before negotiation. Returns the result and the name the client gave itself.
 
+## `crates/daemon/src/integration_admin/spec.rs`
+
+- `split`: The server `spec` names, as the store keeps it, and its secrets, as the keychain keeps them. An empty key counts as none.
+
+## `crates/daemon/src/integration_admin.rs`
+
+- `add_params`: Reads `integration.add`'s params.
+- `list`: Every integration, with its tools at the grade each runs at. Secrets are never listed.
+- `add`: Connects a server, lists its tools, and keeps the integration, its secrets in the keychain, only when both work. The client stays open for the tools' first calls.
+- `refresh`: Connects to an integration's server afresh and takes the tools it offers now, closing the client it had. A failure keeps the tools it had, and becomes its last error. An integration removed meanwhile keeps nothing the refresh found, even when another was added under its name since.
+- `remove`: Disconnects an integration no saved playbook offers a tool of: closes its client, and deletes its tools, their grades and its secrets.
+
+## `crates/daemon/src/integration_secrets.rs`
+
+- `store`: Stores `secrets` as the integration `name`'s. A URL or key `secrets` lacks is deleted, so one an earlier integration of that name left never reaches this one.
+- `load`: The secrets the keychain holds for the integration `name`, whose server `row` describes.
+- `delete`: Deletes every secret the integration `name`, whose server `row` describes, holds.
+- `server`: The server `row` describes, with its `secrets` filled in.
+
+## `crates/daemon/src/integrations/mcp.rs`
+
+- `McpClient::connect`: Starts or reaches `server` and agrees on a protocol version with it.
+- `McpClient::server`: What the server said about itself when the connection was made.
+- `McpClient::list_tools`: Every tool the server offers, following its pages to the end. A tool whose schema is broken is left out and logged, so one bad tool doesn't hide the rest. Cancelling `cancel`, or dropping the future, stops waiting and tells the server to stop.
+- `McpClient::call_tool`: Calls the tool `name` with `arguments`. Cancelling `cancel`, or dropping the future, stops waiting and tells the server to stop.
+- `McpClient::close`: Ends the connection: closes a local server's stdin, waits [`super::CLOSE_GRACE`] for it to exit, then kills its process group or job; or ends a remote server's session.
+
+## `crates/daemon/src/integrations/scrubber.rs`
+
+- `Scrubber::new`: A scrubber for `server`'s secrets. Each one is blanked as [`Secret::blank`] blanks a provider's key, so one too short to be a secret stays.
+- `Scrubber::scrub`: `text` with every secret blanked out.
+- `Scrubber::scrub_value`: `value` with every secret blanked out of each string and field name in it.
+- `Scrubber::excerpt`: The start of `text`, words a server sent, safe to show: every secret blanked out, then cut to a readable length as [`Secret::excerpt`] cuts.
+- `Scrubber::scrub_start`: `text`, the start of a longer text cut off at its end, with every secret blanked out. A cut through a secret leaves its start, which no blanking finds, so an ending that starts a secret is dropped first.
+
+## `crates/daemon/src/integrations/tools.rs`
+
+- `check_tool`: Checks a tool before Synevyr offers it, whether a server lists it now or the store kept it from an earlier list. A name holding a character that hides or reorders text on screen, or a format or default ignorable character such as a zero-width space or a Hangul filler, is refused, since people read the name where they choose and approve the tool's calls, and could read another name than the one called. So is an input schema that isn't an object. A tag character anywhere in its title, description or input schema is refused too: it draws as nothing while a model reads it, so it can carry instructions no person sees. Bidi and control characters in that text stay, since people see them escaped.
+- `log_left_out`: Logs that `server` offered a tool Synevyr left out, and why. The caller blanks the server's secrets out of `reason` first, or passes text the store kept blanked.
+
+## `crates/daemon/src/integrations.rs`
+
+- `McpServer::label`: The short name errors and logs use for this server: the program's file name, or the URL's host. Never the arguments, the environment or the key, which may hold secrets.
+- `file_name`: The name a local server goes by wherever it's shown: its program's file name, such as `files-server`, or the whole path when it has none.
+
 ## `crates/daemon/src/listener.rs`
 
-- `Daemon::bind`: Creates the home folder, claims the socket, then opens and migrates the state store. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`.
+- `Daemon::bind`: Creates the home folder, claims the socket, then opens and migrates the state store and picks back up every run left waiting for approval. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`.
 - `Daemon::endpoint`: Where clients connect.
-- `Daemon::run`: Serves connections until `shutdown` resolves, then cancels every request and run in flight, waits for each connection and run to record how it ended, and removes the socket.
+- `Daemon::run`: Serves connections until `shutdown` resolves, then cancels every request and run in flight, waits for each connection and run to record how it ended, closes every integration's server, and removes the socket. A connection the system refuses, as when it runs out of file handles, is logged, and the daemon takes connections again a moment later, so nothing that happens while it serves stops it early.
+
+## `crates/daemon/src/memories.rs`
+
+- `list`: The memories of one playbook or of all of them, suggested, kept or both, newest first.
+- `keep`: Keeps a memory, as it's written or with the text given, so the playbook's later answers carry it. Keeping a kept memory with new text edits it.
+- `write`: Saves a kept memory a person wrote for a playbook.
+- `remove`: Discards a suggested memory or forgets a kept one.
+
+## `crates/daemon/src/model_log.rs`
+
+- `ModelLog::new`: A log at `path`. Lines are written on `tracker`, which the daemon waits for before it exits.
+- `ModelLog::begin`: Starts recording a call that sends `messages` to `model` at `provider` for `caller`. Each message is recorded without its echo, which is the provider's data, not what was said.
+- `Recording::in_round`: The same recording, as round `round` of an answer that called tools.
+- `Recording::resumed`: The same recording, for a round the model answered before a restart with `text`, whose calls this daemon settles. The model isn't asked again, so the round is completed.
+- `Recording::push`: Adds a streamed piece to the reply so far.
+- `Recording::set_calls`: Records the tools the reply called, as they stand now.
+- `Recording::finish`: Records how the call ended, with the error message the caller saw when it failed. The line is written when the recording drops, so the calls the reply made can join it.
 
 ## `crates/daemon/src/names.rs`
 
-- `is_valid`: Whether `name` can name a provider: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter.
+- `is_valid`: Whether `name` can name a provider or an integration: 1 to 32 characters of `a-z`, `0-9` and `-`, starting with a letter.
+
+## `crates/daemon/src/playbooks.rs`
+
+- `list`: Every playbook, by name.
+- `save`: Checks the playbook and saves it: as an edit of the playbook saved as `replaces`, renaming that one when the names differ, or as a new playbook when there's no `replaces`. These are the rules `workflow.save` follows. An edit keeps a pre-authorization the playbook already held of a tool since raised to G3, which no call at G3 honors, so lowering the grade again brings it back; a new pre-authorization of a tool at G3 is refused.
+- `remove`: Deletes a playbook no saved workflow uses, and forgets its memories with it.
+- `not_found`: `PLAYBOOK_NOT_FOUND` for `name`, which the param at `field` holds.
 
 ## `crates/daemon/src/provider_admin.rs`
 
@@ -148,69 +413,148 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/daemon/src/providers/anthropic.rs`
 
 - `models_request`: `GET /v1/models`.
-- `complete_request`: `POST /v1/messages`, streaming. System messages become the `system` field, since the API takes instructions there rather than in the conversation.
-- `parse_event`: One streamed event: text from `content_block_delta`, the end at `message_stop`.
+- `complete_request`: `POST /v1/messages`, streaming. System messages become the `system` field, since the API takes instructions there rather than in the conversation. Tools go in `tools` only when the request offers some.
+- `parse_event`: One streamed event: text from `content_block_delta`, a whole call at the `content_block_stop` of a `tool_use` block, the end at `message_stop`. Every block is kept as it streamed, to send back. Any stop reason or token counts the event carries go into the report.
+
+## `crates/daemon/src/providers/carried.rs`
+
+- `carried`: The echo `session.complete` returns with an answer `provider`'s `model` wrote: the reasoning each round streamed as an OpenAI-format server's `reasoning_content`, `turns` holding the rounds that called tools and `last` the round that answered. `None` when no round streamed any.
+- `turn_of`: The turn `message`, from the conversation a client sent, becomes for `provider`'s `model`. An answer with no text is left out, since Anthropic refuses an assistant message with nothing in it. An echo goes on only to the model that wrote it: one from another model, on a message that isn't an answer, or that doesn't read as an echo is dropped.
+
+## `crates/daemon/src/providers/conversation.rs`
+
+- `CallTurn::new`: A turn of `calls` and any `text` around them, as when the conversation is rebuilt from a record. Every wire format renders it from these alone.
+- `CallTurn::with_echo`: A turn of `calls` and any `text` around them, with the content the provider sent for it, as kept with the round it came in.
+
+## `crates/daemon/src/providers/error.rs`
+
+- `ProviderError::without_key`: This error with every copy of `endpoint`'s key blanked out and its text cut to a readable length, through [`Secret::excerpt`], since an error's text comes from the provider and some servers echo the key they were sent.
 
 ## `crates/daemon/src/providers/gemini.rs`
 
 - `models_request`: `GET /v1beta/models`.
 - `parse_models`: The ids of the models that can chat, without the `models/` prefix.
-- `complete_request`: `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`. Gemini calls the assistant `model` and takes system messages as `systemInstruction`.
-- `parse_event`: One streamed chunk: the text of every part of the first candidate.
+- `complete_request`: `POST /v1beta/models/{model}:streamGenerateContent?alt=sse`. Gemini calls the assistant `model` and takes system messages as `systemInstruction`. Tools go in `tools` only when the request offers some.
+- `parse_event`: One streamed chunk: the text of every part of the first candidate but a thought, and each `functionCall` part as a whole call. Every part is kept as it came, to send back, thoughts included. Any finish reason or token counts the chunk carries go into the report.
 
 ## `crates/daemon/src/providers/openai.rs`
 
 - `models_request`: `GET /models`.
 - `parse_models`: The model ids in a `{"data": [{"id": ...}]}` list.
-- `complete_request`: `POST /chat/completions`, streaming.
-- `parse_event`: One streamed chunk: `choices[0].delta.content`, or `[DONE]`.
+- `complete_request`: `POST /chat/completions`, streaming, asking for the token counts where the server takes that. Tools go in `tools` only when the request offers some.
+- `refuses_tools`: Whether a refusal says the model takes no tools, as Ollama's `400` does.
+- `parse_event`: One streamed chunk: text from `choices[0].delta.content`, pieces of calls from its `tool_calls`, or `[DONE]`. The calls go out whole, in index order, when the finish reason arrives. Any finish reason or token counts the chunk carries go into the report, the counts from a last chunk with no choices. Reasoning is kept to send back, never as text.
 
 ## `crates/daemon/src/providers/sse.rs`
 
+- `Parser::with_limit`: A parser that refuses an event longer than `limit` bytes.
 - `Parser::feed`: Adds `bytes` and returns every event they complete.
+- `Parser::last_event_id`: The id of the last event the stream dispatched, which resuming it names in `Last-Event-ID`. `None` when the stream named none, or reset it with an empty id.
+- `Parser::retry`: How long the server asked a client to wait before reconnecting, if it said.
+- `Parser::restart`: Readies the parser for the stream that resumes this one: drops the bytes and the event the closed connection cut off, and keeps the last event id and the `retry` wait.
 
 ## `crates/daemon/src/providers.rs`
 
+- `Completion::into_turn`: The turn this reply adds to the conversation: a message when it only answered, or a turn of calls for their results to follow. A reply with neither text nor calls, such as one that only thought, adds none, since Anthropic refuses an assistant message with nothing in it.
+- `Completion::echo`: The reply's content as the provider sent it, when its wire format needs it back.
 - `http_client`: The HTTP client every provider call shares, so connections are reused. It never follows a redirect, since a followed redirect carries the key headers to wherever it points, plain `http://` included.
 - `list_models`: Asks `endpoint` which models it serves, sorted and without duplicates.
-- `complete`: Streams `model`'s reply to `messages`, passing each piece to `on_text` as it arrives, and returns the whole reply. Dropping the future closes the connection, which is how a cancelled request stops the provider's work too.
+- `complete`: Streams the model's reply to `request`, passing each piece of text to `on_text` as it arrives, and returns the whole reply: its text, the tools it called and what the provider reported about it. Dropping the future closes the connection, which is how a cancelled request stops the provider's work too.
 
 ## `crates/daemon/src/router.rs`
 
 - `resolve`: Picks the route for a request naming `requested`, among `providers`, sorted by name.
+- `pinned`: The route to `model` at `provider` and nowhere else, for a step picked back up on the model that began it. Like a model named with its provider, it routes even when the provider's last listing missed the model.
 
 ## `crates/daemon/src/runs.rs`
 
-- `list`: The most recent runs, newest first.
+- `list`: The most recent runs, newest first, with every run still waiting for approval however old.
 - `get`: One run with every step, including what its running step has streamed so far.
 - `watch`: Sends the run as `run.changed` now and on every change, and answers with it once it finishes or waits for approval.
-- `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A later approval step the run reaches doesn't hold the answer back.
+- `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A later approval step the run reaches doesn't hold the answer back. A model step waiting on a tool call has the call approved or declined, as `tool.decide` would, and answers once the call is running or declined.
 - `cancel`: Stops run `run`, and answers once it has recorded how it ended. A finished run is left as it is.
 
 ## `crates/daemon/src/secrets.rs`
 
 - `Secret::new`: Wraps `value`.
 - `Secret::expose`: The value, for the one place that sends it to its provider.
+- `Secret::excerpt`: The start of `text`, words a server sent, safe to show: every copy of `key` blanked out, then cut to a readable length. Blanking comes first, since a cut through the key would leave its start where no blanking finds it. A key too short to be a secret is a placeholder, and stays.
+- `Secret::blank`: `text` with every copy of this secret replaced by `label`. A secret too short to be one is a placeholder, and stays.
+- `blank_value`: `value` with each string and field name in it passed through `blank`. The parser stops nesting at 128 levels, which bounds the depth this walks.
 - `KeychainStore::for_home`: The keychain entries belonging to `home`.
 - `provider_account`: The account a provider's key is stored under.
 
 ## `crates/daemon/src/session.rs`
 
-- `complete`: Routes `request` to a model and streams the reply as `session.delta` notifications, then answers with the whole reply. Cancelling the request drops the provider connection, so the provider stops generating too.
-- `answer`: Routes `messages` to `model`, or the only model when `None`, passing each piece of the reply to `on_text` as it arrives. Dropping the future drops the provider connection.
+- `complete`: Answers `request`, offering the model the tools, or only its playbook's, and streams the reply as `session.delta` and each change to a call as `session.tool`. A call that needs a person waits for `tool.decide`, unless the playbook pre-authorizes it below G3. Cancelling the request drops the provider connection or the running tool, and takes a waiting call out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
+
+## `crates/daemon/src/skills.rs`
+
+- `list`: Every skill, by name.
+- `save`: Checks the skill and saves it: as an edit of the skill saved as `replaces`, renaming that one and every playbook's mention of it when the names differ, or as a new skill when there's no `replaces`.
+- `remove`: Deletes a skill no playbook includes.
+- `included`: The skills `names` lists, trimmed and each once, in the order first listed. The store checks each is saved when it saves the playbook, in the same transaction.
+- `not_included`: `SKILL_NOT_FOUND` for `skill`, at the first place in `names`, the skills a `playbook.save` listed, that holds it once trimmed.
+
+## `crates/daemon/src/state/integrations.rs`
+
+- `Store::integrations`: Every integration, by name.
+- `Store::integration`: The integration called `name`, or `None` when there's none.
+- `Store::insert_integration`: Adds `row` with its tools. Returns `false`, having changed nothing, when an integration with that name exists.
+- `Store::replace_integration_tools`: Replaces `name`'s tools with `tools` and clears its last error. A tool it no longer offers loses its grade, so one that comes back starts at G3 again, except one named like a built-in tool, whose grade is the built-in's. Returns `false` when there's no integration with that name.
+- `Store::set_integration_error`: Records why `name`'s server last failed, or clears it with `None`.
+- `Store::remove_integration`: Deletes the integration called `name`, its tools and their grades, unless a saved playbook offers one of the tools it offers now. A tool name a playbook kept after the server stopped offering that tool doesn't count, and neither does a tool named like a built-in one, whose grade and playbooks are the built-in's and stay.
+- `Store::forget_integration`: Deletes the integration called `name`, its tools and their grades, whatever offers them, to take back one just inserted.
+
+## `crates/daemon/src/state/memories.rs`
+
+- `Store::memories`: The memories of `playbook`, or of every playbook when it's `None`, in `state`, or in either when it's `None`. Newest first.
+- `Store::suggest_memory`: Saves `text` as a suggested memory of `playbook`, unless it already has `most` suggestions waiting.
+- `Store::write_memory`: Saves `text` as a kept memory of `playbook`. Returns `None`, having saved nothing, when no playbook has that name.
+- `Store::keep_memory`: Keeps memory `id`, with `text` in place of its own when it's given. Returns `None` when no memory has that id.
+- `Store::remove_memory`: Discards or forgets memory `id`. Returns `false` when no memory has that id.
+
+## `crates/daemon/src/state/playbooks.rs`
+
+- `Store::playbooks`: Every playbook, by name.
+- `Store::playbook`: The playbook called `name`, or `None` when there's none.
+- `Store::save_playbook_over`: Saves `spec` as an edit of the playbook saved as `replaces`, renaming it when the names differ, or as a new playbook when `replaces` is `None`. A rename moves every saved step that uses the playbook, and every run step still to finish, to the new name. Each skill, and each tool in `integrated`, the integration tools the playbook offers, is checked in the same transaction, so a skill removed or renamed meanwhile, or an integration removed meanwhile, refuses the save.
+- `Store::remove_playbook`: Deletes the playbook called `name`, unless a saved workflow's step uses it.
 
 ## `crates/daemon/src/state/runs.rs`
 
-- `Store::start_run`: Records a new run of `workflow` with every step pending, and returns it.
+- `Store::start_run_of`: Records a new run of the workflow saved as `workflow`, with every step pending, and returns the run and its steps. Reads the workflow in the same transaction, so a rename or a removal since the caller last read it can't start a run of steps no workflow holds. Returns `None` when no workflow has that name.
 - `Store::begin_step`: Marks step `position` of run `id` as started, `Running` or `Waiting`, and the run with it.
+- `Store::step_playbook`: The playbook step `position` of run `id` takes on, or `None` for none. A playbook renamed since the run started is named by its new name.
 - `Store::end_step`: Records how step `position` of run `id` ended. A step that finished sets a waiting run back to running; a failed one leaves the run for [`Self::finish_run`] to end.
 - `Store::finish_run`: Ends run `id` with `status`, and skips every step it never reached.
 - `Store::run_info`: One run with every step, or `None` when there is no run with that number.
-- `Store::runs`: The most recent runs, newest first, of `workflow` or of every workflow.
+- `Store::runs`: The most recent runs, newest first, of `workflow` or of every workflow, with every older run of theirs still waiting for approval.
+- `Store::waiting_runs`: Every run waiting for approval, oldest first, for the engine to pick back up when the daemon starts. Each starts at its waiting step, whose input is the text it waits on: what the step before it produced, or the run's input when the approval comes first.
+
+## `crates/daemon/src/state/skills.rs`
+
+- `Store::skills`: Every skill, by name.
+- `Store::included_skills`: The skills the playbook `playbook` includes, in its order.
+- `Store::save_skill_over`: Saves `spec` as an edit of the skill saved as `replaces`, renaming it when the names differ, or as a new skill when `replaces` is `None`. A rename moves every playbook that includes the skill to the new name. Returns `None`, having changed nothing, when a skill other than `replaces` already holds `spec`'s name.
+- `Store::remove_skill`: Deletes the skill called `name`, unless a playbook includes it.
+
+## `crates/daemon/src/state/tools.rs`
+
+- `CallAt::id`: The call's id, such as `r7-0-1-0`: unique on this machine, since run numbers never repeat, and the same after a restart.
+- `Store::tool_grades`: Every grade a person set away from the one its tool starts at, by tool name.
+- `Store::set_tool_grade`: Keeps `grade` for `tool`, or with `None` forgets it, so the tool runs at the grade it starts at.
+- `Store::mark_without_tools`: Records that `model` at `provider` refused the tools offered to it. A provider that no longer exists is left alone.
+- `Store::models_without_tools`: Every model that refused tools, as its provider and its id there.
+- `Store::record_round`: Records round `round` of step `position` of run `run`: the text around its calls, each call as it stands, and any content the provider needs back.
+- `Store::update_call`: Records where call `at` stands now, and what went back to the model once it finished. A call that starts waiting puts its step and run in waiting with it; any other change sets them back to running.
+- `Store::record_step_tools`: Records `tools`, by the names clients use, as the tools step `position` of run `run` offers its model in every round of its answer.
+- `Store::step_tools`: The tools step `position` of run `run` offers its model, by name, as [`Store::record_step_tools`] recorded them; none when it recorded none.
+- `Store::step_rounds`: Every round step `position` of run `run` recorded, in order, each with its calls and any content the provider needs back.
 
 ## `crates/daemon/src/state/workflows.rs`
 
-- `Store::save_workflow`: Saves `spec`, replacing the workflow of the same name, and returns it as stored.
+- `Store::save_workflow_over`: Saves `spec` as an edit of the workflow saved as `replaces`, renaming it when the names differ, or as a new workflow when `replaces` is `None`. Each step's playbook is checked in the same transaction, so a playbook removed or renamed meanwhile refuses the save.
 - `Store::workflows`: Every workflow, by name, with its most recent run.
 - `Store::workflow`: One workflow's steps, or `None` when no workflow has that name.
 - `Store::remove_workflow`: Deletes a workflow, keeping its runs. Returns `false` when there was none by that name.
@@ -224,12 +568,100 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::replace_models`: Replaces the models `provider` offers. A provider that no longer exists is left alone.
 - `Store::remove_provider`: Removes a provider and its models. Returns `false` when there was none by that name.
 
+## `crates/daemon/src/tool_admin.rs`
+
+- `list`: Every tool models can call, with the grade each runs at.
+- `grade`: Sets the grade a tool's calls run at from now on. A call already made keeps the grade it was made at.
+- `found`: The tool `name` names, or `TOOL_NOT_FOUND` pointing at `field`, the param that holds the name.
+- `no_tool`: `TOOL_NOT_FOUND` for `name`, which the param at `field` holds.
+- `decide`: Approves or declines a call waiting for a person, and answers with it once it's running or declined.
+- `deliver`: Sends a decision through `decide`, taken out of the gate, and returns the call once it's running or declined, or `None` when its chat or run stopped before it took the decision. Cancelling stops the wait, not the decision.
+
+## `crates/daemon/src/tool_loop.rs`
+
+- `converse`: Answers `ask`, offering the model every tool, or only its playbook's, unless it refused tools before, and reporting to `host` as it goes. The tools offered stay the same in every round. `resumed` picks back up a model step whose call waited when the daemon stopped, on the model and with the tools the step started with. Dropping the future drops the provider connection or the running tool.
+
+## `crates/daemon/src/tools/builtin.rs`
+
+- `Builtin::name`: The name clients and the protocol use.
+- `Builtin::floor`: The grade it starts at, the lowest it can be set to. A suggestion is G1 because it writes only to this machine and a person discards it in one step. A fetch is G2 because the site sees it, as `action-classification.md` section 1.1 grades anything seen outside this machine.
+- `Builtin::needs_playbook`: Whether it works only in an answer given with a playbook, since it reads or writes that playbook's memories.
+- `Builtin::description`: What it does, in the words a model reads to decide when to call it.
+- `Builtin::model_name`: The name a model calls it by: [`Self::name`] with `_` for `.`, since OpenAI and Anthropic take only letters, digits, `_` and `-` in a tool's name.
+- `Builtin::called`: The tool `name` names: the name a model calls it by, or the one clients use. A name one of these answers to is always the built-in's, wherever else it's stored, such as for an integration's tool kept from before the built-in existed.
+- `Builtin::input_schema`: The JSON Schema its arguments follow.
+
+## `crates/daemon/src/tools/gate.rs`
+
+- `Gate::wait`: Puts call `call`, of run `run` when it belongs to one, in the gate. Register a call before announcing it waits, so a decision sent the moment it's announced finds it.
+- `Gate::take`: Takes call `call` out of the gate, to send it a decision. `None` when it isn't waiting.
+- `Gate::take_for_run`: Takes the call run `run` waits on out of the gate, to send it a decision. `None` when none of its calls waits.
+- `Waiting::decision`: The decision, once a person sends one, or `None` when the gate dropped the call without one.
+
+## `crates/daemon/src/tools/integrated.rs`
+
+- `named`: The tools of the integration `integration`, made from what its server listed.
+- `Connection::new`: `client`, whose server's words go through `scrubber`.
+- `Connection::close`: Ends the connection, logging why it couldn't end cleanly.
+- `close_client`: Ends `client`'s connection, logging why it couldn't end cleanly with `scrubber`'s secrets blanked out.
+- `Integrated::new`: No integrations yet; their secrets are read from `keychain`.
+- `Integrated::changing`: Waits until no other integration is being added, refreshed or removed, and holds that until the guard drops. Hold it only to write, never while a server connects.
+- `Integrated::load`: Puts every stored integration's tools in place, without starting any server. A stored tool that fails [`integrations::check_tool`] is left out and logged, as a fresh tool list's is. An integration whose tools can't be named keeps none, and says why in its last error.
+- `Integrated::install`: Puts `tools` in place as the integration `name`'s, with `connection` as its client when one is open. Returns the slot of the client it had, for [`Self::close`].
+- `Integrated::uninstall`: Takes the integration `name`'s tools away, as it's removed, and counts the removal in [`Self::removals`]. Returns the slot of its client, for [`Self::close`].
+- `Integrated::removals`: How many times the integration `name` has been removed since the daemon started. A refresh reads it as it begins, and keeps nothing it found once it has changed.
+- `Integrated::close`: Closes the client `slot` holds. One a call still uses closes when that call ends, as dropping a client stops a local server.
+- `Integrated::close_all`: Takes every integration's tools away and closes every client, all at once.
+- `Integrated::find`: The tool `name` names: the name a model calls it by, or the one clients use.
+- `Integrated::tools`: Every integration's tools, by integration and then by tool.
+- `Integrated::run`: Runs a call of `tool` with `arguments` on its server, connecting first when no client is open, and returns what goes back to the model with the integration's secrets blanked out. Dropping the future stops the call.
+
+## `crates/daemon/src/tools/math.rs`
+
+- `calculate`: The value of `expression`, written the way a calculator shows it.
+
+## `crates/daemon/src/tools/registry.rs`
+
+- `Registry::new`: The built-in tools, with integrations' secrets read from `keychain`. Integrations' tools join with [`Integrated::load`].
+- `Registry::integrated`: The integrations' tools and clients.
+- `Registry::find`: The tool `name` names: the name a model calls it by, or the one clients use.
+- `Registry::infos`: Every tool, by name, at the grade it runs at now.
+- `Registry::specs`: Every tool as a model is offered it, by the name the model calls it by.
+- `Registry::run`: Runs a call of `tool` with `arguments`, in an answer given with `playbook` or with none, and returns what goes back to the model: the tool's output, or why it failed. Dropping the future stops the call.
+- `Tool::name`: The name clients and the protocol use.
+- `Tool::model_name`: The name a model calls it by, which only takes letters, digits, `_` and `-`.
+- `Tool::floor`: The lowest grade it can be set to.
+- `Tool::needs_playbook`: Whether it works only in an answer given with a playbook, so an answer without one isn't offered it.
+- `Tool::start`: The grade it runs at until a person sets another: a built-in tool's floor, and G3 for an integration's.
+- `Tool::graded`: The grade its calls run at, given every grade a person set: the one set for it, never below its floor, or else the grade it starts at.
+- `Tool::info`: The tool as `tool.list` shows it, at `grade`.
+- `Tool::spec`: The tool as a model is offered it.
+
+## `crates/daemon/src/tools/web_fetch/guard.rs`
+
+- `NetworkGuard::check`: Whether a fetch may connect to `address`.
+
+## `crates/daemon/src/tools/web_fetch.rs`
+
+- `WebClient::new`: A client that refuses every address `guard` blocks and holds each fetch to `limits`.
+- `fetch`: Fetches `request.url`, following redirects, and returns its readable text: HTML turned into text, text formats as sent, and a description for anything else. Dropping the future closes the connection and stops reading the page.
+
+## `crates/daemon/src/tools.rs`
+
+- `Preauthorized::allowing`: Pre-authorizes the tools named in `tools`, such as `web.fetch`.
+- `Preauthorized::runs_unasked`: Whether a call of `tool` at `grade` runs without asking a person: every call below G2, and a G2 call of a listed tool while fewer than [`MAX_PREAUTHORIZED_CALLS`] of its calls ran so far. A G2 call that runs this way counts toward the limit.
+
 ## `crates/daemon/src/workflows.rs`
 
-- `save`: Checks `spec` and saves it, replacing the workflow of the same name.
+- `save`: Checks the workflow and saves it: as an edit of the workflow saved as `replaces`, renaming that one when the names differ, or as a new workflow when there's no `replaces`. Names are saved trimmed, so `replaces` is trimmed the same way before it's looked up, and checked no further.
 - `list`: Every workflow with its most recent run.
 - `remove`: Deletes a workflow and keeps its runs.
 - `run`: Starts a run, with the calling client as its controller, and answers at once.
+
+## `crates/protocol/src/hidden.rs`
+
+- `hidden`: How `c` can hide text on screen, or `None` when it draws as itself. The joiners U+200C and U+200D and the direction marks U+200E and U+200F draw as themselves: emoji sequences, Arabic, Hebrew and the scripts that join letters need them, and none of them moves or hides another character. So do the zero-width space U+200B and the word joiner U+2060, which mark where a line may or may not break in Thai, Khmer and other scripts written without spaces.
+- `is_format_or_ignorable`: Whether `c` is a format character, Unicode category Cf, or default ignorable, Unicode's `Default_Ignorable_Code_Point`. That takes in the zero-width space, the joiners, the word joiner, the byte order mark, the soft hyphen, the bidi marks, the tag characters, the variation selectors, the Hangul fillers and the combining grapheme joiner. Each draws as nothing, as blank space, or as a change to the letter before it, so `read\u{200b}_file` looks like `read_file` on screen while a program sees another name. Prose keeps them, as [`hidden`] does; a name matched character by character is refused with one.
 
 ## `crates/protocol/src/home.rs`
 
@@ -237,6 +669,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Home::discover`: The current user's default home: `~/Library/Application Support/ai.Carpathian.Synevyr` on macOS, `%LOCALAPPDATA%\Carpathian\Synevyr\data` on Windows, `~/.local/share/synevyr` on Linux.
 - `Home::root`: The folder itself.
 - `Home::state_file`: The state store the daemon owns.
+- `Home::model_log`: The model log: one JSON line per model call the daemon makes, holding what was sent and the reply that came back.
+- `Home::daemon_log`: The daemon log: one line of plain text for each start, warning and error inside Synevyr. It never holds a prompt, a reply or a secret.
 - `Home::endpoint`: Where the daemon listens: a socket file on Unix, a named pipe on Windows. The pipe name carries a hash of the home folder, since pipes live in one machine-wide namespace.
 - `Home::fingerprint`: A stable hash of the home folder's path, the same on every run and in every SDK.
 
@@ -245,6 +679,9 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `ErrorCode::name`: The constant's name, as the method index and SDKs spell it.
 - `RpcError::new`: An error with a code and a message.
 - `RpcError::with_data`: The same error, carrying `data` for the client.
+- `RpcError::with_field`: An error with `code` that is about one param, naming it so a client can show `message` on that input. `field` is a JSON Pointer (RFC 6901) into the request's params, such as `/name` or `/steps/2/name`, and travels as `data: {"field": "/name"}`.
+- `RpcError::invalid_field`: An `INVALID_PARAMS` error that names the one param that is wrong, built with [`RpcError::with_field`].
+- `RpcError::field`: The JSON Pointer of the param an error is about, whatever its code, or `None` when the error names no param.
 - `Request::new`: A request for `method` with `params`.
 - `Notification::new`: A notification for `method` with `params`.
 - `Response::ok`: A successful response to `id`.
@@ -253,6 +690,19 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `encode`: One message as a line ready for the wire, newline included.
 - `decode`: Reads a method's typed parameters or result out of `value`.
 - `to_value`: A method's typed parameters or result as a JSON value.
+
+## `crates/protocol/src/methods/integrations.rs`
+
+- `variable_field`: The JSON Pointer to the variable `name` in `integration.add`'s params, such as `/server/env/TOKEN`, for an error about that variable alone. `name` is escaped as RFC 6901 says, `~` as `~0` and then `/` as `~1`, so a name holding either still points at itself.
+- `is_variable`: Whether `name` can name an environment variable on every platform: ASCII letters, digits and underscores, not starting with a digit. `integration.add` refuses any other name at [`variable_field`], and a client checks it first, so a name given alone is refused for what it is before the client looks it up.
+- `not_a_variable`: Why `name`, one [`is_variable`] refuses, can't name a variable, as the daemon and each client say it.
+- `VariableNames::repeated`: The first of `names` that names the same variable as one before it, as it was given.
+- `given_twice`: Why `name`, one [`VariableNames::repeated`] finds, can't be given, as the daemon and each client say it.
+
+## `crates/protocol/src/methods/tools.rs`
+
+- `Grade::needs_approval`: Whether a call at this grade waits for a person's approval when nothing pre-authorizes it: G2 and G3.
+- `Grade::as_str`: The grade as the wire and the command line write it, such as `G2`.
 
 ## `crates/protocol/src/methods/workflows.rs`
 
@@ -268,6 +718,11 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `negotiate`: The version both sides speak, given the versions a peer offers: the newest major both support, at the lower of the two minors. `None` when they share no major.
 
+## `crates/testkit/src/connected.rs`
+
+- `connected_daemon`: A fresh daemon, a client of it, and a fake that speaks OpenAI's format, lists `models` and answers with `reply`, added as [`FakeProvider::add_to`] adds one. Bind the daemon to a name such as `_daemon`, not `_`, or it stops at once.
+- `connected_daemon_through`: A fresh daemon, a client of it, and `fake` added through the catalog preset `catalog`, under `name` and with `key`, as [`FakeProvider::add_through`] adds one.
+
 ## `crates/testkit/src/daemon.rs`
 
 - `TestDaemon::start`: Starts a daemon on a fresh temp home. It is accepting connections when this returns.
@@ -275,7 +730,47 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `TestDaemon::secrets`: The in-memory key store the daemon writes to.
 - `TestDaemon::client`: A fresh, negotiated connection.
 - `TestDaemon::restart`: Stops the daemon and starts a new one on the same home and keys, as a reboot would.
-- `TestDaemon::stop`: Stops the daemon and waits for it to finish, returning how its run ended.
+- `TestDaemon::stop`: Stops the daemon and waits for it to finish.
+- `TestDaemon::model_log`: Stops the daemon, so every pending line of its model log is written, and returns the log's text, read before the temp home goes.
+
+## `crates/testkit/src/fake_mcp.rs`
+
+- `ScriptedPeer::connect`: A scripted server and the client's end of its pipe.
+- `ScriptedPeer::next`: The next message the client sent, or `None` once the client closed its side.
+- `ScriptedPeer::receive`: The next message, which must be a request or notification for `method`.
+- `ScriptedPeer::send`: Writes one message.
+- `ScriptedPeer::send_raw`: Writes `text` exactly as given, for output that isn't a message.
+- `ScriptedPeer::reply`: Answers `request` with `result`.
+- `ScriptedPeer::fail`: Answers `request` with an error carrying `code`, `message` and `data`.
+- `fake_server_command`: The command that starts this test binary as the fake server. `entry` is the full path of a test that calls [`serve_fake_mcp_if_asked`], such as `integrations::stdio::tests::entry`.
+- `serve_fake_mcp_if_asked`: Becomes the fake server and exits, when this process was started by [`fake_server_command`]. Otherwise returns at once, so the entry test passes in a normal run.
+
+## `crates/testkit/src/fake_mcp_http/holds.rs`
+
+- `FakeMcpHttp::hold_tool_calls`: From now on, a modern fake starts the stream of every `tools/call` and sends nothing on it, as a server running a slow tool does, until the client hangs up.
+- `FakeMcpHttp::call_held`: Waits until a `tools/call` is being held.
+- `FakeMcpHttp::call_dropped`: Waits until the client hangs up on a held `tools/call`: the proof that stopping the call reached the server.
+
+## `crates/testkit/src/fake_mcp_http/listing.rs`
+
+- `FakeMcpHttp::offer_tools`: From now on, a modern fake lists `tools`, each one as `tools/list` gives it, in place of `region` and `broken`.
+
+## `crates/testkit/src/fake_mcp_http.rs`
+
+- `McpVisit::rpc_method`: The JSON-RPC method the body names, or an empty string.
+- `FakeMcpHttp::start`: Starts a fake that behaves as `era`.
+- `FakeMcpHttp::url`: The server's MCP endpoint.
+- `FakeMcpHttp::visits`: Every request received so far, oldest first.
+- `FakeMcpHttp::hold_tool_listings`: From now on, a modern fake holds every `tools/list` open without answering, as a server that stops responding does, until [`Self::release_tool_listings`].
+- `FakeMcpHttp::listing_held`: Waits until a `tools/list` is being held open.
+- `FakeMcpHttp::release_tool_listings`: Answers the `tools/list` held open, and holds no more, as a slow server that answers at last does.
+- `FakeMcpHttp::end_session`: Ends a legacy fake's session, as a server that restarted does. From now on a request naming it gets `404 Not Found`, until an `initialize` starts a new one.
+
+## `crates/testkit/src/fake_provider/reply.rs`
+
+- `Reply::six_sevens`: A model working out six sevens: it calls `math_calculate` with `6*7`, then answers "It is 42." once the result comes back.
+- `Reply::calls_then_answers`: A model that says nothing first, makes `calls`, each built with [`call`], then streams `answer` in one piece once the results come back.
+- `call`: One call for [`Reply::Calls`]: the tool by the name the model sees, with `arguments`.
 
 ## `crates/testkit/src/fake_provider.rs`
 
@@ -283,15 +778,53 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `FakeProvider::closed_address`: An address where nothing listens, for testing an unreachable provider.
 - `FakeProvider::base_url`: The address to give `provider.add`, shaped the way each platform's base URL is.
 - `FakeProvider::requests`: Every request received so far, oldest first.
+- `FakeProvider::completions`: The body of every completion received so far, oldest first. Model listings are left out, since a completion is the only request sent with `POST`.
+- `FakeProvider::add_to`: Adds this fake as a provider to the daemon `client` talks to, through the `ollama` preset, with no name and no key.
+- `FakeProvider::add_through`: Adds this fake as a provider to the daemon `client` talks to, through the catalog preset `catalog`, under `name` and with `key`. The preset's own name stands in when `name` is `None`.
 - `FakeProvider::hung_up`: Waits until a client hangs up on a held reply: the proof a cancellation reached the provider.
 - `FakeProvider::hold_model_listings`: From now on, holds every model listing open without answering until the client hangs up, as a provider that stops responding does.
 - `FakeProvider::listing_held`: Waits until a model listing is being held open.
+- `FakeProvider::refuse_model_listings`: From now on, answers every model listing with `status` and `body`, as a provider that stops accepting the key it was given does.
+- `FakeProvider::refuse_tools`: From now on, refuses every completion that offers tools with `400`, as Ollama refuses tools for a model without tool support, whatever the reply says.
+- `FakeProvider::thinks`: From now on, streams `thought` before every reply, the way its wire format streams a model's thinking: OpenAI's `reasoning_content`, as DeepSeek sends it, an Anthropic thinking block signed `sig_thought`, or a Gemini part marked `thought`.
+
+## `crates/testkit/src/fake_site.rs`
+
+- `Page::ok`: A `200` page of `content_type`.
+- `Page::redirect`: A `302` redirect to `location`, which may be relative.
+- `Page::status`: An empty answer with `status`.
+- `Page::with_header`: This page with one more header. Only a complete page has headers to add to.
+- `FakeSite::start`: Starts a site that serves each page under its path, such as `/article`, and answers `404` for any other path.
+- `FakeSite::url`: The full URL of `path` on this site, such as `http://127.0.0.1:52100/article`.
+- `FakeSite::visits`: Every request received so far, oldest first.
 
 ## `crates/testkit/src/http.rs`
 
 - `read_request`: Reads one request. `None` when the client connected and left without sending one.
 - `respond`: Writes a complete response with a body of known length.
+- `respond_with`: Writes a complete response with these headers and a body of known length.
 - `start_stream`: Starts a streamed response whose body ends when the connection closes.
+- `until_hang_up`: Waits until the client hangs up on a response it's still waiting on. The client sends nothing more on that connection, so a read ends only when it hangs up.
+- `write_head`: Writes a response's status line and headers, saying the connection closes after it.
+
+## `crates/testkit/src/os_text.rs`
+
+- `not_unicode`: An argument or a variable's value no Unicode string can hold, which the system may still pass to a process: a byte UTF-8 never starts with, on macOS and Linux.
+- `not_unicode`: An argument or a variable's value no Unicode string can hold, which the system may still pass to a process: half of a UTF-16 pair with no other half, on Windows.
+
+## `crates/testkit/src/outcome.rs`
+
+- `refusal`: The code of the error the daemon refused with, and the param it points at, if any.
+- `refusal_with_message`: [`refusal`], with the message the daemon refused with last.
+- `at`: What [`refusal`] returns for a refusal with `code` that points at the param `field`.
+- `code`: The code of the error the daemon refused with.
+- `watched`: Watches run `run` until it rests, finished or waiting for a person, and returns it then.
+- `instructions_of`: The system message the playbook `name` opens with while it has no kept memories: its instructions, then each skill it includes under its name.
+- `conversed`: Asks with `params` until the answer ends or `cancel` does, deciding every call that waits with `approve`, and returns the answer and each call every time it changed, in order.
+- `results_sent`: The content of every tool result in the OpenAI-format completion request `body`, in order.
+- `tools_offered`: The name of every tool the OpenAI-format completion request `body` offers, as the model sees it, such as `math_calculate`, in order: none when it offers no tools.
+- `assert_names_no_command`: Checks that `message` names no command-line flag and no `synevyr` command. The app's window shows the same text with no terminal next to it, so a flag there is no help.
+- `assert_says_what_to_do_next`: Checks that `error` ends with the step `next`, names no command, as [`assert_names_no_command`] checks, and has no source. The CLI prints each source after the message, so the message holds the system's reason itself, or the reason would follow the step.
 
 ## Keywords
 

@@ -3,7 +3,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use synevyr_protocol::methods::{RunStatus, StepKind, StepStatus};
+use synevyr_protocol::methods::{
+    CallStatus, Grade, MemoryState, RunStatus, StepKind, StepStatus, Wire,
+};
 
 /// Seconds since the Unix epoch, as SQLite stores integers.
 pub(super) fn now() -> i64 {
@@ -19,6 +21,12 @@ pub(super) fn key(value: impl TryInto<i64>) -> i64 {
 /// An integer SQLite stored, which Synevyr only ever writes as zero or more.
 pub(super) fn unsigned(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
+}
+
+/// A step's position as SQLite stored it, which its table's CHECK constraint keeps at zero or
+/// more.
+pub(super) fn position_of(value: i64) -> usize {
+    usize::try_from(value).unwrap_or(0)
 }
 
 pub(super) fn kind_text(kind: StepKind) -> &'static str {
@@ -79,4 +87,67 @@ pub(super) fn step_of_text(text: &str) -> StepStatus {
     .into_iter()
     .find(|status| step_text(*status) == text)
     .unwrap_or(StepStatus::Failed)
+}
+
+/// A grade the table's CHECK constraint allows. Anything else reads as the highest grade, so a
+/// damaged row can only make a tool wait for a person, never let it run unasked.
+pub(super) fn grade_of(text: &str) -> Grade {
+    Grade::ALL.into_iter().find(|grade| grade.as_str() == text).unwrap_or(Grade::G3)
+}
+
+pub(super) fn call_status_text(status: CallStatus) -> &'static str {
+    match status {
+        CallStatus::Pending => "pending",
+        CallStatus::Waiting => "waiting",
+        CallStatus::Running => "running",
+        CallStatus::Done => "done",
+        CallStatus::Failed => "failed",
+        CallStatus::Declined => "declined",
+        CallStatus::Stopped => "stopped",
+    }
+}
+
+pub(super) fn call_status_of(text: &str) -> CallStatus {
+    [
+        CallStatus::Pending,
+        CallStatus::Waiting,
+        CallStatus::Running,
+        CallStatus::Done,
+        CallStatus::Failed,
+        CallStatus::Declined,
+        CallStatus::Stopped,
+    ]
+    .into_iter()
+    .find(|status| call_status_text(*status) == text)
+    .unwrap_or(CallStatus::Stopped)
+}
+
+pub(super) fn memory_text(state: MemoryState) -> &'static str {
+    match state {
+        MemoryState::Suggested => "suggested",
+        MemoryState::Kept => "kept",
+    }
+}
+
+/// A state the table's CHECK constraint allows. Anything else reads as suggested, so a damaged
+/// row never reaches a model.
+pub(super) fn memory_of(text: &str) -> MemoryState {
+    if text == memory_text(MemoryState::Kept) { MemoryState::Kept } else { MemoryState::Suggested }
+}
+
+pub(super) fn wire_text(wire: Wire) -> &'static str {
+    match wire {
+        Wire::OpenAi => "openai",
+        Wire::AzureOpenAi => "azure-openai",
+        Wire::Anthropic => "anthropic",
+        Wire::Gemini => "gemini",
+    }
+}
+
+/// A wire format the table's CHECK constraint allows, or `None` for anything else, so a
+/// damaged row sends a provider nothing in a format it didn't write.
+pub(super) fn wire_of(text: &str) -> Option<Wire> {
+    [Wire::OpenAi, Wire::AzureOpenAi, Wire::Anthropic, Wire::Gemini]
+        .into_iter()
+        .find(|wire| wire_text(*wire) == text)
 }

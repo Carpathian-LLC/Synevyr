@@ -21,6 +21,7 @@ The full rules, each with its enforcer, are in `Documentation/agent/standards/co
 - Exceptions are `#[expect(lint, reason = "...")]`, never `#[allow]`.
 - Numbers with meaning are named constants. Units are types (`Duration`, newtypes), never bare integers.
 - Terminal output only through `crates/cli/src/output.rs`, or `xtask/src/output.rs` for the repo's tooling. Everything else uses `tracing`.
+- `info` and above from Synevyr's crates go to `daemon.log` in the home folder, which the user reads and may send to someone. A field or message at those levels never holds a prompt, a reply, a key, a token, an environment value or a URL with credentials. Pass text a provider or server sent through `Secret::excerpt` or the integration's `Scrubber` first, and test that the secret reaches the log blanked, through `daemon_log::capture::Capture`. Coding standard section 11 has the rule.
 - No `unsafe` without a reviewed `#[expect]` on the narrowest module or function that holds it, never the whole crate, and a `// SAFETY:` line above each block.
 - Every public item gets a `///` doc comment held to the writing rules.
 
@@ -30,4 +31,4 @@ Run `cargo xtask check` exactly as written. It runs fmt, clippy, tests, the inde
 
 ## Keywords
 
-rust, crate, module, function length, file length, cargo, clippy, rustfmt, errors, thiserror, unwrap, expect, expect attribute, allow, constants, newtypes, tracing, output module, unsafe, dependencies, reuse, duplicate function, xtask check
+rust, crate, module, function length, file length, cargo, clippy, rustfmt, errors, thiserror, unwrap, expect, expect attribute, allow, constants, newtypes, tracing, daemon log, daemon.log, secrets in logs, Scrubber, output module, unsafe, dependencies, reuse, duplicate function, xtask check

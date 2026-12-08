@@ -81,8 +81,8 @@ Routes a conversation to a model and streams the reply as session.delta.
 - Direction: request, client to daemon, answered with a response
 - Params: `CompleteParams`
 - Result: `CompleteResult`
-- Errors: `NOT_NEGOTIATED` (1001), `NO_PROVIDER` (1100), `MODEL_NOT_FOUND` (1101), `MODEL_REQUIRED` (1102), `PROVIDER_FAILED` (1106), `CANCELLED` (1002)
-- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+- Errors: `NOT_NEGOTIATED` (1001), `NO_PROVIDER` (1100), `MODEL_NOT_FOUND` (1101), `MODEL_REQUIRED` (1102), `PROVIDER_FAILED` (1106), `ROUND_LIMIT` (1303), `PLAYBOOK_NOT_FOUND` (1400), `PLAYBOOK_NEEDS_TOOLS` (1403), `CANCELLED` (1002)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md), [memories.md](../../user/tutorials/memories.md), [playbooks.md](../../user/tutorials/playbooks.md)
 
 ## `session.delta`
 
@@ -92,6 +92,15 @@ One piece of a streamed reply, sent while session.complete runs.
 - Params: `DeltaParams`
 - Errors: none
 - Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md)
+
+## `session.tool`
+
+A tool call changed, sent while session.complete runs; waiting means decide it.
+
+- Direction: notification, daemon to client
+- Params: `ToolCallParams`
+- Errors: none
+- Taught in: [tools.md](../../user/tutorials/tools.md)
 
 ## `$/cancel`
 
@@ -104,13 +113,13 @@ Stops a request in flight, including its upstream call.
 
 ## `workflow.save`
 
-Saves a workflow, replacing one of the same name.
+Saves a new or edited workflow, never over another one.
 
 - Direction: request, client to daemon, answered with a response
-- Params: `WorkflowSpec`
+- Params: `SaveWorkflowParams`
 - Result: `WorkflowInfo`
-- Errors: `NOT_NEGOTIATED` (1001)
-- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+- Errors: `NOT_NEGOTIATED` (1001), `WORKFLOW_EXISTS` (1203), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md), [workflows.md](../../user/tutorials/workflows.md)
 
 ## `workflow.list`
 
@@ -144,7 +153,7 @@ Starts a run of a workflow and answers at once with the run.
 
 ## `run.list`
 
-Lists the most recent runs, newest first.
+Lists recent runs and every run still waiting for approval, newest first.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `ListRunsParams`
@@ -183,7 +192,7 @@ A watched run changed, sent while run.watch runs.
 
 ## `run.approve`
 
-Approves or rejects the step a run is waiting on.
+Approves or rejects the step, or the tool call, a run is waiting on.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `ApproveRunParams`
@@ -200,6 +209,185 @@ Stops a run. A finished run is left as it is.
 - Result: `RunSummary`
 - Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `CANCELLED` (1002)
 - Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `tool.list`
+
+Lists every tool models can call, with the grade each runs at.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `ToolsResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md), [tools.md](../../user/tutorials/tools.md)
+
+## `tool.grade`
+
+Changes the grade a tool's calls run at, never below its floor.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `GradeToolParams`
+- Result: `ToolInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `TOOL_NOT_FOUND` (1300), `GRADE_BELOW_FLOOR` (1302)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md), [tools.md](../../user/tutorials/tools.md)
+
+## `tool.decide`
+
+Approves or declines a tool call waiting for a person, then reports it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `DecideCallParams`
+- Result: `ToolCallInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `CALL_NOT_WAITING` (1301), `CANCELLED` (1002)
+- Taught in: [tools.md](../../user/tutorials/tools.md)
+
+## `playbook.list`
+
+Lists every playbook.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `PlaybooksResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `playbook.save`
+
+Saves a new or edited playbook, never over another one.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SavePlaybookParams`
+- Result: `PlaybookInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_EXISTS` (1401), `TOOL_NOT_FOUND` (1300), `SKILL_NOT_FOUND` (1600)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md), [skills.md](../../user/tutorials/skills.md)
+
+## `playbook.remove`
+
+Deletes a playbook no saved workflow uses, with its memories.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RemovePlaybookParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400), `PLAYBOOK_IN_USE` (1402)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `integration.list`
+
+Lists every integration with its tools. Secrets are never listed.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `IntegrationsResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md)
+
+## `integration.add`
+
+Connects an MCP server, lists its tools, and saves it only when both work.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `AddIntegrationParams`
+- Result: `IntegrationInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INTEGRATION_EXISTS` (1500), `INTEGRATION_FAILED` (1502), `TOOL_NAME_CONFLICT` (1503), `CANCELLED` (1002)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md)
+
+## `integration.progress`
+
+How far an `integration.add` or `integration.refresh` has got.
+
+- Direction: notification, daemon to client
+- Params: `IntegrationProgressParams`
+- Errors: none
+- Taught in: [integrations.md](../../user/tutorials/integrations.md)
+
+## `integration.refresh`
+
+Connects to an integration afresh and takes the tools it offers now. A failure keeps the tools it had, and an integration removed before the refresh finishes gets none of them back.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `IntegrationParams`
+- Result: `IntegrationInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INTEGRATION_NOT_FOUND` (1501), `INTEGRATION_FAILED` (1502), `TOOL_NAME_CONFLICT` (1503), `CANCELLED` (1002)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md)
+
+## `integration.remove`
+
+Disconnects an integration no saved playbook offers a tool of, and deletes its tools, their grades and its secrets.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `IntegrationParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `INTEGRATION_NOT_FOUND` (1501), `INTEGRATION_IN_USE` (1504)
+- Taught in: [integrations.md](../../user/tutorials/integrations.md)
+
+## `skill.list`
+
+Lists every skill.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `SkillsResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [skills.md](../../user/tutorials/skills.md)
+
+## `skill.save`
+
+Saves a new or edited skill, never over another one. A rename moves every playbook that includes it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SaveSkillParams`
+- Result: `SkillInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `SKILL_EXISTS` (1601)
+- Taught in: [skills.md](../../user/tutorials/skills.md)
+
+## `skill.remove`
+
+Deletes a skill no playbook includes.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RemoveSkillParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `SKILL_NOT_FOUND` (1600), `SKILL_IN_USE` (1602)
+- Taught in: [skills.md](../../user/tutorials/skills.md)
+
+## `memory.list`
+
+Lists memories, newest first, for one playbook or every one, suggested, kept or both.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ListMemoriesParams`
+- Result: `MemoriesResult`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [memories.md](../../user/tutorials/memories.md)
+
+## `memory.keep`
+
+Keeps a suggested memory, or edits a kept one's text, so models in its playbook read it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `KeepMemoryParams`
+- Result: `MemoryInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `MEMORY_NOT_FOUND` (1700)
+- Taught in: [memories.md](../../user/tutorials/memories.md)
+
+## `memory.write`
+
+Writes a kept memory for a playbook.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WriteMemoryParams`
+- Result: `MemoryInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [memories.md](../../user/tutorials/memories.md)
+
+## `memory.remove`
+
+Discards a suggested memory or forgets a kept one.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RemoveMemoryParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `MEMORY_NOT_FOUND` (1700)
+- Taught in: [memories.md](../../user/tutorials/memories.md)
 
 ## Keywords
 

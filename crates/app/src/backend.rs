@@ -1,23 +1,27 @@
 //! What the window's commands run against: the daemon for this user, reached the way every
 //! client reaches it, and started inside the app when none is running.
 
+mod integrations;
+mod streams;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use synevyr_client::{Client, ClientError};
 use synevyr_daemon::{Daemon, SecretStore};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{
-    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, ModelsResult, ProviderInfo,
-    RunInfo, RunSummary, StatusResult, WorkflowInfo, WorkflowSpec,
+    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, Grade, KeepMemoryParams,
+    ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo, RunInfo, RunSummary,
+    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
+    ToolInfo, WorkflowInfo, WriteMemoryParams,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::error::{AppError, CommandError};
+use crate::error::{AppError, CommandError, NOT_FROM_THE_DAEMON};
+use streams::Streams;
 
 /// How the app names itself to the daemon.
 const CLIENT: &str = concat!("synevyr-app/", env!("CARGO_PKG_VERSION"));
@@ -35,7 +39,7 @@ pub struct Backend {
     embedded: Mutex<Option<Embedded>>,
     /// Held while a lost daemon is replaced, so two commands never start two.
     reviving: tokio::sync::Mutex<()>,
-    streams: Mutex<HashMap<String, oneshot::Sender<()>>>,
+    streams: Mutex<Streams>,
 }
 
 impl Backend {
@@ -86,9 +90,9 @@ impl Backend {
         if let Ok(client) = Client::connect(&self.home, CLIENT).await {
             return Ok(client);
         }
-        let embedded = embed(&self.home, Arc::clone(&self.secrets))
-            .await
-            .map_err(|error| CommandError { code: 0, message: error.to_string() })?;
+        let embedded = embed(&self.home, Arc::clone(&self.secrets)).await.map_err(|error| {
+            CommandError { code: NOT_FROM_THE_DAEMON, message: error.to_string(), field: None }
+        })?;
         *lock(&self.embedded) = Some(embedded);
         Ok(Client::connect(&self.home, CLIENT).await?)
     }
@@ -121,17 +125,43 @@ impl Backend {
     }
 
     /// Streams the answer to `params` through `on_piece` until it ends or [`Self::cancel`] is
-    /// called with the same `request`.
+    /// called with the same `request`. Each tool call the model makes goes to `on_call` every
+    /// time it changes. A call that waits stays waiting until [`Self::decide_call`] decides it
+    /// from any connection; cancelling the answer takes it out of the wait unrun.
     pub async fn ask(
         &self,
         request: String,
         params: &CompleteParams,
         on_piece: impl FnMut(&str),
+        mut on_call: impl FnMut(&ToolCallInfo),
     ) -> Result<CompleteResult, CommandError> {
         let (mut client, stopped) = self.connect_stoppable(&request).await?;
-        let answer = client.complete(params, on_piece, stopped).await;
+        let shown = |call: &ToolCallInfo| {
+            on_call(call);
+            None::<std::future::Ready<bool>>
+        };
+        let answer = client.converse(params, on_piece, shown, stopped).await;
         self.forget_stream(&request);
         Ok(answer?)
+    }
+
+    /// Every tool models can call, with the grade each runs at.
+    pub async fn tools(&self) -> Result<Vec<ToolInfo>, CommandError> {
+        Ok(self.client().await?.tools().await?.tools)
+    }
+
+    /// Sets the grade `tool` runs at, from its floor up to G3.
+    pub async fn grade_tool(&self, tool: &str, grade: Grade) -> Result<ToolInfo, CommandError> {
+        Ok(self.client().await?.grade_tool(tool, grade).await?)
+    }
+
+    /// Runs or declines a waiting tool call, from a chat or a run.
+    pub async fn decide_call(
+        &self,
+        call: &str,
+        approve: bool,
+    ) -> Result<ToolCallInfo, CommandError> {
+        Ok(self.client().await?.decide_call(call, approve).await?)
     }
 
     /// Every workflow with its most recent run.
@@ -139,12 +169,75 @@ impl Backend {
         Ok(self.client().await?.workflows().await?.workflows)
     }
 
-    pub async fn save_workflow(&self, spec: &WorkflowSpec) -> Result<WorkflowInfo, CommandError> {
-        Ok(self.client().await?.save_workflow(spec).await?)
+    /// Saves a workflow, or edits the saved one `params.replaces` names.
+    pub async fn save_workflow(
+        &self,
+        params: &SaveWorkflowParams,
+    ) -> Result<WorkflowInfo, CommandError> {
+        Ok(self.client().await?.save_workflow(params).await?)
     }
 
     pub async fn remove_workflow(&self, name: &str) -> Result<(), CommandError> {
         Ok(self.client().await?.remove_workflow(name).await?)
+    }
+
+    /// Every playbook, by name.
+    pub async fn playbooks(&self) -> Result<Vec<PlaybookInfo>, CommandError> {
+        Ok(self.client().await?.playbooks().await?.playbooks)
+    }
+
+    /// Saves a playbook, or edits the saved one `params.replaces` names.
+    pub async fn save_playbook(
+        &self,
+        params: &SavePlaybookParams,
+    ) -> Result<PlaybookInfo, CommandError> {
+        Ok(self.client().await?.save_playbook(params).await?)
+    }
+
+    /// Deletes a playbook no saved workflow uses.
+    pub async fn remove_playbook(&self, name: &str) -> Result<(), CommandError> {
+        Ok(self.client().await?.remove_playbook(name).await?)
+    }
+
+    /// Every skill, by name.
+    pub async fn skills(&self) -> Result<Vec<SkillInfo>, CommandError> {
+        Ok(self.client().await?.skills().await?.skills)
+    }
+
+    /// Saves a skill, or edits the saved one `params.replaces` names.
+    pub async fn save_skill(&self, params: &SaveSkillParams) -> Result<SkillInfo, CommandError> {
+        Ok(self.client().await?.save_skill(params).await?)
+    }
+
+    /// Deletes a skill no playbook includes.
+    pub async fn remove_skill(&self, name: &str) -> Result<(), CommandError> {
+        Ok(self.client().await?.remove_skill(name).await?)
+    }
+
+    /// The memories `filter` picks, newest first.
+    pub async fn memories(
+        &self,
+        filter: &ListMemoriesParams,
+    ) -> Result<Vec<MemoryInfo>, CommandError> {
+        Ok(self.client().await?.memories(filter).await?.memories)
+    }
+
+    /// Keeps a suggested memory, or edits a kept one, with the text `params` gives if any.
+    pub async fn keep_memory(&self, params: &KeepMemoryParams) -> Result<MemoryInfo, CommandError> {
+        Ok(self.client().await?.keep_memory(params).await?)
+    }
+
+    /// Saves a kept memory the user wrote for a playbook.
+    pub async fn write_memory(
+        &self,
+        params: &WriteMemoryParams,
+    ) -> Result<MemoryInfo, CommandError> {
+        Ok(self.client().await?.write_memory(params).await?)
+    }
+
+    /// Discards a suggested memory or forgets a kept one.
+    pub async fn remove_memory(&self, id: u64) -> Result<(), CommandError> {
+        Ok(self.client().await?.remove_memory(id).await?)
     }
 
     /// Starts a run with this app as its controller.
@@ -182,12 +275,11 @@ impl Backend {
         Ok(self.client().await?.cancel_run(run).await?)
     }
 
-    /// Stops the answer or watch streaming for `request`. Unknown or finished requests are
-    /// ignored.
+    /// Stops the answer, watch or integration stream for `request`. The window's Stop can reach
+    /// the app before the request it stops does, so a request with no stream yet is stopped as
+    /// soon as its stream starts.
     pub fn cancel(&self, request: &str) {
-        if let Some(stop) = lock(&self.streams).remove(request) {
-            let _ = stop.send(());
-        }
+        lock(&self.streams).stop(request);
     }
 
     /// A connection for a stream, and its stop. The stop is listened for before connecting,
@@ -209,8 +301,7 @@ impl Backend {
 
     /// A future that resolves when [`Self::cancel`] is called with `request`.
     fn stoppable(&self, request: &str) -> impl Future<Output = ()> + use<> {
-        let (stop, stopped) = oneshot::channel();
-        lock(&self.streams).insert(request.to_owned(), stop);
+        let stopped = lock(&self.streams).listen(request);
         async {
             // A dropped sender also stops, so a stream nobody can stop never outlives its entry.
             let _ = stopped.await;
@@ -218,12 +309,9 @@ impl Backend {
     }
 
     /// Forgets `request` once its stream has ended, unless a newer stream has taken the same
-    /// id: that one's stop is still listened for, and dropping it would stop it.
+    /// id.
     fn forget_stream(&self, request: &str) {
-        let mut streams = lock(&self.streams);
-        if streams.get(request).is_some_and(oneshot::Sender::is_closed) {
-            streams.remove(request);
-        }
+        lock(&self.streams).forget(request);
     }
 }
 
@@ -231,8 +319,8 @@ async fn embed(home: &Home, secrets: Arc<dyn SecretStore>) -> Result<Embedded, A
     let daemon = Daemon::bind(home, secrets).await?;
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
-        // A daemon that stops on its own removes its socket, so the next command starts another.
-        let _ = daemon
+        // It serves until `stop` sends, since a connection the system refuses never stops it.
+        daemon
             .run(async {
                 // A dropped sender stops it too, so a replaced or dropped `Embedded` never leaks.
                 let _ = stopped.await;

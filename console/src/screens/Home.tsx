@@ -34,6 +34,7 @@ export function Home() {
   const running = () => all().filter((run) => run.status === "running");
   const failedToday = () => today().filter((run) => run.status === "failed");
   const needsYou = () => [...waiting(), ...failedToday()];
+  const counted = (list: api.RunSummary[]) => (api.loaded(runs) ? list.length : undefined);
 
   return (
     <Page
@@ -61,7 +62,7 @@ export function Home() {
         <Stat
           icon="approvals"
           label="Needs you"
-          value={waiting().length}
+          value={counted(waiting())}
           tone={waiting().length > 0 ? "waiting" : undefined}
           detail="Runs waiting for approval"
           onOpen={() => go({ to: "approvals" })}
@@ -69,7 +70,7 @@ export function Home() {
         <Stat
           icon="runs"
           label="Running"
-          value={running().length}
+          value={counted(running())}
           tone={running().length > 0 ? "running" : undefined}
           detail="Working right now"
           onOpen={() => go({ to: "runs" })}
@@ -77,13 +78,13 @@ export function Home() {
         <Stat
           icon="check"
           label="Succeeded today"
-          value={today().filter((run) => run.status === "succeeded").length}
+          value={counted(today().filter((run) => run.status === "succeeded"))}
           detail="In the last 24 hours"
         />
         <Stat
           icon="alert"
           label="Failed today"
-          value={failedToday().length}
+          value={counted(failedToday())}
           tone={failedToday().length > 0 ? "error" : undefined}
           detail="In the last 24 hours"
         />

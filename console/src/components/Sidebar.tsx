@@ -1,7 +1,9 @@
-import { For, Show } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 
+import * as api from "../api";
 import logo from "../assets/logo.png";
 import { Icon, type IconName } from "./Icon";
+import { Notice } from "./Notice";
 
 export interface SidebarItem<K extends string> {
   key: K;
@@ -19,10 +21,20 @@ export interface SidebarProps<K extends string> {
   groups: SidebarGroup<K>[];
   current: K;
   onSelect: (key: K) => void;
-  footer: string;
 }
 
 export function Sidebar<K extends string>(props: SidebarProps<K>) {
+  const [failure, setFailure] = createSignal<string>();
+
+  const openSynevyrPage = async () => {
+    try {
+      await api.openSynevyrPage();
+      setFailure(undefined);
+    } catch (error) {
+      setFailure(api.failureOf(error).message);
+    }
+  };
+
   return (
     <nav class="sidebar" aria-label="Sections">
       <div class="sidebar-brand">
@@ -38,6 +50,7 @@ export function Sidebar<K extends string>(props: SidebarProps<K>) {
                   type="button"
                   class="sidebar-item"
                   aria-current={props.current === item.key ? "page" : undefined}
+                  aria-label={item.count ? `${item.label}, ${item.count} waiting` : undefined}
                   onClick={() => props.onSelect(item.key)}
                 >
                   <Icon name={item.icon} />
@@ -51,7 +64,20 @@ export function Sidebar<K extends string>(props: SidebarProps<K>) {
           </div>
         )}
       </For>
-      <div class="sidebar-footer">{props.footer}</div>
+      <div class="sidebar-footer">
+        by{" "}
+        <a
+          class="sidebar-maker"
+          href={api.SYNEVYR_PAGE}
+          onClick={(event) => {
+            event.preventDefault();
+            void openSynevyrPage();
+          }}
+        >
+          Carpathian AI
+        </a>
+      </div>
+      <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
     </nav>
   );
 }

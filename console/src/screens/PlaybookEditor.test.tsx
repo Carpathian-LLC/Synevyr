@@ -1,0 +1,238 @@
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type * as api from "../api";
+import { App } from "../App";
+import {
+  answer,
+  groupOf,
+  noteOf,
+  playbook,
+  press,
+  resetDaemon,
+  save,
+  settle,
+  skill,
+  specsSent,
+} from "../test-support";
+
+vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
+
+const PLAIN = "Plain language";
+const SOURCES = "Source checking";
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetDaemon();
+  answer("runs", () => []);
+  answer("workflows", () => []);
+  answer("providers", () => []);
+  answer("memories", () => []);
+  answer("models", () => ({ models: [], unreachable: [] }));
+  answer("tools", () => [
+    {
+      name: "memory.suggest",
+      description: "Suggests one short fact.",
+      grade: "G1",
+      floor: "G1",
+      input_schema: {},
+    },
+  ]);
+  answer("skills", () => [
+    skill({ name: PLAIN, description: "Writes so a busy reader gets the point." }),
+    skill({ name: SOURCES, description: "Checks each claim against its source." }),
+  ]);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const openEditor = async (saved: api.Playbook | null) => {
+  answer("playbooks", () => (saved ? [saved] : []));
+  render(() => <App />);
+  await settle();
+  await press("Playbooks");
+  const opener = saved
+    ? screen.getByRole("button", { name: "Edit" })
+    : screen.getAllByRole("button", { name: "New Playbook" })[0];
+  if (!opener) throw new Error("Nothing opens the editor");
+  fireEvent.click(opener);
+  await settle();
+};
+
+const include = (name: string) => groupOf(name).getByRole<HTMLInputElement>("switch", { name });
+
+describe("PlaybookEditor skills", () => {
+  it("playbook_editor_lists_each_skill_with_what_it_is_for", async () => {
+    await openEditor(null);
+    expect(noteOf(include(PLAIN))).toBe("Writes so a busy reader gets the point.");
+    expect(include(PLAIN).checked).toBe(false);
+  });
+
+  it("playbook_editor_turning_skills_on_sends_them_in_the_order_chosen", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({}));
+    fireEvent.click(include(SOURCES));
+    fireEvent.click(include(PLAIN));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: [SOURCES, PLAIN] })]);
+  });
+
+  it.each([
+    ["the second click of a double click", 1, 2],
+    ["a click", 2, 1],
+    ["a key press", 2, 0],
+  ])(
+    "playbook_editor_skill_switch_pressed_by_%s_on_the_skill_that_moved_under_it_leaves_%i_skills_on",
+    async (_, on, detail) => {
+      const sent = specsSent("save_playbook", playbook());
+      await openEditor(playbook({}));
+      fireEvent.click(include(SOURCES), { detail: 1 });
+      fireEvent.click(include(PLAIN), { detail });
+      await save();
+      expect(sent).toEqual([expect.objectContaining({ skills: [SOURCES, PLAIN].slice(0, on) })]);
+    },
+  );
+
+  it("playbook_editor_move_up_puts_the_skill_first", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({ skills: [PLAIN, SOURCES] }));
+    fireEvent.click(groupOf(SOURCES).getByRole("button", { name: "Move up" }));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: [SOURCES, PLAIN] })]);
+  });
+
+  it("playbook_editor_chosen_skills_show_first_in_their_order", async () => {
+    await openEditor(playbook({ skills: [SOURCES] }));
+    const names = screen
+      .getAllByRole("switch")
+      .map((control) => control.closest("[role=group]")?.getAttribute("aria-label"))
+      .filter((name) => name === PLAIN || name === SOURCES);
+    expect(names).toEqual([SOURCES, PLAIN]);
+  });
+
+  it("playbook_editor_skill_not_chosen_has_no_move_buttons", async () => {
+    await openEditor(playbook({ skills: [SOURCES] }));
+    expect(groupOf(PLAIN).queryByRole("button", { name: "Move up" })).toBeNull();
+    expect(groupOf(PLAIN).queryByRole("button", { name: "Move down" })).toBeNull();
+  });
+
+  it("playbook_editor_turning_a_skill_off_drops_it", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({ skills: [PLAIN] }));
+    fireEvent.click(include(PLAIN));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: [] })]);
+  });
+
+  it("playbook_editor_save_refused_for_a_skill_marks_that_skills_switch", async () => {
+    answer("save_playbook", () => {
+      throw { code: 1600, message: "No skill is called Source checking.", field: "/skills/1" };
+    });
+    await openEditor(playbook({ skills: [PLAIN, SOURCES] }));
+    await save();
+    expect(include(SOURCES).getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(include(SOURCES))).toBe("No skill is called Source checking.");
+    expect(include(PLAIN).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("playbook_editor_moving_a_skill_clears_its_mark", async () => {
+    answer("save_playbook", () => {
+      throw { code: 1600, message: "No skill is called Source checking.", field: "/skills/1" };
+    });
+    await openEditor(playbook({ skills: [PLAIN, SOURCES] }));
+    await save();
+    fireEvent.click(groupOf(SOURCES).getByRole("button", { name: "Move up" }));
+    expect(include(SOURCES).getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("playbook_editor_saved_skill_no_longer_listed_is_marked_missing", async () => {
+    await openEditor(playbook({ skills: ["Old style"] }));
+    expect(groupOf("Old style").queryByText("Missing")).not.toBeNull();
+    expect(noteOf(include("Old style"))).toBe(
+      "Synevyr has no skill by this name now. Turn it off to take it off this playbook.",
+    );
+  });
+
+  it("playbook_editor_missing_skill_turned_off_stays_marked_until_save", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({ skills: ["Old style"] }));
+    fireEvent.click(include("Old style"));
+    expect(include("Old style").checked).toBe(false);
+    expect(groupOf("Old style").queryByText("Missing")).not.toBeNull();
+    fireEvent.click(include("Old style"));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: ["Old style"] })]);
+  });
+
+  it("playbook_editor_missing_skill_turned_off_keeps_keyboard_focus_on_its_switch", async () => {
+    await openEditor(playbook({ skills: ["Old style"] }));
+    include("Old style").focus();
+    fireEvent.click(include("Old style"));
+    expect(document.activeElement).toBe(include("Old style"));
+  });
+
+  it("playbook_editor_skill_turned_on_keeps_keyboard_focus_on_its_switch", async () => {
+    await openEditor(playbook({}));
+    include(SOURCES).focus();
+    fireEvent.click(include(SOURCES));
+    expect(document.activeElement).toBe(include(SOURCES));
+  });
+
+  it("playbook_editor_move_up_keeps_keyboard_focus_on_the_button", async () => {
+    await openEditor(playbook({ skills: [PLAIN, SOURCES, "Old style"] }));
+    const up = groupOf("Old style").getByRole("button", { name: "Move up" });
+    up.focus();
+    fireEvent.click(up);
+    expect(document.activeElement).toBe(up);
+  });
+
+  it("playbook_editor_move_up_to_the_top_moves_keyboard_focus_to_move_down", async () => {
+    await openEditor(playbook({ skills: [PLAIN, SOURCES] }));
+    const up = groupOf(SOURCES).getByRole("button", { name: "Move up" });
+    up.focus();
+    fireEvent.click(up);
+    expect(document.activeElement).toBe(
+      groupOf(SOURCES).getByRole("button", { name: "Move down" }),
+    );
+  });
+
+  it("playbook_editor_missing_skill_turned_off_is_dropped_on_save", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({ skills: ["Old style"] }));
+    fireEvent.click(include("Old style"));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: [] })]);
+  });
+
+  it("playbook_editor_skills_listing_fails_says_what_could_not_be_loaded", async () => {
+    answer("skills", () => {
+      throw { code: 0, message: "Synevyr is not running." };
+    });
+    await openEditor(playbook({}));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't load the skills. Synevyr is not running.",
+    );
+  });
+
+  it("playbook_editor_memory_tools_say_in_plain_words_what_they_do", async () => {
+    await openEditor(null);
+    const offer = groupOf("memory.suggest").getByRole("switch", { name: "memory.suggest" });
+    expect(noteOf(offer)).toBe(
+      "G1 · Runs at once, makes a change on your machine you can undo. Suggests a fact for this playbook to remember. It waits in Memories until you keep it.",
+    );
+  });
+});
+
+describe("PlaybookEditor pre-authorization", () => {
+  it("playbook_editor_pre_authorize_says_how_many_calls_run_before_one_waits", async () => {
+    await openEditor(playbook({ tools: ["memory.suggest"] }));
+    const allow = groupOf("memory.suggest").getByRole("switch", { name: "Pre-authorize" });
+    expect(noteOf(allow)).toBe(
+      "While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.",
+    );
+  });
+});

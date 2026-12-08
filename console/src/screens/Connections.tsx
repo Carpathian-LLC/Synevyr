@@ -2,16 +2,14 @@ import { Match, Switch, createSignal } from "solid-js";
 
 import { Page } from "../components/Page";
 import { Tabs } from "../components/Stat";
-import { Ask } from "./Ask";
 import { Models } from "./Models";
 import { Providers } from "./Providers";
 
-type Tab = "providers" | "models" | "try";
+type Tab = "providers" | "models";
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
-  { key: "try", label: "Try a Model" },
 ];
 
 export function Connections() {
@@ -28,9 +26,6 @@ export function Connections() {
         </Match>
         <Match when={tab() === "models"}>
           <Models />
-        </Match>
-        <Match when={tab() === "try"}>
-          <Ask onConnect={() => setTab("providers")} />
         </Match>
       </Switch>
     </Page>

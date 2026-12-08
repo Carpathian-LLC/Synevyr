@@ -10,14 +10,14 @@ use super::Client;
 use crate::ClientError;
 
 /// The daemon's end of an in-memory connection, driven line by line by the test.
-struct Script(Framed<DuplexStream, LinesCodec>);
+pub(super) struct Script(pub(super) Framed<DuplexStream, LinesCodec>);
 
 impl Script {
-    async fn read(&mut self) -> Message {
+    pub(super) async fn read(&mut self) -> Message {
         Message::parse(&self.0.next().await.unwrap().unwrap()).unwrap()
     }
 
-    async fn request(&mut self) -> Request {
+    pub(super) async fn request(&mut self) -> Request {
         match self.read().await {
             Message::Request(request) => request,
             other @ (Message::Notification(_) | Message::Response(_)) => {
@@ -26,7 +26,7 @@ impl Script {
         }
     }
 
-    async fn write(&mut self, message: &impl serde::Serialize) {
+    pub(super) async fn write(&mut self, message: &impl serde::Serialize) {
         self.0.send(encode(message).unwrap().trim_end().to_owned()).await.unwrap();
     }
 
@@ -38,7 +38,7 @@ impl Script {
     }
 }
 
-async fn connected() -> (tokio::task::JoinHandle<Client>, Script) {
+pub(super) async fn connected() -> (tokio::task::JoinHandle<Client>, Script) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     let client = tokio::spawn(async move { Client::over(Box::new(ours), "test/1").await.unwrap() });
     let mut script = Script(Framed::new(theirs, LinesCodec::new()));
@@ -46,10 +46,11 @@ async fn connected() -> (tokio::task::JoinHandle<Client>, Script) {
     (client, script)
 }
 
-fn hello_params() -> CompleteParams {
+pub(super) fn hello_params() -> CompleteParams {
     CompleteParams {
         model: None,
-        messages: vec![ChatMessage { role: Role::User, content: "hi".into() }],
+        messages: vec![ChatMessage { role: Role::User, content: "hi".into(), echo: None }],
+        playbook: None,
     }
 }
 
@@ -176,8 +177,11 @@ async fn call_daemon_hanging_up_is_closed() {
 
 #[tokio::test]
 async fn connect_with_no_daemon_says_how_to_start_one() {
-    let home = synevyr_protocol::Home::at(std::env::temp_dir().join("synevyr-client-no-daemon"));
+    let folder = tempfile::tempdir().unwrap();
+    let home = synevyr_protocol::Home::at(folder.path().join("home"));
     let error = Client::connect(&home, "test/1").await.err().unwrap();
     assert!(matches!(error, ClientError::NotRunning { .. }), "{error}");
-    assert!(error.to_string().contains("synevyr daemon"), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("Synevyr app"), "{message}");
+    synevyr_testkit::assert_names_no_command(&message);
 }

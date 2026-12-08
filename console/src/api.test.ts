@@ -1,6 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { CANCELLED, failureOf } from "./api";
+import { CANCELLED, cancel, failureOf } from "./api";
+import { answer, resetDaemon } from "./test-daemon";
+
+vi.mock("@tauri-apps/api/core", () => import("./test-daemon"));
+
+describe("cancel", () => {
+  it("cancel_the_app_cannot_take_settles_without_a_rejection", async () => {
+    resetDaemon();
+    answer("cancel", () => {
+      throw { code: 0, message: "The window is closing." };
+    });
+    await expect(cancel("r1")).resolves.toBeNull();
+  });
+});
 
 describe("failureOf", () => {
   it("keeps the daemon's code and message", () => {
@@ -25,5 +38,14 @@ describe("failureOf", () => {
 
   it("gives an error without a numeric code code 0", () => {
     expect(failureOf({ message: "broken" })).toEqual({ code: 0, message: "broken" });
+  });
+
+  it("keeps the field the daemon pointed at", () => {
+    const refused = { code: -32602, message: "Every step needs a name.", field: "/steps/1/name" };
+    expect(failureOf(refused)).toEqual(refused);
+  });
+
+  it("leaves out a field that isn't a pointer", () => {
+    expect(failureOf({ code: -32602, message: "Bad.", field: 3 })).not.toHaveProperty("field");
   });
 });

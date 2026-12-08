@@ -5,16 +5,34 @@
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::ProtocolError;
 
+/// How long the daemon waits to take connections again after the system refused one. A
+/// refusal such as too many open files passes once other programs close some, and the wait
+/// keeps the daemon from spinning meanwhile. It's the pause hyper and axum take. On Windows,
+/// every pipe instance can stay taken for the whole pause, so a client waits out a busy pipe for
+/// longer than this; both read it here, so the two can't drift apart.
+pub const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+
 /// The socket's file name under a Unix home.
 const SOCKET: &str = "synevyr.sock";
-/// The longest socket path every Unix accepts: macOS reserves 104 bytes, one for the
-/// terminator, and Linux allows 108.
+/// The longest socket path Linux accepts. Its `sockaddr_un` holds 108 bytes for the path, and
+/// Rust's standard library, which tokio binds through, keeps one for the terminator.
+#[cfg(target_os = "linux")]
+const MAX_SOCKET_PATH: usize = 107;
+/// The longest socket path macOS and the BSDs accept. Their `sockaddr_un` holds 104 bytes for the
+/// path, and Rust's standard library, which tokio binds through, keeps one for the terminator.
+/// Windows names a pipe instead, so the limit never applies there.
+#[cfg(not(target_os = "linux"))]
 const MAX_SOCKET_PATH: usize = 103;
 /// The state store's file name.
 const STATE: &str = "state.sqlite3";
+/// The model log's file name.
+const MODEL_LOG: &str = "model-calls.jsonl";
+/// The daemon log's file name.
+const DAEMON_LOG: &str = "daemon.log";
 /// FNV-1a 64-bit parameters, published so an SDK in any language derives the same pipe name.
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -56,6 +74,20 @@ impl Home {
     #[must_use]
     pub fn state_file(&self) -> PathBuf {
         self.root.join(STATE)
+    }
+
+    /// The model log: one JSON line per model call the daemon makes, holding what was sent
+    /// and the reply that came back.
+    #[must_use]
+    pub fn model_log(&self) -> PathBuf {
+        self.root.join(MODEL_LOG)
+    }
+
+    /// The daemon log: one line of plain text for each start, warning and error inside
+    /// Synevyr. It never holds a prompt, a reply or a secret.
+    #[must_use]
+    pub fn daemon_log(&self) -> PathBuf {
+        self.root.join(DAEMON_LOG)
     }
 
     /// Where the daemon listens: a socket file on Unix, a named pipe on Windows. The pipe name

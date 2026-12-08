@@ -108,6 +108,7 @@ Reuse comes first. Duplication fails every pillar, because a bug fixed in one co
 
 - Terminal output goes through `crates/cli/src/output.rs`, or `xtask/src/output.rs` for the repo's tooling. The hook and the lint both block `println!` anywhere else.
 - Everything else logs through `tracing` with structured fields. Levels mean the same thing everywhere: `error` needs a human, `warn` is degraded but working, `info` is a state change, and `debug` and `trace` are for development.
+- `info` and above from Synevyr's crates land in the daemon log, a file the user reads and may send to someone. A field or message at those levels never holds a key, a token, an environment value, a URL with credentials, a prompt or a reply. Pass text a provider or a server sent through `Secret::excerpt` or the integration's `Scrubber` first, and test that the secret reaches the log blanked, through `daemon_log::capture::Capture`. Prompts and replies belong in the model log alone. Architecture section 3 describes both logs.
 
 ## 12. Dependencies
 

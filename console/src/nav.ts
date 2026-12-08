@@ -1,18 +1,37 @@
 import { createContext, onCleanup, useContext } from "solid-js";
 
 export type Section =
-  "home" | "approvals" | "workflows" | "runs" | "agents" | "connections" | "settings";
+  | "home"
+  | "chat"
+  | "approvals"
+  | "workflows"
+  | "runs"
+  | "agents"
+  | "connections"
+  | "integrations"
+  | "settings"
+  | "playbooks"
+  | "toolkit"
+  | "skills"
+  | "memories";
 
 export type Route =
-  | { to: Exclude<Section, "workflows" | "runs"> }
+  | { to: Exclude<Section, "chat" | "workflows" | "runs"> }
+  | { to: "chat"; model?: string | undefined }
   | { to: "workflows"; launch?: string | undefined }
   | { to: "workflow"; name: string | null }
   | { to: "runs" }
-  | { to: "run"; id: number };
+  | { to: "run"; id: number }
+  | { to: "playbook"; name: string | null }
+  | { to: "skill"; name: string | null }
+  | { to: "integration"; name: string | null };
 
 export function sectionOf(route: Route): Section {
   if (route.to === "workflow") return "workflows";
   if (route.to === "run") return "runs";
+  if (route.to === "playbook") return "playbooks";
+  if (route.to === "skill") return "skills";
+  if (route.to === "integration") return "integrations";
   return route.to;
 }
 
@@ -20,6 +39,12 @@ export const Nav = createContext<(route: Route) => void>(() => undefined);
 
 export function useNav(): (route: Route) => void {
   return useContext(Nav);
+}
+
+export const Recount = createContext<() => void>(() => undefined);
+
+export function useRecount(): () => void {
+  return useContext(Recount);
 }
 
 export const LIVE_MS = 2000;

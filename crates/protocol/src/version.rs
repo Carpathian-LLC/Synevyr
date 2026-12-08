@@ -5,7 +5,9 @@ mod tests;
 
 use serde::{Deserialize, Serialize};
 
-/// A protocol version. Minor versions only add; a new major may remove or change.
+/// A protocol version. Minor versions only add; a new major may remove or change. Until
+/// Synevyr's first release, a minor may also change a field's meaning, since every client changes
+/// with the daemon; `architecture.md` section 4 names each change made that way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Version {
     /// Bumped by a breaking change.
@@ -15,7 +17,7 @@ pub struct Version {
 }
 
 /// The newest version this build speaks.
-pub const CURRENT: Version = Version { major: 1, minor: 1 };
+pub const CURRENT: Version = Version { major: 1, minor: 5 };
 
 /// Every version this build speaks, newest first. The daemon keeps the previous major for one
 /// release cycle after a breaking change, so an update never strands a client.

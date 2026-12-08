@@ -6,7 +6,10 @@ use synevyr_protocol::version::{self, CURRENT, SUPPORTED};
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, params, result};
-use crate::{VERSION, catalog, provider_admin, runs, session, workflows};
+use crate::{
+    VERSION, catalog, integration_admin, memories, playbooks, provider_admin, runs, session,
+    skills, tool_admin, workflows,
+};
 
 /// Handles one request after the connection has negotiated a version.
 ///
@@ -22,6 +25,29 @@ pub async fn dispatch(call: &Call, method: &str, value: Value) -> Result<Value, 
         methods::PROVIDER_REMOVE => provider_admin::remove(call, params(method, value)?).await,
         methods::MODEL_LIST => provider_admin::models(call).await,
         methods::SESSION_COMPLETE => session::complete(call, params(method, value)?).await,
+        methods::TOOL_LIST => tool_admin::list(call).await,
+        methods::TOOL_GRADE => tool_admin::grade(call, params(method, value)?).await,
+        methods::TOOL_DECIDE => tool_admin::decide(call, params(method, value)?).await,
+        methods::PLAYBOOK_LIST => playbooks::list(call).await,
+        methods::PLAYBOOK_SAVE => playbooks::save(call, params(method, value)?).await,
+        methods::PLAYBOOK_REMOVE => playbooks::remove(call, params(method, value)?).await,
+        _ => dispatch_integrations(call, method, value).await,
+    }
+}
+
+/// The integration methods, kept apart so each match stays short.
+async fn dispatch_integrations(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::INTEGRATION_LIST => integration_admin::list(call).await,
+        methods::INTEGRATION_ADD => {
+            integration_admin::add(call, integration_admin::add_params(value)?).await
+        }
+        methods::INTEGRATION_REFRESH => {
+            integration_admin::refresh(call, params(method, value)?).await
+        }
+        methods::INTEGRATION_REMOVE => {
+            integration_admin::remove(call, params(method, value)?).await
+        }
         _ => dispatch_workflows(call, method, value).await,
     }
 }
@@ -38,6 +64,20 @@ async fn dispatch_workflows(call: &Call, method: &str, value: Value) -> Result<V
         methods::RUN_WATCH => runs::watch(call, params(method, value)?).await,
         methods::RUN_APPROVE => runs::approve(call, params(method, value)?).await,
         methods::RUN_CANCEL => runs::cancel(call, params(method, value)?).await,
+        _ => dispatch_know_how(call, method, value).await,
+    }
+}
+
+/// The skill and memory methods, kept apart so each match stays short.
+async fn dispatch_know_how(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::SKILL_LIST => skills::list(call).await,
+        methods::SKILL_SAVE => skills::save(call, params(method, value)?).await,
+        methods::SKILL_REMOVE => skills::remove(call, params(method, value)?).await,
+        methods::MEMORY_LIST => memories::list(call, params(method, value)?).await,
+        methods::MEMORY_KEEP => memories::keep(call, params(method, value)?).await,
+        methods::MEMORY_WRITE => memories::write(call, params(method, value)?).await,
+        methods::MEMORY_REMOVE => memories::remove(call, params(method, value)?).await,
         unknown => Err(RpcError::new(
             ErrorCode::METHOD_NOT_FOUND,
             format!("The daemon has no method {unknown}."),

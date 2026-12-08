@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{AddProviderParams, Wire};
+use synevyr_protocol::methods::Wire;
 use synevyr_protocol::{ErrorCode, Message, Response, message::Outcome};
 use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -124,17 +124,20 @@ async fn wrong_params_are_invalid_params() {
 }
 
 #[tokio::test]
+async fn session_complete_empty_conversation_points_at_the_messages() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::negotiated(&daemon).await;
+    let response = raw.exchange(&request(3, "session.complete", &json!({"messages": []}))).await;
+    let Outcome::Error(error) = response.outcome else { panic!("expected an error") };
+    assert_eq!((error.code, error.field()), (ErrorCode::INVALID_PARAMS, Some("/messages")));
+}
+
+#[tokio::test]
 async fn shutdown_with_a_client_that_stopped_reading_still_stops() {
     let daemon = TestDaemon::start().await.unwrap();
     let pieces = vec!["x".repeat(PIECE_BYTES); PIECES];
     let fake = FakeProvider::start(Wire::OpenAi, &["m"], Reply::Text(pieces)).await.unwrap();
-    let local = AddProviderParams {
-        catalog: "ollama".into(),
-        name: None,
-        base_url: Some(fake.base_url()),
-        api_key: None,
-    };
-    daemon.client().await.unwrap().add_provider(&local).await.unwrap();
+    fake.add_to(&mut daemon.client().await.unwrap()).await.unwrap();
     let mut raw = Raw::negotiated(&daemon).await;
     let ask = json!({"messages": [{"role": "user", "content": "hi"}]});
     let line = format!("{}\n", request(1, "session.complete", &ask));
@@ -151,4 +154,21 @@ async fn daemon_status_reports_version_and_provider_count() {
     let status = daemon.client().await.unwrap().status().await.unwrap();
     assert_eq!(status.daemon, synevyr_daemon::VERSION);
     assert_eq!(status.providers, 0);
+}
+
+#[tokio::test]
+async fn playbook_methods_before_protocol_version_are_refused() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut raw = Raw::open(&daemon).await;
+    let calls = [
+        ("playbook.list", json!({})),
+        ("playbook.save", json!({"name": "Analyst", "instructions": "Show your working."})),
+        ("playbook.remove", json!({"name": "Writer"})),
+    ];
+    for (id, (method, params)) in (1..).zip(calls) {
+        let response = raw.exchange(&request(id, method, &params)).await;
+        assert_eq!(code(&response), ErrorCode::NOT_NEGOTIATED, "{method}");
+    }
+    let listed = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
+    assert_eq!(listed.len(), 3, "a refused call changed the playbooks");
 }

@@ -1,7 +1,8 @@
 use serde_json::json;
 use synevyr_protocol::ErrorCode;
+use synevyr_testkit::assert_names_no_command;
 
-use super::resolve;
+use super::{pinned, resolve};
 use crate::state::ProviderRow;
 
 fn provider(name: &str, models: &[&str]) -> ProviderRow {
@@ -22,7 +23,21 @@ fn routed(requested: Option<&str>, providers: &[ProviderRow]) -> (String, String
 fn resolve_no_providers_fails_with_how_to_add_one() {
     let error = resolve(Some("m"), &[]).unwrap_err();
     assert_eq!(error.code, ErrorCode::NO_PROVIDER);
-    assert!(error.message.contains("synevyr provider add"), "{}", error.message);
+    assert!(error.message.contains("Connect one"), "{}", error.message);
+}
+
+#[test]
+fn resolve_refusals_say_what_to_do_without_a_command_line_flag() {
+    let several = [provider("a", &["x"]), provider("b", &["x", "y"])];
+    for refusal in [
+        resolve(None, &[]),
+        resolve(Some("nope"), &several),
+        resolve(None, &[provider("a", &[])]),
+        resolve(None, &several),
+        resolve(Some("x"), &several),
+    ] {
+        assert_names_no_command(&refusal.unwrap_err().message);
+    }
 }
 
 #[test]
@@ -90,4 +105,20 @@ fn resolve_no_model_named_with_several_available_asks_for_one() {
 fn resolve_no_model_named_and_none_reported_fails() {
     let error = resolve(None, &[provider("a", &[])]).unwrap_err();
     assert_eq!(error.code, ErrorCode::MODEL_NOT_FOUND);
+}
+
+#[test]
+fn pinned_goes_to_that_provider_alone_even_for_an_unlisted_model() {
+    let providers = [provider("a", &["x"]), provider("b", &["x"])];
+    let route = pinned("b", "x", &providers).unwrap();
+    assert_eq!((route.provider.name.as_str(), route.model.as_str()), ("b", "x"));
+    let route = pinned("b", "gone", &providers).unwrap();
+    assert_eq!((route.provider.name.as_str(), route.model.as_str()), ("b", "gone"));
+}
+
+#[test]
+fn pinned_provider_no_longer_connected_fails_without_moving_to_another() {
+    let error = pinned("a", "x", &[provider("b", &["x"])]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PROVIDER_NOT_FOUND);
+    assert!(error.message.contains("a is no longer connected"), "{}", error.message);
 }

@@ -1,4 +1,4 @@
-import type { RunStatus, StepStatus } from "../api";
+import type { CallStatus, RunStatus, StepStatus } from "../api";
 import { Icon, type IconName } from "./Icon";
 
 type Tone = "running" | "waiting" | "success" | "error" | "quiet";
@@ -26,6 +26,16 @@ const STEP: Record<StepStatus, Look> = {
   skipped: { icon: "skip", word: "Skipped", tone: "quiet" },
 };
 
+const CALL: Record<CallStatus, Look> = {
+  pending: { icon: "pending", word: "Not started", tone: "quiet" },
+  waiting: { icon: "clock", word: "Needs you", tone: "waiting" },
+  running: { icon: "runs", word: "Running", tone: "running" },
+  done: { icon: "check", word: "Done", tone: "success" },
+  failed: { icon: "alert", word: "Failed", tone: "error" },
+  declined: { icon: "cross", word: "Declined", tone: "quiet" },
+  stopped: { icon: "skip", word: "Stopped", tone: "quiet" },
+};
+
 function Badge(props: { look: Look }) {
   return (
     <span class={`status status-${props.look.tone}`}>
@@ -41,6 +51,10 @@ export function RunStatusBadge(props: { status: RunStatus }) {
 
 export function StepStatusBadge(props: { status: StepStatus }) {
   return <Badge look={STEP[props.status]} />;
+}
+
+export function CallStatusBadge(props: { status: CallStatus }) {
+  return <Badge look={CALL[props.status]} />;
 }
 
 export function StepStatusMark(props: { status: StepStatus }) {

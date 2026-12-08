@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "identifier": "ai.carpathian.synevyr",
   "build": {
+    "beforeBuildCommand": "cargo xtask console",
+    "beforeDevCommand": "cargo xtask console --dev",
+    "devUrl": "http://localhost:5173",
     "frontendDist": "../../console/dist"
   },
   "app": {
@@ -14,9 +17,19 @@
         "width": 1100,
         "height": 760,
         "minWidth": 820,
-        "minHeight": 560
+        "minHeight": 560,
+        "backgroundColor": "#111827",
+        "theme": "Dark",
+        "titleBarStyle": "Transparent",
+        "visible": false,
+        "create": false
       }
     ],
+    "trayIcon": {
+      "id": "synevyr",
+      "iconPath": "icons/32x32.png",
+      "tooltip": "Synevyr"
+    },
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost"
     }
@@ -30,6 +43,17 @@
       "icons/icon.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["ca-certificates"]
+      },
+      "rpm": {
+        "depends": ["ca-certificates"]
+      }
+    }
   }
 }

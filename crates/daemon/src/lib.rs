@@ -4,24 +4,41 @@
 //! [`Daemon::bind`] claims the socket and opens the state store; [`Daemon::run`] serves until
 //! its shutdown future resolves.
 
+mod addresses;
 pub mod catalog;
 mod connection;
 mod context;
+mod cut;
+mod daemon_log;
 mod engine;
 mod error;
+#[cfg(test)]
+mod fixtures;
 mod handlers;
+mod integration_admin;
+mod integration_secrets;
+pub mod integrations;
 mod listener;
+mod log_file;
+mod memories;
+mod model_log;
 mod names;
+mod playbooks;
 mod provider_admin;
 pub mod providers;
 mod router;
 mod runs;
 pub mod secrets;
 mod session;
+mod skills;
 pub mod state;
+mod tool_admin;
+mod tool_loop;
+pub mod tools;
 mod workflows;
 
-pub use error::DaemonError;
+pub use daemon_log::DaemonLog;
+pub use error::{DaemonError, IoAction};
 pub use listener::Daemon;
 pub use secrets::{KeychainStore, MemoryStore, Secret, SecretStore};
 

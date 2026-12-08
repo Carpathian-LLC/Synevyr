@@ -3,7 +3,12 @@ use synevyr_protocol::methods::{
 };
 
 use super::{Active, Engine, conversation, with_partial};
+use crate::fixtures::shared_in;
 use crate::state::{StepResult, Store};
+
+/// How many runs meet the daemon's stop with a decision already sent. A stop that lost to the
+/// decision even now and then would let one of them through.
+const DECIDED_AS_IT_STOPS: usize = 32;
 
 fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
     let summary = RunSummary {
@@ -30,6 +35,8 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
             error: None,
             started_at: None,
             finished_at: None,
+            calls: Vec::new(),
+            playbook: None,
         })
         .collect();
     RunInfo { summary, input: "in".into(), steps }
@@ -92,6 +99,7 @@ fn load_run_as_its_step_ends_still_shows_what_the_step_streamed() {
             kind: StepKind::Model,
             model: None,
             instruction: String::new(),
+            playbook: None,
         };
         let spec = WorkflowSpec { name: "w".into(), description: String::new(), steps: vec![step] };
         let workflow = store.save_workflow(spec).await.unwrap();
@@ -141,6 +149,45 @@ fn decide_returns_the_position_of_the_step_it_decided_once() {
     assert_eq!(engine.decide(1, false), Some(2));
     assert_eq!(decision.blocking_recv(), Ok(false));
     assert_eq!(engine.decide(1, true), None);
+}
+
+/// The daemon's stop cancels the `run.approve` call that sent a decision, so that call never
+/// says the decision took. The run must then still be waiting for it at the next start.
+#[test]
+fn approval_decided_as_the_daemon_stops_stays_waiting_for_the_next_start() {
+    // On one thread no run is driven until the test waits on them, so each run finds its
+    // decision and the stop both ready.
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+        let folder = tempfile::tempdir().unwrap();
+        let shared = shared_in(folder.path()).unwrap();
+        let step = |name: &str, kind| StepSpec {
+            name: name.into(),
+            kind,
+            model: None,
+            instruction: String::new(),
+            playbook: None,
+        };
+        let steps = vec![step("Check", StepKind::Approval), step("Send", StepKind::Model)];
+        let spec = WorkflowSpec { name: "w".into(), description: String::new(), steps };
+        let workflow = shared.store.save_workflow(spec).await.unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..DECIDED_AS_IT_STOPS {
+            let id = shared.store.start_run(&workflow, "app", "in").await.unwrap().id;
+            shared.store.begin_step(id, 0, StepStatus::Waiting).await.unwrap();
+            ids.push(id);
+        }
+        super::resume(&shared).await.unwrap();
+        for id in ids {
+            assert_eq!(shared.engine.decide(id, true), Some(0));
+        }
+        shared.stopping.cancel();
+        shared.background.close();
+        shared.background.wait().await;
+        let waiting = shared.store.waiting_runs().await.unwrap();
+        let at: Vec<usize> = waiting.iter().map(|plan| plan.from).collect();
+        assert_eq!(at, vec![0; DECIDED_AS_IT_STOPS]);
+    });
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! error codes all live here, so the two ends can't disagree.
 
 pub mod error;
+pub mod hidden;
 pub mod home;
 pub mod message;
 pub mod methods;

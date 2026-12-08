@@ -18,16 +18,18 @@ pub(crate) const FOLDER: &str = "console";
 pub(crate) const CHECKS: &[&str] = &["format:check", "lint", "typecheck", "test"];
 /// The script that writes `console/dist`, which the app crate embeds.
 pub(crate) const BUNDLE: &str = "build";
+/// The script that serves the screens with hot reload, which `cargo tauri dev` loads.
+pub(crate) const DEV: &str = "dev";
 
 /// Installs the console's packages when they are missing or older than the lockfile, then
-/// writes the bundle.
+/// runs `script`: [`BUNDLE`] to write the bundle, or [`DEV`] to serve the screens until stopped.
 ///
 /// # Errors
 ///
 /// Fails when npm can't be started or a step fails.
-pub(crate) fn bundle(root: &Path) -> Result<()> {
+pub(crate) fn run(root: &Path, script: &str) -> Result<()> {
     install(root)?;
-    npm(root, &["run", BUNDLE])
+    npm(root, &["run", script])
 }
 
 /// Runs every console check, then writes the bundle the app's compile needs.

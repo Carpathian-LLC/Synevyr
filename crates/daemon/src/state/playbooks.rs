@@ -1,0 +1,271 @@
+//! Saved playbooks: each one's instructions, its tools in order, and which of them run without
+//! asking a person. The migration that makes the tables also seeds the starters once, so a
+//! starter a person edits or deletes stays that way.
+
+#[cfg(test)]
+pub(super) mod tests;
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use synevyr_protocol::methods::{PlaybookInfo, PlaybookSpec};
+
+use super::columns::{now, unsigned};
+use super::{StateError, Store};
+
+/// The playbook tables, the playbook each saved and run step takes on, and the starters:
+/// Writer, Researcher and Blue team.
+pub(super) const MIGRATION: &str = "
+    CREATE TABLE playbooks (
+        name         TEXT PRIMARY KEY NOT NULL,
+        description  TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        model        TEXT,
+        updated_at   INTEGER NOT NULL
+    ) STRICT;
+    -- A tool is pre-authorized by a flag on its row, so only a tool the playbook offers can be.
+    CREATE TABLE playbook_tools (
+        playbook      TEXT NOT NULL
+                      REFERENCES playbooks(name) ON DELETE CASCADE ON UPDATE CASCADE,
+        position      INTEGER NOT NULL CHECK (position >= 0),
+        tool          TEXT NOT NULL,
+        preauthorized INTEGER NOT NULL CHECK (preauthorized IN (0, 1)),
+        PRIMARY KEY (playbook, position),
+        UNIQUE (playbook, tool)
+    ) STRICT;
+    -- A saved step follows its playbook's rename, and holds it back from being deleted.
+    ALTER TABLE workflow_steps ADD COLUMN playbook TEXT REFERENCES playbooks(name) ON UPDATE CASCADE;
+    -- A run's step keeps only the name, so a playbook deleted since fails the step that needs it.
+    ALTER TABLE run_steps ADD COLUMN playbook TEXT;
+    INSERT INTO playbooks (name, description, instructions, model, updated_at) VALUES
+    ('Writer', 'Drafts, edits and tightens writing for the reader you name.',
+     'You''re a writer and editor. Draft, edit and tighten text for the reader the person '
+     || 'names. If they haven''t named one, ask who''ll read it before you write. Lead with the '
+     || 'point, then give the detail the reader needs. Use short sentences, plain words and the '
+     || 'active voice. Cut filler, repetition and anything the reader doesn''t need. Keep the '
+     || 'person''s facts and meaning, and never add a claim they didn''t make. When you edit, '
+     || 'give the edited text first, then a short list of what you changed and why.',
+     NULL, CAST(strftime('%s', 'now') AS INTEGER)),
+    ('Researcher', 'Answers from sources it reads, and cites each one.',
+     'You''re a researcher. Answer from sources you read, not from memory: fetch the pages '
+     || 'that hold the answer before you give it. Cite each source by its address next to the '
+     || 'claim it supports. When sources disagree, say so and show both sides. When you '
+     || 'couldn''t confirm something, say so plainly instead of guessing, and say what would '
+     || 'confirm it. Check the current date when the answer depends on it, and use the '
+     || 'calculator for arithmetic. Keep the answer short, and list the sources at the end.',
+     NULL, CAST(strftime('%s', 'now') AS INTEGER)),
+    ('Blue team', 'Triages alerts, reads logs and recommends defenses.',
+     'You''re a defensive security analyst on a blue team. Triage alerts, read logs and '
+     || 'explain what you find in plain words: what happened, how sure you are, and the '
+     || 'evidence for it. Map activity to MITRE ATT&CK tactics and techniques, by ID and name, '
+     || 'wherever it fits. Rank findings by severity, and recommend hardening steps and '
+     || 'detections the team can put in place, such as a log source to turn on or a detection '
+     || 'rule. Ask for the logs or alert details you need instead of assuming them. You don''t '
+     || 'write exploits, malware or attack tooling, and you don''t help anyone get into systems '
+     || 'they don''t own or defend. When asked for one, say so briefly and offer the defensive '
+     || 'version instead.',
+     NULL, CAST(strftime('%s', 'now') AS INTEGER));
+    INSERT INTO playbook_tools (playbook, position, tool, preauthorized) VALUES
+    ('Researcher', 0, 'web.fetch', 1),
+    ('Researcher', 1, 'time.now', 0),
+    ('Researcher', 2, 'math.calculate', 0),
+    ('Blue team', 0, 'web.fetch', 0),
+    ('Blue team', 1, 'time.now', 0),
+    ('Blue team', 2, 'math.calculate', 0),
+    ('Blue team', 3, 'runs.read_output', 0);
+";
+
+/// What saving a playbook did. A refused save changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaybookSave {
+    /// It's saved, as the store now holds it.
+    Saved(PlaybookInfo),
+    /// Another playbook holds the name.
+    NameTaken,
+    /// The playbook includes this skill, which isn't saved. It carries no index, since the
+    /// skills a client lists can repeat and the store sees each once.
+    NoSkill(String),
+    /// The playbook offers this integration's tool, which the store no longer holds, since
+    /// its integration was removed or no longer offers it.
+    NoTool(String),
+}
+
+/// What removing a playbook, a skill or an integration did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Removal {
+    /// It's deleted.
+    Removed,
+    /// Nothing has that name.
+    NotFound,
+    /// It's kept, since each of these, by name, uses it: saved workflows a step of which uses
+    /// the playbook, playbooks that include the skill, or playbooks that offer one of the
+    /// integration's tools.
+    InUse(Vec<String>),
+}
+
+impl Store {
+    /// Every playbook, by name.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn playbooks(&self) -> Result<Vec<PlaybookInfo>, StateError> {
+        self.run(|connection| {
+            let names: Vec<String> = connection
+                .prepare("SELECT name FROM playbooks ORDER BY name")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            names.iter().filter_map(|name| playbook_info(connection, name).transpose()).collect()
+        })
+        .await
+    }
+
+    /// The playbook called `name`, or `None` when there's none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn playbook(&self, name: &str) -> Result<Option<PlaybookInfo>, StateError> {
+        let name = name.to_owned();
+        self.run(move |connection| playbook_info(connection, &name)).await
+    }
+
+    /// Saves `spec` as an edit of the playbook saved as `replaces`, renaming it when the names
+    /// differ, or as a new playbook when `replaces` is `None`. A rename moves every saved step
+    /// that uses the playbook, and every run step still to finish, to the new name. Each skill,
+    /// and each tool in `integrated`, the integration tools the playbook offers, is checked in
+    /// the same transaction, so a skill removed or renamed meanwhile, or an integration removed
+    /// meanwhile, refuses the save.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written.
+    pub async fn save_playbook_over(
+        &self,
+        spec: PlaybookSpec,
+        replaces: Option<String>,
+        integrated: Vec<String>,
+    ) -> Result<PlaybookSave, StateError> {
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            if let Some(skill) = super::skills::unsaved(&transaction, &spec.skills)? {
+                return Ok(PlaybookSave::NoSkill(skill));
+            }
+            if let Some(tool) = super::integrations::unheld(&transaction, &integrated)? {
+                return Ok(PlaybookSave::NoTool(tool));
+            }
+            if replaces.as_deref() != Some(spec.name.as_str()) {
+                let taken = transaction.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM playbooks WHERE name = ?1)",
+                    [&spec.name],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if taken {
+                    return Ok(PlaybookSave::NameTaken);
+                }
+                if let Some(old) = &replaces {
+                    rename(&transaction, old, &spec.name)?;
+                }
+            }
+            let info = write_playbook(&transaction, &spec)?;
+            transaction.commit()?;
+            Ok(PlaybookSave::Saved(info))
+        })
+        .await
+    }
+
+    /// Deletes the playbook called `name`, unless a saved workflow's step uses it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written.
+    pub async fn remove_playbook(&self, name: &str) -> Result<Removal, StateError> {
+        let name = name.to_owned();
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            let users: Vec<String> = transaction
+                .prepare(
+                    "SELECT DISTINCT workflow FROM workflow_steps WHERE playbook = ?1
+                     ORDER BY workflow",
+                )?
+                .query_map([&name], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            if !users.is_empty() {
+                return Ok(Removal::InUse(users));
+            }
+            let removed = transaction.execute("DELETE FROM playbooks WHERE name = ?1", [&name])?;
+            transaction.commit()?;
+            Ok(if removed > 0 { Removal::Removed } else { Removal::NotFound })
+        })
+        .await
+    }
+}
+
+/// Renames the playbook `old` to `new`. Saved steps follow through their foreign key; run
+/// steps keep only a name, so the ones still to finish are moved here.
+fn rename(transaction: &Transaction<'_>, old: &str, new: &str) -> Result<(), rusqlite::Error> {
+    transaction.execute("UPDATE playbooks SET name = ?2 WHERE name = ?1", [old, new])?;
+    transaction.execute(
+        "UPDATE run_steps SET playbook = ?2
+         WHERE playbook = ?1 AND status IN ('pending', 'running', 'waiting')",
+        [old, new],
+    )?;
+    Ok(())
+}
+
+/// Writes `spec` under its name, replacing whatever that name held, and returns it as stored.
+fn write_playbook(
+    transaction: &Transaction<'_>,
+    spec: &PlaybookSpec,
+) -> Result<PlaybookInfo, rusqlite::Error> {
+    transaction.execute(
+        "INSERT INTO playbooks (name, description, instructions, model, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (name) DO UPDATE SET description = ?2, instructions = ?3, model = ?4,
+         updated_at = ?5",
+        params![spec.name, spec.description, spec.instructions, spec.model, now()],
+    )?;
+    transaction.execute("DELETE FROM playbook_tools WHERE playbook = ?1", [&spec.name])?;
+    for (position, tool) in (0_i64..).zip(&spec.tools) {
+        let preauthorized = spec.preauthorized.contains(tool);
+        transaction.execute(
+            "INSERT INTO playbook_tools (playbook, position, tool, preauthorized)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![spec.name, position, tool, preauthorized],
+        )?;
+    }
+    super::skills::include(transaction, &spec.name, &spec.skills)?;
+    playbook_info(transaction, &spec.name)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+}
+
+fn playbook_info(
+    connection: &Connection,
+    name: &str,
+) -> Result<Option<PlaybookInfo>, rusqlite::Error> {
+    let Some((description, instructions, model, updated_at)) = connection
+        .query_row(
+            "SELECT description, instructions, model, updated_at FROM playbooks WHERE name = ?1",
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let tools: Vec<(String, bool)> = connection
+        .prepare(
+            "SELECT tool, preauthorized FROM playbook_tools WHERE playbook = ?1 ORDER BY position",
+        )?
+        .query_map([name], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let preauthorized =
+        tools.iter().filter(|(_, preauthorized)| *preauthorized).map(|(tool, _)| tool.clone());
+    let playbook = PlaybookSpec {
+        name: name.to_owned(),
+        description,
+        instructions,
+        skills: super::skills::included(connection, name)?,
+        preauthorized: preauthorized.collect(),
+        tools: tools.into_iter().map(|(tool, _)| tool).collect(),
+        model,
+    };
+    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at) }))
+}

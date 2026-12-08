@@ -15,17 +15,44 @@ path = "src/main.rs"
 synevyr-client.workspace = true
 synevyr-daemon.workspace = true
 synevyr-protocol.workspace = true
+auto-launch.workspace = true
+# The login shell runs as the leader of a process group, so a read of its variables that ends
+# ends every program its startup files started too. The daemon uses it the same way.
+process-wrap.workspace = true
 serde.workspace = true
-tauri.workspace = true
+tauri = { workspace = true, features = ["tray-icon"] }
+tauri-plugin-opener.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+# The user's login shell is asked for its variables in a process of its own.
+tokio = { workspace = true, features = ["process"] }
+# Says in the daemon log, which the app installs, why a login shell's variables weren't read.
+tracing.workspace = true
+
+# macOS already keeps one copy of an app per user, and the plugin's macOS socket sits in the
+# shared /tmp, where another user's copy could claim it.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance.workspace = true
+
+# The box that says why Synevyr couldn't start, and the picker that chooses an integration's
+# program. rfd shows a system alert and an open panel on macOS, and a MessageBoxW and a file
+# dialog on Windows, none of which needs the event loop. Its Linux backends run GTK on a thread
+# of their own and wait on the main context, which the window toolkit already holds, so Linux
+# shows GTK dialogs on the main thread directly, with the GTK the toolkit already uses.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rfd.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
 
 [build-dependencies]
 tauri-build.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 synevyr-testkit.workspace = true
+tauri = { workspace = true, features = ["test"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -1,7 +1,13 @@
 //! A connection to the daemon: negotiate once, then make typed calls.
 
+mod chat;
+mod integrations;
+mod memories;
+mod playbooks;
+mod skills;
 #[cfg(test)]
 mod tests;
+mod tools;
 
 use std::future::Future;
 
@@ -11,11 +17,10 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use synevyr_protocol::message::{MAX_LINE, Outcome, decode, encode, to_value};
 use synevyr_protocol::methods::{
-    self, AddProviderParams, ApproveRunParams, CancelParams, CatalogResult, CompleteParams,
-    CompleteResult, DeltaParams, ListRunsParams, ModelsResult, ProviderInfo, ProvidersResult,
-    RemoveProviderParams, RemoveWorkflowParams, RunChangedParams, RunInfo, RunParams, RunSummary,
-    RunWorkflowParams, RunsResult, StatusResult, VersionParams, VersionResult, WorkflowInfo,
-    WorkflowSpec, WorkflowsResult,
+    self, AddProviderParams, ApproveRunParams, CancelParams, CatalogResult, ListRunsParams,
+    ModelsResult, ProviderInfo, ProvidersResult, RemoveProviderParams, RemoveWorkflowParams,
+    RunChangedParams, RunInfo, RunParams, RunSummary, RunWorkflowParams, RunsResult,
+    SaveWorkflowParams, StatusResult, VersionParams, VersionResult, WorkflowInfo, WorkflowsResult,
 };
 use synevyr_protocol::version::SUPPORTED;
 use synevyr_protocol::{Home, Message, Notification, Request, RequestId, Response};
@@ -85,24 +90,6 @@ impl Client {
                 return outcome(method, response);
             }
         }
-    }
-
-    /// Sends a conversation to be routed and answered. Each piece of the reply goes to
-    /// `on_delta` as it arrives. When `cancel` resolves first, the daemon is told to stop, and
-    /// the call ends with its `CANCELLED` error.
-    ///
-    /// # Errors
-    ///
-    /// Fails when routing or the provider fails, the request is cancelled, or the connection
-    /// breaks.
-    pub async fn complete(
-        &mut self,
-        params: &CompleteParams,
-        mut on_delta: impl FnMut(&str),
-        cancel: impl Future<Output = ()>,
-    ) -> Result<CompleteResult, ClientError> {
-        let on_note = |delta: DeltaParams| on_delta(&delta.text);
-        self.stream(methods::SESSION_COMPLETE, params, on_note, cancel).await
     }
 
     /// Follows run `run`: `on_change` gets the run now and after every change, until it
@@ -185,7 +172,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Fails with the daemon's reason when the provider can't be added.
+    /// Fails with the daemon's reason when the provider can't be added, with
+    /// [`synevyr_protocol::RpcError::field`] pointing at the param to fix when there is one.
     pub async fn add_provider(
         &mut self,
         params: &AddProviderParams,
@@ -221,16 +209,19 @@ impl Client {
         self.call(methods::MODEL_LIST, &json!({})).await
     }
 
-    /// Saves a workflow, replacing one of the same name.
+    /// Saves a workflow: a new one when `params.replaces` is `None`, otherwise an edit of the
+    /// saved workflow it names, renamed when the names differ.
     ///
     /// # Errors
     ///
-    /// Fails with `INVALID_PARAMS` saying what's wrong with the workflow.
+    /// Fails with `INVALID_PARAMS` saying what's wrong with the workflow, or `WORKFLOW_EXISTS`
+    /// when another workflow holds its name, with [`synevyr_protocol::RpcError::field`]
+    /// pointing at the param to fix.
     pub async fn save_workflow(
         &mut self,
-        spec: &WorkflowSpec,
+        params: &SaveWorkflowParams,
     ) -> Result<WorkflowInfo, ClientError> {
-        self.call(methods::WORKFLOW_SAVE, spec).await
+        self.call(methods::WORKFLOW_SAVE, params).await
     }
 
     /// Every workflow with its most recent run.
@@ -256,7 +247,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Fails when no workflow has that name.
+    /// Fails when no workflow has that name, or with `INVALID_PARAMS` pointing at `/input` when
+    /// the input is blank.
     pub async fn run_workflow(
         &mut self,
         workflow: &str,
@@ -266,7 +258,8 @@ impl Client {
         self.call(methods::WORKFLOW_RUN, &params).await
     }
 
-    /// The most recent runs, newest first, of `workflow` or of every workflow.
+    /// The most recent runs, newest first, of `workflow` or of every workflow, with every older
+    /// run of theirs still waiting for approval.
     ///
     /// # Errors
     ///
@@ -285,7 +278,8 @@ impl Client {
         self.call(methods::RUN_GET, &RunParams { run }).await
     }
 
-    /// Approves, or with `approve` false rejects, the step run `run` is waiting on.
+    /// Approves, or with `approve` false rejects, the step run `run` is waiting on. When a
+    /// model step's tool call is what waits, `true` runs the call and `false` declines it.
     ///
     /// # Errors
     ///
@@ -344,7 +338,9 @@ impl Client {
 }
 
 /// Whether `response` answers request `id`. The daemon answers without an id only when it
-/// couldn't read the request, and a connection has one request in flight at a time.
+/// couldn't read the request. The only request this client sends while another is open is a
+/// conversation's `tool.decide`, which the daemon can always read, so an answer without an id
+/// is the open request's.
 fn answers(response: &Response, id: &RequestId) -> bool {
     response.id.as_ref().is_none_or(|answered| answered == id)
 }
@@ -363,15 +359,15 @@ trait ForRequest: DeserializeOwned {
     fn request(&self) -> &RequestId;
 }
 
-impl ForRequest for DeltaParams {
-    const METHOD: &'static str = methods::SESSION_DELTA;
+impl ForRequest for RunChangedParams {
+    const METHOD: &'static str = methods::RUN_CHANGED;
     fn request(&self) -> &RequestId {
         &self.request
     }
 }
 
-impl ForRequest for RunChangedParams {
-    const METHOD: &'static str = methods::RUN_CHANGED;
+impl ForRequest for methods::IntegrationProgressParams {
+    const METHOD: &'static str = methods::INTEGRATION_PROGRESS;
     fn request(&self) -> &RequestId {
         &self.request
     }

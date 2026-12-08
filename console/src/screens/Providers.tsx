@@ -3,17 +3,28 @@ import { For, Show, createEffect, createResource, createSignal } from "solid-js"
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card, CardList } from "../components/Card";
+import { Confirm } from "../components/Confirm";
 import { SelectField, TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Pill } from "../components/Pill";
+import { createFormFailure } from "../failure";
+import { passFocus } from "../focus";
 import { plural } from "../text";
+
+const PLATFORM = "/catalog";
+const ADDRESS = "/base_url";
+const KEY = "/api_key";
+const NAME = "/name";
+const FIELDS = [PLATFORM, ADDRESS, KEY, NAME];
 
 export function Providers() {
   const [platforms] = createResource(api.catalog);
-  const [connected, { refetch }] = createResource(api.providers);
+  const [connected, { refetch }] = createResource(api.providers, {
+    storage: api.reconcileBy<api.Provider[]>("name"),
+  });
 
   return (
-    <div class="card-list">
+    <CardList>
       <Show when={api.loaded(platforms)}>
         {(list) => <ConnectForm platforms={list()} onConnected={() => void refetch()} />}
       </Show>
@@ -21,7 +32,9 @@ export function Providers() {
         {(list) => (
           <CardList>
             <For each={list()}>
-              {(provider) => <ProviderCard provider={provider} onRemoved={() => void refetch()} />}
+              {(provider) => (
+                <ProviderCard provider={provider} onRemoved={() => api.refreshed(refetch)} />
+              )}
             </For>
           </CardList>
         )}
@@ -29,7 +42,7 @@ export function Providers() {
       <Show when={connected.error ?? platforms.error}>
         {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
       </Show>
-    </div>
+    </CardList>
   );
 }
 
@@ -44,7 +57,7 @@ function ConnectForm(props: ConnectFormProps) {
   const [address, setAddress] = createSignal("");
   const [key, setKey] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const [failure, setFailure] = createSignal<string>();
+  const failure = createFormFailure(() => FIELDS);
   const [added, setAdded] = createSignal<api.Provider>();
 
   createEffect(() => {
@@ -54,11 +67,17 @@ function ConnectForm(props: ConnectFormProps) {
 
   const platform = () => props.platforms.find((p) => p.id === platformId());
   const optional = (value: string) => (value.trim() === "" ? undefined : value.trim());
+  const edit = (field: string, set: (value: string) => void) => (value: string) => {
+    set(value);
+    failure.clearAt(field);
+  };
+  const choosePlatform = (id: string) => {
+    setPlatformId(id);
+    failure.clear();
+  };
 
   const connect = async () => {
     setBusy(true);
-    setFailure();
-    setAdded();
     try {
       const provider: api.NewProvider = { catalog: platformId() };
       const chosenName = optional(name());
@@ -67,13 +86,16 @@ function ConnectForm(props: ConnectFormProps) {
       if (chosenName) provider.name = chosenName;
       if (chosenAddress) provider.baseUrl = chosenAddress;
       if (chosenKey) provider.apiKey = chosenKey;
-      setAdded(await api.addProvider(provider));
+      const connected = await api.addProvider(provider);
+      failure.clear();
+      setAdded(connected);
       setName("");
       setAddress("");
       setKey("");
       props.onConnected();
     } catch (error) {
-      setFailure(api.failureOf(error).message);
+      setAdded();
+      failure.fail(error);
     } finally {
       setBusy(false);
     }
@@ -86,38 +108,44 @@ function ConnectForm(props: ConnectFormProps) {
           label="Platform"
           value={platformId()}
           choices={props.platforms.map((p) => ({ value: p.id, label: p.label }))}
-          onChange={setPlatformId}
+          onChange={choosePlatform}
+          error={failure.errorAt(PLATFORM)}
         />
         <TextField
           label="Address"
           value={address()}
-          onInput={setAddress}
+          onInput={edit(ADDRESS, setAddress)}
           placeholder={platform()?.base_url || "https://..."}
           hint={
             platform()?.base_url
               ? "Leave blank to use the default."
               : "This platform needs an address."
           }
+          error={failure.errorAt(ADDRESS)}
         />
         <TextField
           label={platform()?.needs_key ? "API key" : "API key (optional)"}
           secret
           value={key()}
-          onInput={setKey}
+          onInput={edit(KEY, setKey)}
+          error={failure.errorAt(KEY)}
         />
         <TextField
           label="Name (optional)"
           value={name()}
-          onInput={setName}
+          onInput={edit(NAME, setName)}
           placeholder={platformId()}
           hint="Only needed for a second account on the same platform."
+          error={failure.errorAt(NAME)}
         />
         <div class="row">
           <Button kind="primary" disabled={busy()} onClick={() => void connect()}>
             Connect
           </Button>
         </div>
-        <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+        <Show when={failure.banner()}>
+          {(message) => <Notice kind="error">{message()}</Notice>}
+        </Show>
         <Show when={added()}>
           {(provider) => (
             <Pill kind="success">
@@ -132,20 +160,25 @@ function ConnectForm(props: ConnectFormProps) {
 
 interface ProviderCardProps {
   provider: api.Provider;
-  onRemoved: () => void;
+  onRemoved: () => Promise<void>;
 }
 
 function ProviderCard(props: ProviderCardProps) {
-  const [confirming, setConfirming] = createSignal(false);
   const [failure, setFailure] = createSignal<string>();
 
+  let removing = false;
   const remove = async () => {
+    if (removing) return;
+    removing = true;
+    const pass = passFocus("Disconnect");
     try {
       await api.removeProvider(props.provider.name);
-      props.onRemoved();
+      await props.onRemoved();
     } catch (error) {
       setFailure(api.failureOf(error).message);
     }
+    removing = false;
+    pass();
   };
 
   return (
@@ -153,17 +186,11 @@ function ProviderCard(props: ProviderCardProps) {
       title={props.provider.name}
       detail={`${props.provider.catalog}, ${props.provider.base_url}`}
       actions={
-        <Show
-          when={confirming()}
-          fallback={<Button onClick={() => setConfirming(true)}>Disconnect</Button>}
-        >
-          <div class="row">
-            <Button onClick={() => setConfirming(false)}>Cancel</Button>
-            <Button kind="danger" onClick={() => void remove()}>
-              Disconnect and delete key
-            </Button>
-          </div>
-        </Show>
+        <Confirm
+          label="Disconnect"
+          confirm="Disconnect and delete key"
+          onConfirm={() => void remove()}
+        />
       }
     >
       <div class="row">

@@ -9,13 +9,13 @@
 
   --text: #ededed;
   --text-muted: #9ca3af;
-  --text-faint: #6b7280;
+  --text-faint: #868d9a;
 
-  --primary: #14b8a6;
-  --primary-hover: #0f9488;
-  --primary-light: #5eead4;
-  --on-primary: #06201d;
-  --link: #4db6f7;
+  --primary: #058fcb;
+  --primary-hover: #12a4e2;
+  --primary-light: #87d6f7;
+  --on-primary: #04121f;
+  --link: #87d6f7;
 
   --success: #22c55e;
   --success-tint: rgba(34, 197, 94, 0.12);
@@ -25,7 +25,7 @@
   --attention: #f11c6b;
   --attention-text: #f6689c;
   --attention-tint: rgba(241, 28, 107, 0.14);
-  --on-attention: #ffffff;
+  --on-attention: #04121f;
   --running-text: #4db6f7;
   --running-tint: rgba(77, 182, 247, 0.12);
   --quiet-tint: rgba(255, 255, 255, 0.05);
@@ -71,4 +71,8 @@
   --stat-min-width: 11rem;
   --card-min-width: 20rem;
   --mark-size: 1.75rem;
+  --switch-width: 2.25rem;
+  --switch-height: 1.25rem;
+  --switch-knob: 1rem;
+  --switch-inset: 0.125rem;
 }

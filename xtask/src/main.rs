@@ -1,8 +1,9 @@
 //! The repository's own tooling, run as `cargo xtask <command>`.
 //!
 //! `check` runs every gate a change must pass. `console` writes the console bundle the desktop
-//! app embeds. `index` regenerates the indexes, and `docs --check` holds the documentation to
-//! the structure its standard requires.
+//! app embeds, and `console --dev` serves the screens with hot reload for `cargo tauri dev`.
+//! `index` regenerates the indexes, and `docs --check` holds the documentation to the structure
+//! its standard requires.
 
 mod boundaries;
 mod check;
@@ -20,7 +21,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 
-const USAGE: &str = "usage: cargo xtask <check | console | index [--check] | docs --check>";
+const USAGE: &str = "usage: cargo xtask <check | console [--dev] | index [--check] | docs --check>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,7 +39,8 @@ fn run(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["check"] => check::run_all(&root),
-        ["console"] => console::bundle(&root),
+        ["console"] => console::run(&root, console::BUNDLE),
+        ["console", "--dev"] => console::run(&root, console::DEV),
         ["index"] => index::write(&root),
         ["index", "--check"] => index::verify(&root),
         ["docs", "--check"] => docs::verify(&root),

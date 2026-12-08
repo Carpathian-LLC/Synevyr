@@ -9,20 +9,32 @@ publish.workspace = true
 
 [dependencies]
 synevyr-protocol.workspace = true
+base64.workspace = true
+dom_query.workspace = true
+encoding_rs.workspace = true
 futures-util.workspace = true
+html5ever.workspace = true
 keyring.workspace = true
+process-wrap.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
 
 [dev-dependencies]
 synevyr-client.workspace = true
 synevyr-testkit.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

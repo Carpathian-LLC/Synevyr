@@ -1,37 +1,47 @@
 //! An AI provider on loopback that speaks any supported wire format.
 
+mod events;
+mod reply;
+
+pub use reply::{Reply, call};
+
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::Wire;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use synevyr_client::{Client, ClientError};
+use synevyr_protocol::methods::{AddProviderParams, Wire};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::http::{self, Incoming};
 
+/// The catalog preset [`FakeProvider::add_to`] adds a fake through. Ollama takes any base URL
+/// and needs no key.
+pub(crate) const PRESET: &str = "ollama";
 /// What a provider answers to a key it doesn't accept.
 const REJECTED_STATUS: u16 = 401;
 const REJECTED_BODY: &str = "invalid api key";
+/// What Ollama answers a request that offers tools to a model that takes none.
+const NO_TOOLS_STATUS: u16 = 400;
+/// How long [`FakeProvider::hung_up`] waits: far longer than a cancellation takes to reach the
+/// fake, and far shorter than the daemon's read timeout, which would end a call nobody
+/// cancelled.
+const HANG_UP_LIMIT: Duration = Duration::from_secs(10);
 
-/// How the fake answers a completion request.
-#[derive(Debug, Clone)]
-pub enum Reply {
-    /// Stream these pieces, then end the reply.
-    Text(Vec<String>),
-    /// Answer completions with this HTTP status and body; model listings still succeed.
-    Status(u16, String),
-    /// Answer every request, model listings included, with `401`, as for a rejected key.
-    RejectKey,
-    /// Stream these pieces, then hold the connection open until the client hangs up.
-    Hold(Vec<String>),
-    /// Stream these pieces, then close without the wire's end marker, as a dropped stream does.
-    CutOff(Vec<String>),
-}
+/// The prompt tokens the fake reports for every finished reply, in its wire format's own
+/// field. Distinct from [`OUTPUT_TOKENS`], so a test can tell the two apart.
+pub const INPUT_TOKENS: u64 = 11;
+/// The reply tokens the fake reports for every finished reply.
+pub const OUTPUT_TOKENS: u64 = 5;
+
+/// What Ollama answers when a request offers tools to a model that takes none.
+const NO_TOOLS_BODY: &str = r#"{"error":{"message":"registry.ollama.ai/library/gemma:2b does not support tools","type":"api_error"}}"#;
 
 /// One request the fake received.
 #[derive(Debug, Clone)]
@@ -56,6 +66,9 @@ struct Script {
     hung_up: Notify,
     holds_listings: AtomicBool,
     listing_held: Notify,
+    refuses_listings: Mutex<Option<(u16, String)>>,
+    refuses_tools: AtomicBool,
+    thought: Mutex<Option<String>>,
 }
 
 /// A running fake provider. It stops when dropped.
@@ -83,6 +96,9 @@ impl FakeProvider {
             hung_up: Notify::new(),
             holds_listings: AtomicBool::new(false),
             listing_held: Notify::new(),
+            refuses_listings: Mutex::default(),
+            refuses_tools: AtomicBool::new(false),
+            thought: Mutex::default(),
         });
         let serving = Arc::clone(&script);
         let task = tokio::spawn(async move {
@@ -120,10 +136,61 @@ impl FakeProvider {
         self.script.recorded.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The body of every completion received so far, oldest first. Model listings are left
+    /// out, since a completion is the only request sent with `POST`.
+    #[must_use]
+    pub fn completions(&self) -> Vec<Value> {
+        let requests = self.requests().into_iter();
+        requests.filter(|request| request.method == "POST").map(|request| request.body).collect()
+    }
+
+    /// Adds this fake as a provider to the daemon `client` talks to, through the `ollama`
+    /// preset, with no name and no key.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the daemon refuses the provider or can't be reached.
+    pub async fn add_to(&self, client: &mut Client) -> Result<(), ClientError> {
+        self.add_through(client, PRESET, None, None).await
+    }
+
+    /// Adds this fake as a provider to the daemon `client` talks to, through the catalog
+    /// preset `catalog`, under `name` and with `key`. The preset's own name stands in when
+    /// `name` is `None`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the daemon refuses the provider or can't be reached.
+    pub async fn add_through(
+        &self,
+        client: &mut Client,
+        catalog: &str,
+        name: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<(), ClientError> {
+        let params = AddProviderParams {
+            catalog: catalog.to_owned(),
+            name: name.map(str::to_owned),
+            base_url: Some(self.base_url()),
+            api_key: key.map(str::to_owned),
+        };
+        client.add_provider(&params).await.map(drop)
+    }
+
     /// Waits until a client hangs up on a held reply: the proof a cancellation reached the
     /// provider.
+    ///
+    /// # Panics
+    ///
+    /// When no client hangs up in time, as when the daemon never called the fake or kept its
+    /// call open after a cancel, so the test fails instead of hanging.
     pub async fn hung_up(&self) {
-        self.script.hung_up.notified().await;
+        let hung_up = tokio::time::timeout(HANG_UP_LIMIT, self.script.hung_up.notified()).await;
+        assert!(
+            hung_up.is_ok(),
+            "no client hung up on the fake provider within {HANG_UP_LIMIT:?}: the daemon never \
+             called it, or kept its call open after the cancel"
+        );
     }
 
     /// From now on, holds every model listing open without answering until the client hangs
@@ -135,6 +202,27 @@ impl FakeProvider {
     /// Waits until a model listing is being held open.
     pub async fn listing_held(&self) {
         self.script.listing_held.notified().await;
+    }
+
+    /// From now on, answers every model listing with `status` and `body`, as a provider that
+    /// stops accepting the key it was given does.
+    pub fn refuse_model_listings(&self, status: u16, body: &str) {
+        let refusal = Some((status, body.to_owned()));
+        *self.script.refuses_listings.lock().unwrap_or_else(PoisonError::into_inner) = refusal;
+    }
+
+    /// From now on, refuses every completion that offers tools with `400`, as Ollama refuses
+    /// tools for a model without tool support, whatever the reply says.
+    pub fn refuse_tools(&self) {
+        self.script.refuses_tools.store(true, Ordering::SeqCst);
+    }
+
+    /// From now on, streams `thought` before every reply, the way its wire format streams a
+    /// model's thinking: OpenAI's `reasoning_content`, as DeepSeek sends it, an Anthropic
+    /// thinking block signed `sig_thought`, or a Gemini part marked `thought`.
+    pub fn thinks(&self, thought: &str) {
+        let thought = Some(thought.to_owned());
+        *self.script.thought.lock().unwrap_or_else(PoisonError::into_inner) = thought;
     }
 }
 
@@ -149,16 +237,22 @@ async fn serve(mut stream: TcpStream, script: Arc<Script>) {
         return;
     };
     let model = model_of(script.wire, &request);
+    let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     script.recorded.lock().unwrap_or_else(PoisonError::into_inner).push(Recorded {
         method: request.method.clone(),
         path: request.path.clone(),
         headers: request.headers.clone(),
         model,
-        body: serde_json::from_slice(&request.body).unwrap_or(Value::Null),
+        body: body.clone(),
     });
     // A failed write means the client left, which tests observe through `hung_up`.
+    let refusal = script.refuses_listings.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let _ = if matches!(script.reply, Reply::RejectKey) {
         http::respond(&mut stream, REJECTED_STATUS, "text/plain", REJECTED_BODY).await
+    } else if request.method == "GET"
+        && let Some((status, body)) = refusal
+    {
+        http::respond(&mut stream, status, "text/plain", &body).await
     } else if request.method == "GET" && script.holds_listings.load(Ordering::SeqCst) {
         script.listing_held.notify_one();
         wait_for_hang_up(&mut stream, &script).await;
@@ -166,27 +260,52 @@ async fn serve(mut stream: TcpStream, script: Arc<Script>) {
     } else if request.method == "GET" {
         http::respond(&mut stream, 200, "application/json", &models_body(&script)).await
     } else {
-        stream_reply(&mut stream, &script).await
+        stream_reply(&mut stream, &script, &body).await
     };
 }
 
-async fn stream_reply(stream: &mut TcpStream, script: &Script) -> io::Result<()> {
-    let (pieces, ending) = match &script.reply {
+/// Streams the scripted reply to `request`, the completion request's body.
+async fn stream_reply(stream: &mut TcpStream, script: &Script, request: &Value) -> io::Result<()> {
+    let wire = script.wire;
+    let thought = script.thought.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    // Anthropic numbers a reply's blocks in the order they stream: a thinking block first, then
+    // the text, then the calls.
+    let first_block = usize::from(thought.is_some());
+    let text = |pieces: &[String]| events::text(wire, pieces, first_block);
+    let refuses_tools = script.refuses_tools.load(Ordering::SeqCst)
+        || matches!(script.reply, Reply::RefusesTools(_));
+    if refuses_tools && events::offers_tools(request) {
+        return http::respond(stream, NO_TOOLS_STATUS, "application/json", NO_TOOLS_BODY).await;
+    }
+    let (body, ending, called) = match &script.reply {
         Reply::Status(status, body) => {
             return http::respond(stream, *status, "text/plain", body).await;
         }
         Reply::RejectKey => {
             return http::respond(stream, REJECTED_STATUS, "text/plain", REJECTED_BODY).await;
         }
-        Reply::Text(pieces) => (pieces, Ending::Marker),
-        Reply::Hold(pieces) => (pieces, Ending::Hold),
-        Reply::CutOff(pieces) => (pieces, Ending::Drop),
+        Reply::Hold(pieces) => (text(pieces), Ending::Hold, false),
+        Reply::CutOff(pieces) => (text(pieces), Ending::Drop, false),
+        Reply::Calls { answer, .. } if events::carries_results(wire, request) => {
+            (text(answer), Ending::Marker, false)
+        }
+        Reply::Calls { said, calls, .. } => {
+            // The text said first takes a block of its own when there is any.
+            let first_call = first_block.saturating_add(usize::from(!said.is_empty()));
+            let called = events::calls(wire, calls, first_call);
+            (text(said).into_iter().chain(called).collect(), Ending::Marker, true)
+        }
+        Reply::CallsEveryTime(calls) => {
+            (events::calls(wire, calls, first_block), Ending::Marker, true)
+        }
+        Reply::Text(pieces) | Reply::RefusesTools(pieces) => (text(pieces), Ending::Marker, false),
     };
     http::start_stream(stream).await?;
-    let mut events: Vec<String> = opening(script.wire).into_iter().collect();
-    events.extend(pieces.iter().map(|piece| delta(script.wire, piece)));
-    for event in events {
-        stream.write_all(event.as_bytes()).await?;
+    let mut frames: Vec<String> = events::opening(wire).into_iter().collect();
+    frames.extend(thought.map(|thought| events::thought(wire, &thought)).unwrap_or_default());
+    frames.extend(body);
+    for frame in frames {
+        stream.write_all(frame.as_bytes()).await?;
         stream.flush().await?;
     }
     match ending {
@@ -194,7 +313,9 @@ async fn stream_reply(stream: &mut TcpStream, script: &Script) -> io::Result<()>
             wait_for_hang_up(stream, script).await;
             return Ok(());
         }
-        Ending::Marker => stream.write_all(closing(script.wire).as_bytes()).await?,
+        Ending::Marker => {
+            stream.write_all(events::closing(wire, called, request).as_bytes()).await?;
+        }
         Ending::Drop => {}
     }
     stream.shutdown().await
@@ -211,9 +332,7 @@ enum Ending {
 }
 
 async fn wait_for_hang_up(stream: &mut TcpStream, script: &Script) {
-    let mut byte = [0_u8; 1];
-    // The client sends nothing more, so a read ends only when it hangs up.
-    let _ = stream.read(&mut byte).await;
+    http::until_hang_up(stream).await;
     script.hung_up.notify_one();
 }
 
@@ -228,38 +347,6 @@ fn models_body(script: &Script) -> String {
         })).collect::<Vec<_>>() }),
     };
     body.to_string()
-}
-
-fn opening(wire: Wire) -> Option<String> {
-    (wire == Wire::Anthropic)
-        .then(|| "event: message_start\ndata: {\"type\":\"message_start\"}\n\n".to_owned())
-}
-
-fn delta(wire: Wire, text: &str) -> String {
-    match wire {
-        Wire::OpenAi | Wire::AzureOpenAi => {
-            format!("data: {}\n\n", json!({ "choices": [{ "delta": { "content": text } }] }))
-        }
-        Wire::Anthropic => format!(
-            "event: content_block_delta\ndata: {}\n\n",
-            json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": text } })
-        ),
-        Wire::Gemini => format!(
-            "data: {}\n\n",
-            json!({ "candidates": [{ "content": { "role": "model", "parts": [{ "text": text }] } }] })
-        ),
-    }
-}
-
-fn closing(wire: Wire) -> String {
-    match wire {
-        Wire::OpenAi | Wire::AzureOpenAi => "data: [DONE]\n\n".to_owned(),
-        Wire::Anthropic => "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".to_owned(),
-        Wire::Gemini => format!(
-            "data: {}\n\n",
-            json!({ "candidates": [{ "content": { "role": "model", "parts": [] }, "finishReason": "STOP" }] })
-        ),
-    }
 }
 
 fn model_of(wire: Wire, request: &Incoming) -> Option<String> {

@@ -1,25 +1,54 @@
-import { Match, Switch, createMemo, createResource, createSignal } from "solid-js";
+import {
+  type Accessor,
+  Match,
+  type Resource,
+  Switch,
+  createMemo,
+  createResource,
+  createSignal,
+} from "solid-js";
 
 import * as api from "./api";
+import { createChat } from "./chat";
 import { Sidebar, type SidebarGroup } from "./components/Sidebar";
-import { LIVE_MS, Nav, type Route, type Section, every, sectionOf } from "./nav";
+import { LIVE_MS, Nav, Recount, type Route, type Section, every, sectionOf } from "./nav";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
+import { Chat } from "./screens/Chat";
 import { Connections } from "./screens/Connections";
 import { Home } from "./screens/Home";
+import { IntegrationEditor } from "./screens/IntegrationEditor";
+import { Integrations } from "./screens/Integrations";
+import { Memories } from "./screens/Memories";
+import { PlaybookEditor } from "./screens/PlaybookEditor";
+import { Playbooks } from "./screens/Playbooks";
 import { RunView } from "./screens/RunView";
 import { Runs } from "./screens/Runs";
 import { Settings } from "./screens/Settings";
+import { SkillEditor } from "./screens/SkillEditor";
+import { Skills } from "./screens/Skills";
+import { Toolkit } from "./screens/Toolkit";
 import { WorkflowEditor } from "./screens/WorkflowEditor";
 import { Workflows } from "./screens/Workflows";
 
-function groups(waiting: number): SidebarGroup<Section>[] {
+function createSidebarGroups(
+  waiting: Accessor<number>,
+  suggested: Accessor<number>,
+): SidebarGroup<Section>[] {
   return [
     {
       label: "Work",
       items: [
         { key: "home", label: "Home", icon: "home" },
-        { key: "approvals", label: "Approvals", icon: "approvals", count: waiting },
+        { key: "chat", label: "Chat", icon: "chat" },
+        {
+          key: "approvals",
+          label: "Approvals",
+          icon: "approvals",
+          get count() {
+            return waiting();
+          },
+        },
         { key: "workflows", label: "Workflows", icon: "workflows" },
         { key: "runs", label: "Runs", icon: "runs" },
       ],
@@ -29,20 +58,54 @@ function groups(waiting: number): SidebarGroup<Section>[] {
       items: [
         { key: "agents", label: "Agents", icon: "agents" },
         { key: "connections", label: "Connections", icon: "connections" },
+        { key: "integrations", label: "Integrations", icon: "integrations" },
         { key: "settings", label: "Settings", icon: "settings" },
+      ],
+    },
+    {
+      label: "Library",
+      items: [
+        { key: "playbooks", label: "Playbooks", icon: "playbooks" },
+        { key: "toolkit", label: "Toolkit", icon: "toolkit" },
+        { key: "skills", label: "Skills", icon: "skills" },
+        {
+          key: "memories",
+          label: "Memories",
+          icon: "memories",
+          get count() {
+            return suggested();
+          },
+        },
       ],
     },
   ];
 }
 
+function createCount<T>(listing: Resource<T[]>, counted: (listed: T[]) => number) {
+  return createMemo((last: number) => {
+    const listed = api.loaded(listing);
+    return listed ? counted(listed) : last;
+  }, 0);
+}
+
 export function App() {
   const [route, setRoute] = createSignal<Route>({ to: "home" });
+  const chat = createChat();
   const [runs, { refetch }] = createResource(() => api.runs());
-  const [status] = createResource(api.status);
-  every(LIVE_MS, () => void refetch());
-  const waiting = createMemo(
-    () => (api.loaded(runs) ?? []).filter((run) => run.status === "waiting").length,
+  const [suggestions, { refetch: refetchSuggestions }] = createResource(() =>
+    api.memories({ state: "suggested" }),
   );
+  const recount = () => {
+    void refetch();
+    void refetchSuggestions();
+  };
+  every(LIVE_MS, recount);
+  const waiting = createCount(
+    runs,
+    (listed) => listed.filter((run) => run.status === "waiting").length,
+  );
+  const suggested = createCount(suggestions, (listed) => listed.length);
+  const sections = createSidebarGroups(waiting, suggested);
 
   const at = <K extends Route["to"]>(to: K) => {
     const current = route();
@@ -51,41 +114,72 @@ export function App() {
 
   return (
     <Nav.Provider value={setRoute}>
-      <div class="shell">
-        <Sidebar
-          groups={groups(waiting())}
-          current={sectionOf(route())}
-          onSelect={(to) => setRoute({ to } as Route)}
-          footer={`Synevyr ${api.loaded(status)?.daemon ?? ""}`.trim()}
-        />
-        <Switch>
-          <Match when={at("home")}>
-            <Home />
-          </Match>
-          <Match when={at("approvals")}>
-            <Approvals />
-          </Match>
-          <Match when={at("workflows")}>
-            {(current) => <Workflows launch={current().launch} />}
-          </Match>
-          <Match when={at("workflow")}>
-            {(current) => <WorkflowEditor name={current().name} />}
-          </Match>
-          <Match when={at("runs")}>
-            <Runs />
-          </Match>
-          <Match when={at("run")}>{(current) => <RunView id={current().id} />}</Match>
-          <Match when={at("agents")}>
-            <Agents />
-          </Match>
-          <Match when={at("connections")}>
-            <Connections />
-          </Match>
-          <Match when={at("settings")}>
-            <Settings />
-          </Match>
-        </Switch>
-      </div>
+      <Recount.Provider value={recount}>
+        <div class="shell">
+          <Sidebar
+            groups={sections}
+            current={sectionOf(route())}
+            onSelect={(to) => setRoute({ to } as Route)}
+          />
+          <Switch>
+            <Match when={at("home")}>
+              <Home />
+            </Match>
+            <Match when={at("chat")}>
+              {(current) => <Chat session={chat} model={current().model} />}
+            </Match>
+            <Match when={at("approvals")}>
+              <Approvals />
+            </Match>
+            <Match when={at("workflows")}>
+              {(current) => <Workflows launch={current().launch} />}
+            </Match>
+            <Match when={at("workflow")}>
+              {(current) => <WorkflowEditor name={current().name} />}
+            </Match>
+            <Match when={at("runs")}>
+              <Runs />
+            </Match>
+            <Match when={at("run")}>{(current) => <RunView id={current().id} />}</Match>
+            <Match when={at("agents")}>
+              <Agents />
+            </Match>
+            <Match when={at("connections")}>
+              <Connections />
+            </Match>
+            <Match when={at("integrations")}>
+              <Integrations />
+            </Match>
+            <Match when={at("integration")}>
+              {(current) => <IntegrationEditor name={current().name} />}
+            </Match>
+            <Match when={at("settings")}>
+              <Settings />
+            </Match>
+            <Match when={at("playbooks")}>
+              <Playbooks />
+            </Match>
+            <Match when={at("playbook")}>
+              {(current) => (
+                <PlaybookEditor
+                  name={current().name}
+                  onRenamed={(from, to) => chat.renamePlaybook(from, to)}
+                />
+              )}
+            </Match>
+            <Match when={at("toolkit")}>
+              <Toolkit />
+            </Match>
+            <Match when={at("skills")}>
+              <Skills />
+            </Match>
+            <Match when={at("skill")}>{(current) => <SkillEditor name={current().name} />}</Match>
+            <Match when={at("memories")}>
+              <Memories />
+            </Match>
+          </Switch>
+        </div>
+      </Recount.Provider>
     </Nav.Provider>
   );
 }

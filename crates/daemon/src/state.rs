@@ -4,12 +4,23 @@
 //! catalog entry determines it. Keys are never stored here; they live in the OS keychain.
 
 mod columns;
+mod echoes;
+mod integrations;
+mod memories;
+mod playbooks;
 mod runs;
+mod skills;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod workflows;
 
-pub use runs::{INTERRUPTED, StepResult};
+pub use integrations::{IntegrationRow, ServerRow, ToolRow};
+pub use memories::Suggestion;
+pub use playbooks::{PlaybookSave, Removal};
+pub use runs::{INTERRUPTED, RunPlan, StepResult};
+pub use tools::{CallAt, StoredCall, StoredRound};
+pub use workflows::WorkflowSave;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -76,6 +87,62 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (run, position)
     ) STRICT;
 ",
+    "
+    -- A run waiting for approval goes on after a restart, so each step keeps its instruction.
+    ALTER TABLE run_steps ADD COLUMN instruction TEXT NOT NULL DEFAULT '';
+    -- A run already waiting has no instructions kept. Marked running, the startup repair right
+    -- after this ends it as interrupted, as it ended every waiting run before.
+    UPDATE runs SET status = 'running' WHERE status = 'waiting';
+",
+    "
+    -- Only a grade raised above a tool's floor is kept; a tool without a row runs at its floor.
+    CREATE TABLE tool_grades (
+        tool  TEXT PRIMARY KEY NOT NULL,
+        grade TEXT NOT NULL CHECK (grade IN ('G0', 'G1', 'G2', 'G3'))
+    ) STRICT;
+    -- Models that refused the tools offered to them, so they're asked without tools from then on.
+    CREATE TABLE models_without_tools (
+        provider TEXT NOT NULL REFERENCES providers(name) ON DELETE CASCADE,
+        model    TEXT NOT NULL,
+        PRIMARY KEY (provider, model)
+    ) STRICT;
+    -- Each round of a model step that called tools: the provider and model that answered it,
+    -- the text around the calls, then each call, so a run waiting on a call picks its
+    -- conversation back up after a restart.
+    CREATE TABLE step_rounds (
+        run      INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        round    INTEGER NOT NULL CHECK (round >= 0),
+        provider TEXT NOT NULL,
+        model    TEXT NOT NULL,
+        text     TEXT NOT NULL,
+        PRIMARY KEY (run, position, round),
+        FOREIGN KEY (run, position) REFERENCES run_steps(run, position) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE step_calls (
+        run         INTEGER NOT NULL,
+        position    INTEGER NOT NULL,
+        round       INTEGER NOT NULL,
+        seq         INTEGER NOT NULL CHECK (seq >= 0),
+        provider_id TEXT NOT NULL,
+        called      TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        arguments   TEXT NOT NULL,
+        grade       TEXT NOT NULL CHECK (grade IN ('G0', 'G1', 'G2', 'G3')),
+        status      TEXT NOT NULL CHECK (status IN
+                        ('pending', 'waiting', 'running', 'done', 'failed', 'declined', 'stopped')),
+        result      TEXT,
+        PRIMARY KEY (run, position, round, seq),
+        FOREIGN KEY (run, position, round) REFERENCES step_rounds(run, position, round)
+            ON DELETE CASCADE
+    ) STRICT;
+",
+    playbooks::MIGRATION,
+    integrations::MIGRATION,
+    skills::MIGRATION,
+    memories::MIGRATION,
+    echoes::MIGRATION,
+    tools::STEP_TOOLS_MIGRATION,
 ];
 
 /// The state store failed.

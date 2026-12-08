@@ -1,13 +1,30 @@
 //! What each command does. Every one except `daemon` connects, makes its calls, and prints.
 
+mod integrations;
+mod memories;
+mod playbooks;
+mod skills;
+mod toolkit;
+
+use std::cell::Cell;
 use std::io::{BufRead, IsTerminal};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
+pub use integrations::{
+    KeyFrom, ServerArgs, add_integration, integrations, refresh_integration, remove_integration,
+};
+pub use memories::{keep_memory, memories, remove_memory, write_memory};
+pub use playbooks::{playbooks, remove_playbook, save_playbook, show_playbook};
+pub use skills::{remove_skill, save_skill, show_skill, skills};
 use synevyr_client::Client;
-use synevyr_daemon::{Daemon, KeychainStore};
+use synevyr_daemon::{Daemon, DaemonLog, KeychainStore};
 use synevyr_protocol::Home;
-use synevyr_protocol::methods::{AddProviderParams, ChatMessage, CompleteParams, Role};
+use synevyr_protocol::methods::{
+    AddProviderParams, ChatMessage, CompleteParams, Role, ToolCallInfo,
+};
+use toolkit::Cursor;
+pub use toolkit::{decide_call, grade_tool, parse_grade, tools};
 
 use crate::output;
 
@@ -18,12 +35,16 @@ async fn connect(home: &Home) -> anyhow::Result<Client> {
     Ok(Client::connect(home, CLIENT).await?)
 }
 
-/// `synevyr daemon`: serves until Ctrl-C.
+/// `synevyr daemon`: serves until Ctrl-C, writing what goes wrong to the daemon log.
 pub async fn daemon(home: &Home) -> anyhow::Result<()> {
+    // Installed before binding, so it keeps what binding warns about, and started once binding
+    // has made the home folder private. Dropping it writes the lines still waiting.
+    let log = DaemonLog::install(home);
     let daemon = Daemon::bind(home, Arc::new(KeychainStore::for_home(home))).await?;
+    log.start();
     output::line(&format!("Synevyr daemon listening on {}", daemon.endpoint().display()));
     output::line("Press Ctrl-C to stop.");
-    daemon.run(stop_signal()).await?;
+    daemon.run(stop_signal()).await;
     output::line("Stopped.");
     Ok(())
 }
@@ -109,7 +130,8 @@ pub async fn models(home: &Home) -> anyhow::Result<()> {
         output::line("No models yet. Connect a provider with `synevyr provider add`.");
     }
     for model in &listed.models {
-        output::line(&format!("{}/{}", model.provider, model.id));
+        let mark = if model.no_tools { " (no tools)" } else { "" };
+        output::line(&format!("{}/{}{mark}", model.provider, model.id));
     }
     for failure in &listed.unreachable {
         output::line(&format!("{} did not answer: {}", failure.provider, failure.reason));
@@ -117,25 +139,31 @@ pub async fn models(home: &Home) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `synevyr ask`: streams the answer, then names the model that gave it.
-pub async fn ask(home: &Home, model: Option<String>, prompt: &str) -> anyhow::Result<()> {
+/// `synevyr ask`: streams the answer, then names the model that gave it. A tool call that
+/// waits for a person is asked about at the terminal, or declined when there's none. With a
+/// `playbook`, the model takes on that role.
+pub async fn ask(
+    home: &Home,
+    model: Option<String>,
+    playbook: Option<String>,
+    prompt: &str,
+) -> anyhow::Result<()> {
     let mut client = connect(home).await?;
     let params = CompleteParams {
         model,
-        messages: vec![ChatMessage { role: Role::User, content: prompt.to_owned() }],
+        messages: vec![ChatMessage { role: Role::User, content: prompt.to_owned(), echo: None }],
+        playbook,
     };
-    let mut printed = false;
-    let on_piece = |piece: &str| {
-        printed = true;
-        output::piece(piece);
-    };
-    let answer = client.complete(&params, on_piece, stop_signal()).await;
-    // Ends the streamed line, so an error or the model's name starts on a line of its own.
-    if printed {
-        output::line("");
-    }
+    let terminal = toolkit::terminal_lines();
+    let cursor = Cell::new(Cursor::LineStart);
+    let on_piece = |piece: &str| toolkit::answer_piece(&cursor, piece);
+    let on_call = |call: &ToolCallInfo| toolkit::decision(call, terminal.as_ref(), &cursor);
+    let answer = client.converse(&params, on_piece, on_call, stop_signal()).await;
+    // So an error or the model's name starts on a line of its own.
+    toolkit::end_line(&cursor);
     let answer = answer?;
-    output::line(&format!("({}/{})", answer.provider, answer.model));
+    let without = if answer.no_tools { ", no tools" } else { "" };
+    output::line(&format!("({}/{}{without})", answer.provider, answer.model));
     Ok(())
 }
 

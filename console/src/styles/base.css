@@ -4,6 +4,17 @@
   box-sizing: border-box;
 }
 
+:root {
+  color-scheme: dark;
+  caret-color: var(--primary-light);
+  accent-color: var(--primary);
+}
+
+::selection {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
 html,
 body,
 #root {
@@ -23,7 +34,7 @@ a {
   color: var(--link);
 }
 
-:focus-visible {
+:root :focus-visible {
   outline: var(--focus-ring) solid var(--primary-light);
   outline-offset: var(--focus-ring);
 }
@@ -119,8 +130,15 @@ a {
 .sidebar-footer {
   margin-top: auto;
   padding: 0 var(--space-2);
+  white-space: nowrap;
+  text-align: center;
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
+}
+
+.sidebar-maker {
+  border-radius: var(--radius-sm);
+  color: inherit;
 }
 
 .page {
@@ -329,6 +347,11 @@ a {
   white-space: nowrap;
 }
 
+.row-title-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .row-detail {
   font-size: var(--text-sm);
   color: var(--text-muted);
@@ -487,6 +510,11 @@ a {
   border-color: var(--primary-hover);
 }
 
+.button-secondary {
+  border-color: var(--primary);
+  color: var(--primary-light);
+}
+
 .button-danger {
   color: var(--error-text);
   border-color: var(--border);
@@ -520,6 +548,12 @@ a {
   min-width: 0;
 }
 
+.field-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .field-label {
   font-size: var(--text-sm);
   color: var(--text-muted);
@@ -528,6 +562,11 @@ a {
 .field-hint {
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+.field-error {
+  font-size: var(--text-xs);
+  color: var(--error-text);
 }
 
 .input {
@@ -540,9 +579,81 @@ a {
   font: inherit;
 }
 
+.input::placeholder {
+  color: var(--text-faint);
+}
+
 .input:focus {
   border-color: var(--primary);
   outline: none;
+}
+
+.input[aria-invalid="true"],
+.input[aria-invalid="true"]:focus {
+  border-color: var(--error);
+}
+
+.switch-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.switch {
+  appearance: none;
+  position: relative;
+  flex-shrink: 0;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  margin: 0;
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: var(--switch-inset);
+  left: var(--switch-inset);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
+  background: var(--text);
+  border-radius: var(--radius-pill);
+}
+
+.switch:checked {
+  background: var(--primary);
+}
+
+.switch:checked::after {
+  left: auto;
+  right: var(--switch-inset);
+  background: var(--on-primary);
+}
+
+.switch:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+.switch-unknown {
+  visibility: hidden;
+}
+
+.switch[aria-invalid="true"] {
+  box-shadow: 0 0 0 var(--focus-ring) var(--error);
+}
+
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.choice-more {
+  padding-left: calc(var(--switch-width) + var(--space-3));
 }
 
 .form {
@@ -557,6 +668,13 @@ a {
   gap: var(--space-3);
 }
 
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
 .row {
   display: flex;
   gap: var(--space-3);
@@ -566,6 +684,23 @@ a {
 
 .spread {
   justify-content: space-between;
+}
+
+.confirm-pair {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.confirm-cancel {
+  display: grid;
+}
+
+.confirm-cancel > * {
+  grid-area: 1 / 1;
+}
+
+.confirm-cancel > [aria-hidden="true"] {
+  visibility: hidden;
 }
 
 .notice {
@@ -606,6 +741,17 @@ a {
 .pill-error {
   border-color: var(--error);
   color: var(--error-text);
+}
+
+.hidden-char {
+  padding: 0 var(--space-1);
+  border: var(--border-width) solid var(--attention);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--attention-text);
+  unicode-bidi: isolate;
+  white-space: nowrap;
 }
 
 .facts {
@@ -677,6 +823,21 @@ a {
   overflow-y: auto;
 }
 
+.calls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.call {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
 .decision {
   display: flex;
   flex-direction: column;
@@ -685,6 +846,10 @@ a {
   border: var(--border-width) solid var(--attention);
   border-radius: var(--radius-md);
   background: var(--attention-tint);
+}
+
+.decision .step-meta {
+  color: var(--text-muted);
 }
 
 .decision-buttons {
@@ -709,20 +874,83 @@ a {
   padding: var(--space-3) 0;
 }
 
-.conversation {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.page-fill .page-inner {
+  height: 100%;
 }
 
-.turn {
+.conversation {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.message-you {
+  align-self: flex-end;
+  align-items: flex-end;
+  margin-left: var(--space-6);
+}
+
+.message-model {
+  align-self: flex-start;
+  margin-right: var(--space-6);
+}
+
+.message-author {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.message-note {
+  color: var(--text-muted);
+}
+
+.message-text {
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--ground-deep);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.turn-author {
-  font-size: var(--text-xs);
-  color: var(--text-faint);
+.message-you .message-text {
+  background: var(--surface-hover);
+  border-color: var(--border);
+}
+
+.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.composer > .field {
+  display: contents;
+}
+
+.composer .field-label,
+.composer .input {
+  grid-column: 1 / -1;
+}
+
+.composer > .button {
+  grid-column: 2;
 }
 
 .mono {

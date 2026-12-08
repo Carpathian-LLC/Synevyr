@@ -1,4 +1,9 @@
-use super::{MIGRATIONS, ProviderRow, StateError, Store};
+use synevyr_protocol::methods::RunStatus;
+
+use super::{INTERRUPTED, MIGRATIONS, ProviderRow, StateError, Store};
+
+/// How many migrations had run when run steps didn't yet keep their instruction.
+const BEFORE_INSTRUCTIONS: usize = 2;
 
 fn row(name: &str, models: &[&str]) -> ProviderRow {
     ProviderRow {
@@ -69,4 +74,29 @@ fn open_file_from_a_newer_synevyr_is_refused() {
     rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", stored).unwrap();
     let error = Store::open(&path).err().unwrap();
     assert!(matches!(error, StateError::TooNew { found, .. } if found == newer), "{error}");
+}
+
+/// Such a run's later steps have no instruction stored, so it can't go on as it was saved.
+#[tokio::test]
+async fn open_a_store_from_before_steps_kept_instructions_fails_its_waiting_runs() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("state.sqlite3");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..BEFORE_INSTRUCTIONS] {
+        old.execute_batch(sql).unwrap();
+    }
+    old.pragma_update(None, "user_version", i64::try_from(BEFORE_INSTRUCTIONS).unwrap()).unwrap();
+    old.execute_batch(
+        "INSERT INTO runs (id, workflow, controller, input, status, started_at)
+         VALUES (1, 'w', 'app', 'x', 'waiting', 0);
+         INSERT INTO run_steps (run, position, name, kind, status, output)
+         VALUES (1, 0, 'Check', 'approval', 'waiting', '');",
+    )
+    .unwrap();
+    drop(old);
+    let info = Store::open(&path).unwrap().run_info(1).await.unwrap().unwrap();
+    assert_eq!(
+        (info.summary.status, info.summary.error.as_deref()),
+        (RunStatus::Failed, Some(INTERRUPTED))
+    );
 }

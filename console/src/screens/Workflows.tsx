@@ -7,8 +7,11 @@ import { TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { RunStatusBadge } from "../components/Status";
+import { createFormFailure } from "../failure";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds, plural } from "../text";
+
+const INPUT = "/input";
 
 export interface WorkflowsProps {
   launch?: string | undefined;
@@ -16,7 +19,9 @@ export interface WorkflowsProps {
 
 export function Workflows(props: WorkflowsProps) {
   const go = useNav();
-  const [workflows, { refetch }] = createResource(api.workflows);
+  const [workflows, { refetch }] = createResource(api.workflows, {
+    storage: api.reconcileBy<api.Workflow[]>("name"),
+  });
   const [launching, setLaunching] = createSignal(untrack(() => props.launch));
   every(LIVE_MS, () => void refetch());
 
@@ -103,17 +108,16 @@ function Launcher(props: LauncherProps) {
   const go = useNav();
   const [input, setInput] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const [failure, setFailure] = createSignal<string>();
+  const failure = createFormFailure(() => [INPUT]);
 
   const start = async () => {
     if (busy()) return;
     setBusy(true);
-    setFailure();
     try {
       const run = await api.runWorkflow(props.workflow, input());
       go({ to: "run", id: run.id });
     } catch (error) {
-      setFailure(api.failureOf(error).message);
+      failure.fail(error);
       setBusy(false);
     }
   };
@@ -129,16 +133,20 @@ function Launcher(props: LauncherProps) {
         label="Input"
         multiline
         value={input()}
-        onInput={setInput}
+        onInput={(value) => {
+          setInput(value);
+          failure.clearAt(INPUT);
+        }}
         onSubmit={() => void start()}
         placeholder="Enter to start, Shift and Enter for a new line"
+        error={failure.errorAt(INPUT)}
       />
       <div class="row">
         <Button kind="primary" icon="play" disabled={busy()} onClick={() => void start()}>
           Start Run
         </Button>
       </div>
-      <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+      <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
     </Card>
   );
 }

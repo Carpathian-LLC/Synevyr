@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::time::{Duration, SystemTime};
 
-use super::{BUNDLE, CHECKS, FOLDER, INSTALLED, LOCKFILE, needs_install, program};
+use super::{BUNDLE, CHECKS, DEV, FOLDER, INSTALLED, LOCKFILE, needs_install, program};
 use crate::tests::TempTree;
 
 /// A console folder whose lockfile and install record were last written `locked` and
@@ -41,11 +41,24 @@ fn scripts() -> serde_json::Value {
 }
 
 #[test]
-fn checks_and_bundle_each_name_a_script_the_console_defines() {
+fn checks_bundle_and_dev_each_name_a_script_the_console_defines() {
     let scripts = scripts();
-    for script in CHECKS.iter().chain([&BUNDLE]) {
+    for script in CHECKS.iter().chain([&BUNDLE, &DEV]) {
         assert!(scripts.get(script).is_some(), "console/package.json has no {script} script");
     }
+}
+
+#[test]
+fn dev_script_serves_on_the_fixed_port_the_app_loads_in_dev() {
+    let root = crate::repo_root().unwrap();
+    let config = std::fs::read_to_string(root.join("crates/app/tauri.conf.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+    let url = config["build"]["devUrl"].as_str().unwrap();
+    let port = url.rsplit(':').next().unwrap();
+    let dev = scripts()[DEV].as_str().unwrap().to_owned();
+    assert!(dev.contains(&format!("--port {port}")), "{dev} doesn't serve {url}");
+    assert!(dev.contains("--strictPort"), "{dev} can move off {url} when the port is taken");
+    assert_eq!(config["build"]["beforeDevCommand"], "cargo xtask console --dev");
 }
 
 #[test]
