@@ -1,6 +1,7 @@
-//! Saved skills, and the skills each playbook includes, in order. The migration that makes the
-//! tables also seeds a starter skill for each starter playbook once, so a skill or playbook a
-//! person edits or deletes stays that way.
+//! Saved skills, each with its category, and the skills each playbook includes, in order. The
+//! migration that makes the tables also seeds a starter skill for each first starter playbook
+//! once, so a skill or playbook a person edits or deletes stays that way; `starters` files them
+//! by category and seeds the rest.
 
 #[cfg(test)]
 mod tests;
@@ -82,7 +83,10 @@ impl Store {
     pub async fn skills(&self) -> Result<Vec<SkillInfo>, StateError> {
         self.run(|connection| {
             connection
-                .prepare("SELECT name, description, text, updated_at FROM skills ORDER BY name")?
+                .prepare(
+                    "SELECT name, description, category, text, updated_at FROM skills
+                     ORDER BY name",
+                )?
                 .query_map([], skill_info)?
                 .collect()
         })
@@ -99,7 +103,8 @@ impl Store {
         self.run(move |connection| {
             connection
                 .prepare(
-                    "SELECT skills.name, skills.description, skills.text, skills.updated_at
+                    "SELECT skills.name, skills.description, skills.category, skills.text,
+                     skills.updated_at
                      FROM playbook_skills JOIN skills ON skills.name = playbook_skills.skill
                      WHERE playbook_skills.playbook = ?1 ORDER BY playbook_skills.position",
                 )?
@@ -141,12 +146,14 @@ impl Store {
                 }
             }
             transaction.execute(
-                "INSERT INTO skills (name, description, text, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (name) DO UPDATE SET description = ?2, text = ?3, updated_at = ?4",
-                params![spec.name, spec.description, spec.text, now()],
+                "INSERT INTO skills (name, description, category, text, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (name) DO UPDATE SET description = ?2, category = ?3, text = ?4,
+                 updated_at = ?5",
+                params![spec.name, spec.description, spec.category, spec.text, now()],
             )?;
             let info = transaction.query_row(
-                "SELECT name, description, text, updated_at FROM skills WHERE name = ?1",
+                "SELECT name, description, category, text, updated_at FROM skills WHERE name = ?1",
                 [&spec.name],
                 skill_info,
             )?;
@@ -225,7 +232,13 @@ pub(super) fn include(
     Ok(())
 }
 
+/// The skill a row of `name, description, category, text, updated_at` holds.
 fn skill_info(row: &rusqlite::Row<'_>) -> Result<SkillInfo, rusqlite::Error> {
-    let skill = SkillSpec { name: row.get(0)?, description: row.get(1)?, text: row.get(2)? };
-    Ok(SkillInfo { skill, updated_at: unsigned(row.get(3)?) })
+    let skill = SkillSpec {
+        name: row.get(0)?,
+        description: row.get(1)?,
+        category: row.get(2)?,
+        text: row.get(3)?,
+    };
+    Ok(SkillInfo { skill, updated_at: unsigned(row.get(4)?) })
 }

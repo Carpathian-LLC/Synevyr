@@ -1,6 +1,7 @@
-//! Saved playbooks: each one's instructions, its tools in order, and which of them run without
-//! asking a person. The migration that makes the tables also seeds the starters once, so a
-//! starter a person edits or deletes stays that way.
+//! Saved playbooks: each one's category and instructions, its tools in order, and which of them
+//! run without asking a person. The migration that makes the tables also seeds the first
+//! starters once, so a starter a person edits or deletes stays that way; `starters` files them
+//! by category and seeds the rest.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -217,11 +218,11 @@ fn write_playbook(
     spec: &PlaybookSpec,
 ) -> Result<PlaybookInfo, rusqlite::Error> {
     transaction.execute(
-        "INSERT INTO playbooks (name, description, instructions, model, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (name) DO UPDATE SET description = ?2, instructions = ?3, model = ?4,
-         updated_at = ?5",
-        params![spec.name, spec.description, spec.instructions, spec.model, now()],
+        "INSERT INTO playbooks (name, description, category, instructions, model, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (name) DO UPDATE SET description = ?2, category = ?3, instructions = ?4,
+         model = ?5, updated_at = ?6",
+        params![spec.name, spec.description, spec.category, spec.instructions, spec.model, now()],
     )?;
     transaction.execute("DELETE FROM playbook_tools WHERE playbook = ?1", [&spec.name])?;
     for (position, tool) in (0_i64..).zip(&spec.tools) {
@@ -240,11 +241,12 @@ fn playbook_info(
     connection: &Connection,
     name: &str,
 ) -> Result<Option<PlaybookInfo>, rusqlite::Error> {
-    let Some((description, instructions, model, updated_at)) = connection
+    let Some((description, category, instructions, model, updated_at)) = connection
         .query_row(
-            "SELECT description, instructions, model, updated_at FROM playbooks WHERE name = ?1",
+            "SELECT description, category, instructions, model, updated_at FROM playbooks
+             WHERE name = ?1",
             [name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)?)),
         )
         .optional()?
     else {
@@ -261,6 +263,7 @@ fn playbook_info(
     let playbook = PlaybookSpec {
         name: name.to_owned(),
         description,
+        category,
         instructions,
         skills: super::skills::included(connection, name)?,
         preauthorized: preauthorized.collect(),

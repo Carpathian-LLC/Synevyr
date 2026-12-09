@@ -5,33 +5,46 @@ use anyhow::bail;
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::SaveSkillParams;
 
-use super::connect;
+use super::{connect, filed, or_none};
 use crate::output;
 
-/// `synevyr skill list`.
-pub async fn skills(home: &Home) -> anyhow::Result<()> {
+/// `synevyr skill list`: every skill, or only those in `category`, filed by category.
+pub async fn skills(home: &Home, category: Option<&str>) -> anyhow::Result<()> {
     let skills = connect(home).await?.skills().await?.skills;
     if skills.is_empty() {
         output::line("No skills saved. Save one with `synevyr skill save`.");
         return Ok(());
     }
-    let mut rows = vec![vec!["NAME".into(), "DESCRIPTION".into()]];
-    rows.extend(skills.into_iter().map(|info| vec![info.skill.name, info.skill.description]));
+    let skills = filed(skills, category, |info| &info.skill.category);
+    if let Some(category) = category.filter(|_| skills.is_empty()) {
+        output::line(&format!(
+            "No skills in the category {}. Run `synevyr skill list` to see every skill.",
+            category.trim()
+        ));
+        return Ok(());
+    }
+    let mut rows = vec![["CATEGORY", "NAME", "DESCRIPTION"].map(str::to_owned).to_vec()];
+    rows.extend(skills.into_iter().map(|info| {
+        let skill = info.skill;
+        vec![or_none(skill.category), skill.name, skill.description]
+    }));
     output::columns(&rows);
     Ok(())
 }
 
-/// `synevyr skill show`: its name and description, then its text below a blank line, since it
-/// runs to many lines.
+/// `synevyr skill show`: its name, description and category, then its text below a blank line,
+/// since it runs to many lines.
 pub async fn show_skill(home: &Home, name: &str) -> anyhow::Result<()> {
     let skills = connect(home).await?.skills().await?.skills;
     let Some(found) = skills.into_iter().find(|info| info.skill.name == name) else {
         bail!("No skill is called {name}. Run `synevyr skill list` to see every skill.");
     };
     let skill = found.skill;
-    let description =
-        if skill.description.is_empty() { "none".to_owned() } else { skill.description };
-    let rows = [("Name", skill.name), ("Description", description)];
+    let rows = [
+        ("Name", skill.name),
+        ("Description", or_none(skill.description)),
+        ("Category", or_none(skill.category)),
+    ];
     output::columns(&rows.map(|(label, value)| vec![label.to_owned(), value]));
     output::line("");
     output::line(&skill.text);

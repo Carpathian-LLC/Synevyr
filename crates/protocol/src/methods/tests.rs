@@ -3,10 +3,10 @@ use std::collections::HashSet;
 use serde_json::json;
 
 use super::{
-    AddProviderParams, CATALOG, CallStatus, ChatMessage, CompleteParams, CompleteResult, Direction,
-    Grade, ModelInfo, PlaybookInfo, PlaybookSpec, Role, RunInfo, RunStatus, RunStepInfo,
-    RunSummary, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec, ToolCallInfo, Wire,
-    WorkflowSpec,
+    AddProviderParams, CATALOG, CallGrant, CallStatus, ChatMessage, CompleteParams, CompleteResult,
+    DecideCallParams, Direction, Grade, ModelInfo, PlaybookInfo, PlaybookSpec, Role, RunInfo,
+    RunStatus, RunStepInfo, RunSummary, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec,
+    TOOL_DECIDE, ToolCallInfo, Wire, WorkflowSpec,
 };
 use crate::message::decode;
 
@@ -159,10 +159,43 @@ fn tool_call_info_writes_its_status_in_lowercase() {
         arguments: json!({"url": "https://example.com"}),
         status: CallStatus::Waiting,
         result: None,
+        grant: None,
     };
     let value = serde_json::to_value(&call).unwrap();
     assert_eq!((value["status"].clone(), value["grade"].clone()), (json!("waiting"), json!("G2")));
     assert_eq!(serde_json::from_value::<ToolCallInfo>(value).unwrap(), call);
+}
+
+/// A call that asked carries no grant, so a protocol 1.5 client reads it as it always did.
+#[test]
+fn tool_call_info_grant_is_left_off_the_wire_when_none() {
+    let wire = json!({"id": "c-1", "tool": "web.fetch", "grade": "G2", "arguments": {},
+        "status": "done", "result": "ok"});
+    let call: ToolCallInfo = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(call.grant, None);
+    assert_eq!(serde_json::to_value(&call).unwrap(), wire);
+}
+
+/// A client from before standing approvals decides one call, as it always did.
+#[test]
+fn decide_call_params_standing_is_optional_and_left_off_the_wire_when_false() {
+    let wire = json!({"call": "c-1", "approve": true});
+    let params: DecideCallParams = decode(TOOL_DECIDE, wire.clone()).unwrap();
+    assert!(!params.standing);
+    assert_eq!(serde_json::to_value(&params).unwrap(), wire);
+    let standing = DecideCallParams { standing: true, ..params };
+    assert_eq!(serde_json::to_value(standing).unwrap()["standing"], json!(true));
+}
+
+#[test]
+fn call_grant_names_its_kind_and_what_granted_it() {
+    let standing = CallGrant::Standing { call: "r1-0-0-0".into() };
+    let value = serde_json::to_value(&standing).unwrap();
+    assert_eq!(value, json!({"kind": "standing", "call": "r1-0-0-0"}));
+    let playbook = CallGrant::Playbook { playbook: "Counter".into() };
+    let value = serde_json::to_value(&playbook).unwrap();
+    assert_eq!(value, json!({"kind": "playbook", "playbook": "Counter"}));
+    assert_eq!(serde_json::from_value::<CallGrant>(value).unwrap(), playbook);
 }
 
 #[test]
@@ -225,6 +258,24 @@ fn playbook_spec_tools_preauthorized_and_model_are_optional_on_the_wire() {
         decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
     assert!(spec.tools.is_empty() && spec.preauthorized.is_empty());
     assert_eq!((spec.model, spec.description.as_str()), (None, ""));
+}
+
+/// A client from before categories sends none, and the playbook is saved uncategorized.
+#[test]
+fn playbook_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
+    let spec: PlaybookSpec =
+        decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
+    assert_eq!(spec.category, "");
+}
+
+#[test]
+fn playbook_info_carries_the_category_at_the_top_level() {
+    let wire = json!({"name": "Recon", "category": "Reconnaissance", "instructions": "Map it."});
+    let playbook: PlaybookSpec = decode(super::PLAYBOOK_SAVE, wire).unwrap();
+    let info = PlaybookInfo { playbook, updated_at: 10 };
+    let value = serde_json::to_value(&info).unwrap();
+    assert_eq!(value["category"], json!("Reconnaissance"));
+    assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
 }
 
 #[test]

@@ -25,6 +25,10 @@ pub struct SkillSpec {
     /// One line on what it's for.
     #[serde(default)]
     pub description: String,
+    /// The group it's listed under, such as `Reconnaissance` (protocol 1.6). Empty leaves it
+    /// uncategorized, and a client from before categories sends none.
+    #[serde(default)]
+    pub category: String,
     /// The know-how itself, as the model reads it.
     #[serde(default)]
     pub text: String,

@@ -12,9 +12,14 @@ use crate::commands;
 
 #[derive(Subcommand)]
 pub enum SkillCommand {
-    /// List every skill, with what it's for.
-    List,
-    /// Show a skill in full: its description, then the know-how a model reads.
+    /// List every skill by category, with what it's for.
+    List {
+        /// Only the skills in this category, such as Reconnaissance, in any case. `none` lists
+        /// the ones with no category.
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// Show a skill in full: its description and category, then the know-how a model reads.
     Show {
         /// The skill's name, from `synevyr skill list`.
         name: String,
@@ -38,6 +43,10 @@ pub struct SaveSkill {
     /// One line on what it's for.
     #[arg(long, default_value = "")]
     description: String,
+    /// The category it's listed under, such as Reconnaissance. Leave it out to list it with
+    /// no category.
+    #[arg(long, default_value = "")]
+    category: String,
     /// The know-how a model reads after its playbook's instructions, such as the steps to
     /// triage a phishing report.
     #[arg(long)]
@@ -50,7 +59,12 @@ pub struct SaveSkill {
 
 impl SaveSkill {
     fn into_params(self) -> SaveSkillParams {
-        let skill = SkillSpec { name: self.name, description: self.description, text: self.text };
+        let skill = SkillSpec {
+            name: self.name,
+            description: self.description,
+            category: self.category,
+            text: self.text,
+        };
         SaveSkillParams { skill, replaces: self.replaces }
     }
 }
@@ -114,7 +128,7 @@ impl ListMemories {
 /// Runs `synevyr skill`.
 pub async fn skill_command(home: &Home, command: SkillCommand) -> anyhow::Result<()> {
     match command {
-        SkillCommand::List => commands::skills(home).await,
+        SkillCommand::List { category } => commands::skills(home, category.as_deref()).await,
         SkillCommand::Show { name } => commands::show_skill(home, &name).await,
         SkillCommand::Save(skill) => commands::save_skill(home, &skill.into_params()).await,
         SkillCommand::Remove { name } => commands::remove_skill(home, &name).await,

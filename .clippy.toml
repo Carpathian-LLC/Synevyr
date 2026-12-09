@@ -8,4 +8,4 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-print-in-tests = true
 # Platform names that docs write as prose, not code. ".." keeps clippy's own list.
-doc-valid-idents = ["OpenAI", "DeepSeek", "OpenRouter", "LM", ".."]
+doc-valid-idents = ["OpenAI", "DeepSeek", "OpenRouter", "LM", "CPython", ".."]

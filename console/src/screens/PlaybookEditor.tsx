@@ -3,6 +3,7 @@ import { For, Show, createResource, createSignal, untrack } from "solid-js";
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { CategoryField, categoriesIn } from "../components/Categories";
 import { ChoiceGroup, withSaved } from "../components/ChoiceGroup";
 import { DeleteCard } from "../components/DeleteCard";
 import { SwitchField, TextField } from "../components/Field";
@@ -17,7 +18,7 @@ import { useNav } from "../nav";
 import { gradeLabel, plainLine } from "../tools";
 
 const ANY_MODEL = { value: "", label: "Any model" };
-const FIELDS = ["/name", "/description", "/instructions"];
+const FIELDS = ["/name", "/description", "/category", "/instructions"];
 const GONE = "Synevyr has no tool by this name now. Turn it off to take it off this playbook.";
 const ALLOWED = `While this playbook works, this tool's calls run without asking you, even at G2, up to ${api.MAX_PREAUTHORIZED_CALLS} in one answer. A call past that waits for you.`;
 const LOCKED = "Runs at G3, so every call waits for you. A playbook can't pre-authorize it.";
@@ -66,9 +67,11 @@ function Editor(props: EditorProps) {
   const [tools] = createResource(api.tools);
   const [models] = createResource(api.models);
   const [skills] = createResource(api.skills);
+  const [playbooks] = createResource(api.playbooks);
   const original = untrack(() => props.original);
   const [name, setName] = createSignal(original?.name ?? "");
   const [description, setDescription] = createSignal(original?.description ?? "");
+  const [category, setCategory] = createSignal(original?.category ?? "");
   const [instructions, setInstructions] = createSignal(original?.instructions ?? "");
   const [model, setModel] = createSignal(original?.model ?? ANY_MODEL.value);
   const [offered, setOffered] = createSignal(original?.tools ?? []);
@@ -132,6 +135,7 @@ function Editor(props: EditorProps) {
   const spec = (): api.SavePlaybook => ({
     name: name(),
     description: description(),
+    category: category(),
     instructions: instructions(),
     skills: included(),
     tools: offered(),
@@ -202,6 +206,13 @@ function Editor(props: EditorProps) {
             error={failure.errorAt("/description")}
           />
         </div>
+        <CategoryField
+          value={category()}
+          inUse={categoriesIn(api.loaded(playbooks) ?? [])}
+          hint="The Playbooks page groups playbooks by it. Pick one below or type a new one."
+          error={failure.errorAt("/category")}
+          onChange={typed("/category", setCategory)}
+        />
         <TextField
           label="Instructions"
           multiline

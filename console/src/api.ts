@@ -95,6 +95,8 @@ export interface NewIntegration {
 export type CallStatus =
   "pending" | "waiting" | "running" | "done" | "failed" | "declined" | "stopped";
 
+export type CallGrant = { kind: "playbook"; playbook: string } | { kind: "standing"; call: string };
+
 export interface ToolCall {
   id: string;
   tool: string;
@@ -102,6 +104,7 @@ export interface ToolCall {
   arguments: unknown;
   status: CallStatus;
   result: string | null;
+  grant?: CallGrant;
 }
 
 export interface NewProvider {
@@ -132,6 +135,7 @@ export interface StepSpec {
 export interface PlaybookSpec {
   name: string;
   description: string;
+  category: string;
   instructions: string;
   skills: string[];
   tools: string[];
@@ -155,6 +159,7 @@ export const playbookModel = (playbooks: Playbook[], name: string | null | undef
 export interface SkillSpec {
   name: string;
   description: string;
+  category: string;
   text: string;
 }
 
@@ -231,6 +236,8 @@ export interface Run extends RunSummary {
 }
 
 export const CANCELLED = 1002;
+export const MAX_TURNS = 64;
+export const GOAL_TOOL = "run.goal_met";
 
 export function failureOf(error: unknown): Failure {
   const failed =
@@ -375,14 +382,16 @@ export function refreshIntegration(
     onStage: stagesTo(onStage),
   });
 }
-export const runWorkflow = (workflow: string, input: string) =>
-  invoke<RunSummary>("run_workflow", { workflow, input });
+export const runWorkflow = (workflow: string, input: string, maxTurns: number | null = null) =>
+  invoke<RunSummary>("run_workflow", { workflow, input, maxTurns });
 export const runs = (workflow?: string) =>
   invoke<RunSummary[]>("runs", { workflow: workflow ?? null });
 export const run = (id: number) => invoke<Run>("run", { run: id });
-export const approveRun = (id: number, approve: boolean) =>
-  invoke<RunSummary>("approve_run", { run: id, approve });
+export const approveRun = (id: number, approve: boolean, standing = false) =>
+  invoke<RunSummary>("approve_run", { run: id, approve, standing });
 export const cancelRun = (id: number) => invoke<RunSummary>("cancel_run", { run: id });
+export const steerRun = (request: string, id: number, instruction: string) =>
+  invoke<RunSummary>("steer_run", { request, run: id, instruction, onQueued: new Channel<Run>() });
 
 export function watchRun(request: string, id: number, onChange: (run: Run) => void): Promise<Run> {
   const channel = new Channel<Run>();

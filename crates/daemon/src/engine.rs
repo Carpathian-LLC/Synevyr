@@ -5,6 +5,7 @@
 //! daemon too: it stays waiting when the daemon stops, and the next start picks it back up.
 
 mod model_step;
+mod steering;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +43,8 @@ struct Active {
     /// The position of the approval step waiting for a decision, and where to send it.
     approval: Option<(usize, oneshot::Sender<bool>)>,
     partial: Option<(usize, String)>,
+    /// The instructions and standing approvals a person sent the run.
+    steering: steering::Steering,
 }
 
 /// Why a run stopped being driven before its last step.
@@ -118,11 +121,10 @@ impl Engine {
     }
 }
 
-/// Starts driving run `id`, started by `controller`, through `steps` from `input`, in the
-/// background. The run stops when it ends, is cancelled, or the daemon stops. A run waiting
-/// for approval when the daemon stops stays waiting, for [`resume`] to pick back up.
-pub fn start(shared: &Arc<Shared>, id: u64, controller: &str, steps: Vec<StepSpec>, input: String) {
-    let plan = RunPlan { id, controller: controller.to_owned(), steps, from: 0, input };
+/// Starts driving `plan` in the background, from its step `from`. The run stops when it ends,
+/// is cancelled, or the daemon stops. A run waiting for approval when the daemon stops stays
+/// waiting, for [`resume`] to pick back up.
+pub fn start(shared: &Arc<Shared>, plan: RunPlan) {
     drive_in_background(shared, plan, Entry::First);
 }
 
@@ -165,8 +167,9 @@ async fn resume_call(shared: &Arc<Shared>, plan: RunPlan) -> Result<(), StateErr
         return shared.store.finish_run(plan.id, RunStatus::Failed, Some(why)).await;
     }
     let tools = shared.store.step_tools(plan.id, plan.from).await?;
+    let steers = shared.store.step_steers(plan.id, plan.from).await?;
     let waiting = shared.gate.wait(&call, Some(plan.id));
-    drive_in_background(shared, plan, Entry::Tool(Resumed { rounds, tools, waiting }));
+    drive_in_background(shared, plan, Entry::Tool(Resumed { rounds, tools, waiting, steers }));
     Ok(())
 }
 
@@ -182,12 +185,15 @@ fn drive_in_background(shared: &Arc<Shared>, plan: RunPlan, entry: Entry) {
         }
         Entry::Tool(resumed) => (None, Some(Pending::Tool(resumed))),
     };
-    let active = Active { cancel: cancel.clone(), approval, partial: None };
+    let steering = steering::Steering::default();
+    let active = Active { cancel: cancel.clone(), approval, partial: None, steering };
     shared.engine.lock().insert(plan.id, active);
     let shared = Arc::clone(shared);
     shared.background.clone().spawn(async move {
-        let RunPlan { id, controller, steps, from, input } = plan;
-        let driver = Driver { shared: &shared, id, controller: &controller, cancel: &cancel };
+        let RunPlan { id, controller, steps, from, input, max_turns } = plan;
+        let max_turns = max_turns.map(|turns| usize::try_from(turns).unwrap_or(usize::MAX));
+        let controller = controller.as_str();
+        let driver = Driver { shared: &shared, id, controller, cancel: &cancel, max_turns };
         let ended = driver.drive(&steps, from, input, pending).await;
         if let Some((status, error)) = ending(ended) {
             // A store that can't record the end leaves the run for the next start to repair.
@@ -217,6 +223,8 @@ struct Driver<'a> {
     /// The client that started the run, which the model log names for each step.
     controller: &'a str,
     cancel: &'a CancellationToken,
+    /// How many turns each model step may take toward its goal, or `None` to answer once.
+    max_turns: Option<usize>,
 }
 
 /// What a step produced for the next one, or why the run ends here.

@@ -1,8 +1,9 @@
-import { Show, createSignal, untrack } from "solid-js";
+import { Show, createResource, createSignal, untrack } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { CategoryField, categoriesIn } from "../components/Categories";
 import { DeleteCard } from "../components/DeleteCard";
 import { TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
@@ -11,7 +12,7 @@ import { Page } from "../components/Page";
 import { createFormFailure } from "../failure";
 import { useNav } from "../nav";
 
-const FIELDS = ["/name", "/replaces", "/description", "/text"];
+const FIELDS = ["/name", "/replaces", "/description", "/category", "/text"];
 
 export interface SkillEditorProps {
   name: string | null;
@@ -27,9 +28,11 @@ export function SkillEditor(props: SkillEditorProps) {
 
 function Editor(props: { original: api.Skill | undefined }) {
   const go = useNav();
+  const [skills] = createResource(api.skills);
   const original = untrack(() => props.original);
   const [name, setName] = createSignal(original?.name ?? "");
   const [description, setDescription] = createSignal(original?.description ?? "");
+  const [category, setCategory] = createSignal(original?.category ?? "");
   const [text, setText] = createSignal(original?.text ?? "");
   const [busy, setBusy] = createSignal(false);
   const failure = createFormFailure(() => FIELDS);
@@ -47,6 +50,7 @@ function Editor(props: { original: api.Skill | undefined }) {
       await api.saveSkill({
         name: name(),
         description: description(),
+        category: category(),
         text: text(),
         ...(original ? { replaces: original.name } : {}),
       });
@@ -100,6 +104,13 @@ function Editor(props: { original: api.Skill | undefined }) {
             error={failure.errorAt("/description")}
           />
         </div>
+        <CategoryField
+          value={category()}
+          inUse={categoriesIn(api.loaded(skills) ?? [])}
+          hint="The Skills page groups skills by it. Pick one below or type a new one."
+          error={failure.errorAt("/category")}
+          onChange={typed(["/category"], setCategory)}
+        />
         <TextField
           label="Know-how"
           multiline

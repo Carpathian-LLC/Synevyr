@@ -1,0 +1,105 @@
+//! The JSON Schema each built-in tool's arguments follow, as a model is offered it.
+
+use serde_json::{Value, json};
+use synevyr_protocol::methods::MAX_MEMORY_CHARS;
+
+use super::Builtin;
+use crate::tools::code::MAX_SECONDS;
+
+/// `tool`'s schema: a closed object with its properties and the ones it requires.
+pub(super) fn input_schema(tool: Builtin) -> Value {
+    let (properties, required) = match tool {
+        Builtin::CodeRun => code_run_properties(),
+        Builtin::MathCalculate => (
+            json!({ "expression": {
+                "type": "string",
+                "description": "The expression, such as (2 + 3) * 4."
+            }}),
+            json!(["expression"]),
+        ),
+        Builtin::MemorySearch => (
+            json!({ "query": {
+                "type": "string",
+                "description": "The words to look for, such as reader audience."
+            }}),
+            json!(["query"]),
+        ),
+        Builtin::MemorySuggest => (
+            json!({ "text": {
+                "type": "string",
+                "maxLength": MAX_MEMORY_CHARS,
+                "description": "The fact, in one or two sentences."
+            }}),
+            json!(["text"]),
+        ),
+        Builtin::RunsReadOutput => (
+            json!({
+                "run": { "type": "integer", "minimum": 1, "description": "The run's number." },
+                "step": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "One step's position, counting from 0. Leave it out for every step."
+                }
+            }),
+            json!(["run"]),
+        ),
+        Builtin::TimeNow | Builtin::WorkspaceList => (json!({}), json!([])),
+        Builtin::WebFetch => (
+            json!({
+                "url": { "type": "string", "description": "An absolute http or https address." },
+                "max_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Read at most this many bytes of the page, when only its start is needed."
+                }
+            }),
+            json!(["url"]),
+        ),
+        Builtin::WorkspaceRead => (json!({ "path": workspace_path() }), json!(["path"])),
+        Builtin::WorkspaceWrite => workspace_write_properties(),
+    };
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false
+    })
+}
+
+/// `code.run`'s properties, of which a call gives `code` or `path`.
+fn code_run_properties() -> (Value, Value) {
+    let properties = json!({
+        "code": {
+            "type": "string",
+            "description": "Python source to run, as with python -c. Leave it out when giving path."
+        },
+        "path": {
+            "type": "string",
+            "description": "A .py file in the workspace to run, such as scripts/report.py. Leave it out when giving code."
+        },
+        "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": MAX_SECONDS,
+            "description": "Stop the run after this many seconds. 30 unless given."
+        }
+    });
+    (properties, json!([]))
+}
+
+/// `workspace.write`'s properties, both required.
+fn workspace_write_properties() -> (Value, Value) {
+    let properties = json!({
+        "path": workspace_path(),
+        "text": { "type": "string", "description": "What the file holds once written." }
+    });
+    (properties, json!(["path", "text"]))
+}
+
+/// A path in the workspace.
+fn workspace_path() -> Value {
+    json!({
+        "type": "string",
+        "description": "The file's path in the workspace, with / between folders, such as notes/plan.md."
+    })
+}

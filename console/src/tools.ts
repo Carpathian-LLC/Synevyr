@@ -53,6 +53,16 @@ export function argumentsOf(given: unknown): Fact[] {
   }));
 }
 
+export const isGoalReport = (call: api.ToolCall) =>
+  call.tool === api.GOAL_TOOL && call.status === "done";
+
+export function goalSummary(report: api.ToolCall): string {
+  const given = report.arguments;
+  const summary =
+    typeof given === "object" && given !== null && "summary" in given ? given.summary : "";
+  return typeof summary === "string" ? summary.trim() : "";
+}
+
 export function resultText(result: string): string {
   try {
     const parsed: unknown = JSON.parse(result);

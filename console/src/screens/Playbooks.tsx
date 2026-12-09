@@ -1,8 +1,9 @@
-import { For, Show, createResource } from "solid-js";
+import { Show, createResource } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { Card, CardList } from "../components/Card";
+import { Card } from "../components/Card";
+import { CategorySections } from "../components/Categories";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { useNav } from "../nav";
@@ -31,38 +32,31 @@ export function Playbooks() {
               <Card
                 icon="playbooks"
                 title="No playbooks yet"
-                detail="A playbook turns a model into a writer, a researcher or a reviewer. Pick it in Chat or on a workflow step."
-                actions={
-                  <Button kind="primary" onClick={create}>
-                    New Playbook
-                  </Button>
-                }
+                detail="Make one, then pick it in Chat or on a workflow step."
               />
             }
           >
-            <CardList>
-              <For each={list()}>
-                {(playbook) => (
-                  <Card
-                    icon="playbooks"
-                    title={playbook.name}
-                    detail={playbook.description}
-                    actions={
-                      <Button onClick={() => go({ to: "playbook", name: playbook.name })}>
-                        Edit
-                      </Button>
-                    }
-                  >
-                    <dl class="facts">
-                      <dt>Tools</dt>
-                      <dd>{plural(playbook.tools.length, "tool")}</dd>
-                      <dt>Model</dt>
-                      <dd>{playbook.model ?? "Any model"}</dd>
-                    </dl>
-                  </Card>
-                )}
-              </For>
-            </CardList>
+            <CategorySections items={list()}>
+              {(playbook) => (
+                <Card
+                  icon="playbooks"
+                  title={playbook.name}
+                  detail={playbook.description}
+                  actions={
+                    <Button onClick={() => go({ to: "playbook", name: playbook.name })}>
+                      Edit
+                    </Button>
+                  }
+                >
+                  <dl class="facts">
+                    <dt>Tools</dt>
+                    <dd>{plural(playbook.tools.length, "tool")}</dd>
+                    <dt>Model</dt>
+                    <dd>{playbook.model ?? "Any model"}</dd>
+                  </dl>
+                </Card>
+              )}
+            </CategorySections>
           </Show>
         )}
       </Show>

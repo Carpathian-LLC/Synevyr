@@ -4,7 +4,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use synevyr_protocol::methods::{
-    CallStatus, Grade, MemoryState, RunStatus, StepKind, StepStatus, Wire,
+    CallGrant, CallStatus, Grade, MemoryState, RunStatus, StepKind, StepStatus, Wire,
 };
 
 /// Seconds since the Unix epoch, as SQLite stores integers.
@@ -120,6 +120,22 @@ pub(super) fn call_status_of(text: &str) -> CallStatus {
     .into_iter()
     .find(|status| call_status_text(*status) == text)
     .unwrap_or(CallStatus::Stopped)
+}
+
+/// A call's `grant_playbook` and `grant_call` columns, at most one of them set.
+pub(super) fn grant_texts(grant: Option<&CallGrant>) -> (Option<&str>, Option<&str>) {
+    match grant {
+        Some(CallGrant::Playbook { playbook }) => (Some(playbook), None),
+        Some(CallGrant::Standing { call }) => (None, Some(call)),
+        None => (None, None),
+    }
+}
+
+/// What let a call run without asking, from its `grant_playbook` and `grant_call` columns.
+pub(super) fn grant_of(playbook: Option<String>, call: Option<String>) -> Option<CallGrant> {
+    playbook
+        .map(|playbook| CallGrant::Playbook { playbook })
+        .or_else(|| call.map(|call| CallGrant::Standing { call }))
 }
 
 pub(super) fn memory_text(state: MemoryState) -> &'static str {

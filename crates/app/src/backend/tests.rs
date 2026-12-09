@@ -1,15 +1,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::json;
 use synevyr_client::ClientError;
 use synevyr_daemon::MemoryStore;
 use synevyr_protocol::message::to_value;
 use synevyr_protocol::methods::{
     AddIntegrationParams, AddProviderParams, ChatMessage, CompleteParams, Role, RunStatus,
-    SaveWorkflowParams, ServerSpec, StepKind, StepSpec, Wire, WorkflowSpec,
+    RunWorkflowParams, SaveWorkflowParams, ServerSpec, StepKind, StepSpec, Wire, WorkflowSpec,
 };
+use synevyr_protocol::python::{ARCHIVE, BUNDLED_IN, FETCHED_IN};
 use synevyr_protocol::{ErrorCode, Home};
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon, fetched_python};
+use tauri::utils::config::Config;
 
 use super::Backend;
 
@@ -25,9 +28,14 @@ fn ollama(fake: &FakeProvider) -> AddProviderParams {
     }
 }
 
+/// A backend for `home`, which starts its own daemon when none serves `home`.
+async fn backend_for(home: Home) -> Backend {
+    Backend::start(home, Arc::new(MemoryStore::default()), fetched_python()).await.unwrap()
+}
+
 /// A backend using the test daemon, as the app does when a daemon is already running.
 async fn attached(daemon: &TestDaemon) -> Backend {
-    Backend::start(daemon.home().clone(), Arc::new(MemoryStore::default())).await.unwrap()
+    backend_for(daemon.home().clone()).await
 }
 
 /// A backend that never reaches a daemon, for what it does with a stream's stop.
@@ -35,6 +43,7 @@ fn unconnected() -> Backend {
     Backend {
         home: Home::at("unused"),
         secrets: Arc::new(MemoryStore::default()),
+        python: fetched_python(),
         embedded: std::sync::Mutex::new(None),
         reviving: tokio::sync::Mutex::default(),
         streams: std::sync::Mutex::default(),
@@ -55,6 +64,11 @@ fn one_step() -> SaveWorkflowParams {
     SaveWorkflowParams { workflow, replaces: None }
 }
 
+/// A run of [`one_step`]'s workflow on `x`, each step answering once.
+fn draft_run() -> RunWorkflowParams {
+    RunWorkflowParams { workflow: "draft".into(), input: "x".into(), max_turns: None }
+}
+
 #[tokio::test]
 async fn watch_run_passes_every_change_and_returns_the_finished_run() {
     let daemon = TestDaemon::start().await.unwrap();
@@ -63,7 +77,7 @@ async fn watch_run_passes_every_change_and_returns_the_finished_run() {
     let backend = attached(&daemon).await;
     backend.add_provider(&ollama(&fake)).await.unwrap();
     backend.save_workflow(&one_step()).await.unwrap();
-    let run = backend.run_workflow("draft", "x").await.unwrap();
+    let run = backend.start_run(&draft_run()).await.unwrap();
     let mut changes = 0;
     let last = backend.watch_run("w1".into(), run.id, |_| changes += 1).await.unwrap();
     assert_eq!(last.summary.status, RunStatus::Succeeded);
@@ -79,7 +93,7 @@ async fn cancel_stops_a_watch_and_leaves_the_run_going() {
     let backend = Arc::new(attached(&daemon).await);
     backend.add_provider(&ollama(&fake)).await.unwrap();
     backend.save_workflow(&one_step()).await.unwrap();
-    let run = backend.run_workflow("draft", "x").await.unwrap();
+    let run = backend.start_run(&draft_run()).await.unwrap();
     let (first, arrived) = tokio::sync::oneshot::channel::<()>();
     let watching = Arc::clone(&backend);
     let watch = tokio::spawn(async move {
@@ -121,7 +135,7 @@ async fn start_with_a_daemon_running_uses_it_and_leaves_it_running() {
 async fn start_with_none_running_runs_its_own_until_shut_down() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::at(folder.path().join("home"));
-    let backend = Backend::start(home.clone(), Arc::new(MemoryStore::default())).await.unwrap();
+    let backend = backend_for(home.clone()).await;
     assert!(backend.runs_its_own_daemon());
     assert_eq!(backend.status().await.unwrap().providers, 0);
     backend.shut_down().await;
@@ -132,7 +146,7 @@ async fn start_with_none_running_runs_its_own_until_shut_down() {
 async fn a_command_after_the_daemon_stopped_starts_a_new_one() {
     let folder = tempfile::tempdir().unwrap();
     let home = Home::at(folder.path().join("home"));
-    let backend = Backend::start(home, Arc::new(MemoryStore::default())).await.unwrap();
+    let backend = backend_for(home).await;
     backend.shut_down().await;
     assert!(!backend.runs_its_own_daemon());
     assert_eq!(backend.status().await.unwrap().providers, 0);
@@ -193,7 +207,7 @@ async fn cancel_while_the_app_starts_a_daemon_stops_the_answer() {
     let home = Home::at(folder.path().join("home"));
     let reply = Reply::Hold(vec!["partial".into()]);
     let fake = FakeProvider::start(Wire::OpenAi, &["llama3.2"], reply).await.unwrap();
-    let backend = Backend::start(home, Arc::new(MemoryStore::default())).await.unwrap();
+    let backend = backend_for(home).await;
     backend.add_provider(&ollama(&fake)).await.unwrap();
     backend.shut_down().await;
     let starting = backend.reviving.lock().await;
@@ -325,4 +339,43 @@ async fn cancel_for_an_unknown_request_does_nothing() {
     let backend = attached(&daemon).await;
     backend.cancel("never-sent");
     backend.status().await.unwrap();
+}
+
+const TAURI_CONFIG: &str = include_str!("../../tauri.conf.json");
+
+/// The app hands a daemon it starts the archive in the `python` folder of its resources, so
+/// the bundle puts the archive `cargo xtask python` fetched there, read as Tauri reads it.
+#[test]
+fn bundle_ships_the_fetched_python_archive_where_the_daemon_looks_for_it() {
+    let config: Config = serde_json::from_str(TAURI_CONFIG).unwrap();
+    let resources = serde_json::to_value(config.bundle.resources).unwrap();
+    let fetched = format!("../../{FETCHED_IN}/{ARCHIVE}");
+    assert_eq!(resources[fetched], json!(format!("{BUNDLED_IN}/{ARCHIVE}")), "{resources}");
+}
+
+const ENTITLEMENTS: &str = include_str!("../../Entitlements.plist");
+
+/// wasmtime maps the code it compiles executable without `MAP_JIT`, which the macOS hardened
+/// runtime refuses unless the app is signed with this entitlement.
+#[test]
+fn macos_signing_lets_the_daemon_run_the_code_it_compiles() {
+    let config: Config = serde_json::from_str(TAURI_CONFIG).unwrap();
+    assert_eq!(config.bundle.macos.entitlements.as_deref(), Some("Entitlements.plist"));
+    let entitlement =
+        "<key>com.apple.security.cs.allow-unsigned-executable-memory</key>\n\t<true/>";
+    assert!(ENTITLEMENTS.contains(entitlement), "{ENTITLEMENTS}");
+}
+
+/// A build compiles the app, which copies the archive into its resources, so each build
+/// fetches it first.
+#[test]
+fn every_build_fetches_the_python_archive_before_it_compiles() {
+    let config: Config = serde_json::from_str(TAURI_CONFIG).unwrap();
+    let build = serde_json::to_value(config.build.before_build_command).unwrap();
+    let dev = serde_json::to_value(config.build.before_dev_command).unwrap();
+    for command in [build, dev] {
+        // Tauri takes a command as its script alone, or as an object that holds it.
+        let script = command.as_str().or_else(|| command["script"].as_str()).unwrap_or_default();
+        assert!(script.starts_with("cargo xtask python && "), "{command}");
+    }
 }

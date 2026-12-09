@@ -12,6 +12,8 @@ fn home_files_live_under_its_root() {
     assert_eq!(home.state_file(), std::path::Path::new("/tmp/synevyr-a/state.sqlite3"));
     assert_eq!(home.model_log(), std::path::Path::new("/tmp/synevyr-a/model-calls.jsonl"));
     assert_eq!(home.daemon_log(), std::path::Path::new("/tmp/synevyr-a/daemon.log"));
+    assert_eq!(home.workspaces(), std::path::Path::new("/tmp/synevyr-a/workspaces"));
+    assert_eq!(home.runtimes(), std::path::Path::new("/tmp/synevyr-a/runtimes"));
     if cfg!(unix) {
         assert_eq!(home.endpoint().unwrap(), std::path::Path::new("/tmp/synevyr-a/synevyr.sock"));
     }

@@ -10,7 +10,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::{boundaries, console, docs, index, output};
+use crate::{boundaries, console, docs, index, output, python};
 
 /// One gate, run as a cargo subcommand or inside this process.
 pub(crate) enum Gate {
@@ -22,7 +22,10 @@ pub(crate) enum Gate {
 
 /// The gates, in order.
 pub(crate) const GATES: &[(&str, Gate)] = &[
-    // First, because the desktop app embeds the console's bundle when it compiles.
+    // Before anything compiles the desktop app, which ships the archive as a resource, and
+    // before the tests, which run code on it.
+    ("python", Gate::InProcess(python::fetch)),
+    // Before the app compiles too, since it embeds the console's bundle.
     ("console", Gate::InProcess(console::verify)),
     ("format", Gate::Cargo(&["fmt", "--all", "--check"])),
     ("lints", Gate::Cargo(&["clippy", "--workspace", "--all-targets", "--", "--deny", "warnings"])),

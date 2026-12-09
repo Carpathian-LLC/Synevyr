@@ -10,6 +10,7 @@
 //! tool in one answer.
 
 mod builtin;
+mod code;
 mod gate;
 mod integrated;
 mod math;
@@ -18,6 +19,7 @@ mod registry;
 #[cfg(test)]
 mod tests;
 pub mod web_fetch;
+mod workspace;
 
 pub(crate) use builtin::Builtin;
 pub(crate) use gate::{Decision, Gate, Waiting};

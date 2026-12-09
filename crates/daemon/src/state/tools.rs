@@ -2,6 +2,7 @@
 //! no tools, and every call a workflow's model step made, so a run waiting on one picks its
 //! conversation back up after a restart.
 
+mod call_at;
 #[cfg(test)]
 mod tests;
 
@@ -9,16 +10,20 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, Row, params};
 use serde_json::Value;
-use synevyr_protocol::methods::{CallStatus, Grade, ToolCallInfo};
+use synevyr_protocol::methods::{CallGrant, CallStatus, Grade, ToolCallInfo};
 
-use super::columns::{call_status_of, call_status_text, grade_of, key, position_of, unsigned};
+use super::columns::{
+    call_status_of, call_status_text, grade_of, grant_of, grant_texts, key, position_of, unsigned,
+};
 use super::echoes::{echoes_of, record_echo};
 use super::{StateError, Store};
 use crate::providers::Echo;
 
+pub use call_at::CallAt;
+
 /// Selects a call with where it sits; callers add the WHERE and ORDER BY clauses.
 const CALLS: &str = "SELECT run, position, round, seq, provider_id, called, tool, arguments, grade,
-    status, result FROM step_calls";
+    status, result, grant_playbook, grant_call FROM step_calls";
 
 /// The table of the tools each model step's answer offers.
 pub(super) const STEP_TOOLS_MIGRATION: &str = "
@@ -57,28 +62,6 @@ pub struct StoredRound {
     pub calls: Vec<StoredCall>,
     /// The content the provider sent for the round, when it needs it back.
     pub echo: Option<Echo>,
-}
-
-/// Where one call of a run sits: its step, the round of that step, and its place in the round.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CallAt {
-    /// The run's number.
-    pub run: u64,
-    /// The step's position in the run.
-    pub position: usize,
-    /// The round of the step's conversation, counting from 0.
-    pub round: usize,
-    /// The call's place in its round, counting from 0.
-    pub seq: usize,
-}
-
-impl CallAt {
-    /// The call's id, such as `r7-0-1-0`: unique on this machine, since run numbers never
-    /// repeat, and the same after a restart.
-    #[must_use]
-    pub fn id(self) -> String {
-        format!("r{}-{}-{}-{}", self.run, self.position, self.round, self.seq)
-    }
 }
 
 impl Store {
@@ -204,9 +187,9 @@ impl Store {
         .await
     }
 
-    /// Records where call `at` stands now, and what went back to the model once it finished.
-    /// A call that starts waiting puts its step and run in waiting with it; any other change
-    /// sets them back to running.
+    /// Records where call `at` stands now, what went back to the model once it finished, and
+    /// what let it run without asking a person, if anything did. A call that starts waiting
+    /// puts its step and run in waiting with it; any other change sets them back to running.
     ///
     /// # Errors
     ///
@@ -216,21 +199,25 @@ impl Store {
         at: CallAt,
         status: CallStatus,
         result: Option<String>,
+        grant: Option<CallGrant>,
     ) -> Result<(), StateError> {
         let resting = if status == CallStatus::Waiting { "waiting" } else { "running" };
         let (run, position) = (key(at.run), key(at.position));
         self.run(move |connection| {
             let transaction = connection.transaction()?;
+            let (playbook, call) = grant_texts(grant.as_ref());
             transaction.execute(
-                "UPDATE step_calls SET status = ?5, result = ?6
-                 WHERE run = ?1 AND position = ?2 AND round = ?3 AND seq = ?4",
+                "UPDATE step_calls SET status = ?5, result = ?6, grant_playbook = ?7,
+                 grant_call = ?8 WHERE run = ?1 AND position = ?2 AND round = ?3 AND seq = ?4",
                 params![
                     run,
                     position,
                     key(at.round),
                     key(at.seq),
                     call_status_text(status),
-                    result
+                    result,
+                    playbook,
+                    call
                 ],
             )?;
             transaction.execute(
@@ -376,6 +363,7 @@ fn call_row(row: &Row<'_>) -> Result<(CallAt, StoredCall), rusqlite::Error> {
         arguments: serde_json::from_str(&arguments).unwrap_or(Value::String(arguments)),
         status: call_status_of(&row.get::<_, String>(9)?),
         result: row.get(10)?,
+        grant: grant_of(row.get(11)?, row.get(12)?),
     };
     Ok((at, StoredCall { provider_id: row.get(4)?, called: row.get(5)?, info }))
 }

@@ -16,13 +16,28 @@ covers:
 
 A skill is know-how a playbook includes: how to do one kind of job well, such as triaging a phishing report or checking a source before citing it. A playbook says who the model is and what it may do. A skill says how to do one part of the work. Write it once, include it in every playbook that needs it, and edit it in one place when your team changes how it works.
 
-Synevyr comes with three starters, one in each starter playbook:
+Synevyr comes with 32 starter skills, filed under the same categories as the starter playbooks, and every starter playbook includes at least one:
+
+| Category | Starters |
+| --- | --- |
+| Research | Source checking, Claim breakdown, Weighted comparison |
+| Writing | Plain language, Summary writing, How-to steps |
+| Data | Data quality checks, Summary statistics, SQL review, Formula building |
+| Defense | Phishing triage, Detection rule writing, Incident timeline |
+| Reconnaissance | Scope check, Public source recon, Asset inventory, Attack surface ranking |
+| Network Assessment | Scan planning, Scan reading, Advisory matching |
+| Web Application Testing | Web test plan, HTTP header review, Scanner finding triage |
+| API Testing | API test plan, API spec review |
+| Configuration Review | Least privilege review, Hardening baseline, Infrastructure code review |
+| Reporting | Severity rating, Finding write-up, Executive summary, Remediation plan |
+
+A skill can serve playbooks in more than one category. Scope check, which has the model confirm what it may test before it starts, is in Passive recon, Surface mapper, Scan planner, Network assessor, Web app tester, API tester and API spec reviewer, and Plain language is in Writer, Summarizer, Technical writer and Executive summary writer. This tutorial uses three:
 
 - **Plain language**, in Writer, writes so a busy reader gets the point on the first read.
 - **Source checking**, in Researcher, weighs how far to trust a source before citing it.
 - **Phishing triage**, in Blue team, works out whether an email is phishing, and what the team does next.
 
-Synevyr adds the starters once. Edit or delete one and it stays that way, since Synevyr never puts a starter back.
+Synevyr adds the starters once. Edit or delete one and it stays that way, since Synevyr never puts a starter back. A skill you saved before a starter came along keeps its name and its know-how, and the starter playbooks leave it out.
 
 By the end of this tutorial you'll have read a skill, saved one of your own, included it in a playbook, renamed it and removed it: in the app first, then from a terminal.
 
@@ -35,7 +50,7 @@ You need:
 
 ### 1. See the skills
 
-Select **Skills**, under **Library** in the sidebar. Each skill is a card with its name and what it's for. **Playbooks** on the card names each playbook that includes it, or reads No playbook yet. Choose **Edit** on a card to read its know-how in full: the text the model gets. The page gets its list from `skill.list`.
+Select **Skills**, under **Library** in the sidebar. The page groups skills under a heading for each category, such as **Defense** and **Research**, in alphabetical order whatever their case, with the ones you saved with no category last under **No Category**. When no skill has a category, it lists them with no headings. Each skill is a card with its name and what it's for. **Playbooks** on the card names each playbook that includes it, or reads No playbook yet. Choose **Edit** on a card to read its know-how in full: the text the model gets. The page gets its list from `skill.list`.
 
 ### 2. Save your own skill
 
@@ -43,9 +58,10 @@ Say your team reads sign-in logs whenever it suspects a break-in. Choose **New S
 
 - **Name**: `Log reading`.
 - **What it's for (optional)**: `Reads sign-in logs for signs of a break-in.`
+- **Category (optional)**: `Defense`, the heading the Skills page lists it under. The categories your skills already use show as buttons under the field, so choosing **Defense** fills it in spelled the way the others are. Leave it blank and the skill goes under **No Category**.
 - **Know-how**: `Read the newest lines first. Look for many failed sign-ins from one address, a sign-in from a country the account has never used, and a new admin account. Quote each line you rely on, with its time.` This is written to the model: the steps to follow and what to check.
 
-Choose **Save**. You're back on Skills, with a card for Log reading. Saving calls `skill.save`.
+Choose **Save**. You're back on Skills, with a card for Log reading under **Defense**. Saving calls `skill.save`.
 
 Synevyr checks a skill before it saves it, and a refused save changes nothing. The field it's about turns red with the reason under it, and typing in it clears the mark. Blank **Know-how** reads "Log reading needs its know-how: what a model does when it uses the skill." A **Name** another skill has reads "A skill called Plain language is already saved. Choose another name.", so saving never replaces a skill by accident.
 
@@ -71,17 +87,22 @@ The `synevyr` command does everything the app does here. Any program connected t
 
 ### 6. See the skills
 
-See every skill, so you know what know-how you can include.
+See the skills, so you know what know-how you can include. `synevyr skill list` lists every skill by category, the categories in alphabetical order and the skills you saved with no category last, under `none`. Add `--category` to see one category, or `--category none` for the ones with no category. Its case doesn't matter:
 
 ```console
-$ synevyr skill list
-NAME             DESCRIPTION
-Phishing triage  Works out whether an email is phishing, and what the team does next.
-Plain language   Writes so a busy reader gets the point on the first read.
-Source checking  Weighs how far to trust a source before citing it.
+$ synevyr skill list --category writing
+CATEGORY  NAME             DESCRIPTION
+Writing   How-to steps     Writes numbered steps a reader can follow without help.
+Writing   Plain language   Writes so a busy reader gets the point on the first read.
+Writing   Summary writing  Cuts long text to its point without changing what it says.
 ```
 
-This calls `skill.list`. Skills are listed by name.
+This calls `skill.list`, and the CLI picks out the category. Within a category, skills are listed by name. A category no skill is in says so:
+
+```console
+$ synevyr skill list --category Poetry
+No skills in the category Poetry. Run `synevyr skill list` to see every skill.
+```
 
 ### 7. Read one in full
 
@@ -91,6 +112,7 @@ Before you include a skill, read what it tells the model.
 $ synevyr skill show "Source checking"
 Name         Source checking
 Description  Weighs how far to trust a source before citing it.
+Category     Research
 
 Before you cite a source, check who wrote it, when, and why. Prefer the primary source, such as the study, the standard or the vendor's own advisory, over a story about it. Check the date, and say so when the answer may have changed since. Confirm a claim that matters in a second source that doesn't copy the first. Treat a page with no author, no date or a reason to sell you something as weak, and say so when it's all you found. When sources disagree, give each side with its source, and say which is stronger and why.
 ```
@@ -110,6 +132,7 @@ error: No skill is called Poetry. Run `synevyr skill list` to see every skill.
 $ synevyr playbook show Researcher
 Name            Researcher
 Description     Answers from sources it reads, and cites each one.
+Category        Research
 Skills          Source checking
 Tools           web.fetch, time.now, math.calculate
 Pre-authorized  web.fetch
@@ -125,7 +148,7 @@ When you ask with the Researcher, the model reads the playbook's instructions fi
 Say your team reads sign-in logs whenever it suspects a break-in. Save how you do it as a skill.
 
 ```console
-$ synevyr skill save --name "Log reading" --description "Reads sign-in logs for signs of a break-in." --text "Read the newest lines first. Look for many failed sign-ins from one address, a sign-in from a country the account has never used, and a new admin account. Quote each line you rely on, with its time."
+$ synevyr skill save --name "Log reading" --description "Reads sign-in logs for signs of a break-in." --category Defense --text "Read the newest lines first. Look for many failed sign-ins from one address, a sign-in from a country the account has never used, and a new admin account. Quote each line you rely on, with its time."
 Saved Log reading.
 ```
 
@@ -133,8 +156,9 @@ This calls `skill.save`. The flags:
 
 - `--name` and `--text` are required. The text is the know-how, written to the model: the steps to follow and what to check.
 - `--description` is one line on what it's for.
+- `--category` is the group it's listed under, such as `Defense` or one of your own. Leave it out and it's listed under `none`.
 
-Synevyr checks a skill before it saves it, and a refused save changes nothing. Blank know-how stops with `error: Log reading needs its know-how: what a model does when it uses the skill.` A name another skill has stops too, so saving never replaces a skill by accident:
+Synevyr checks a skill before it saves it, and a refused save changes nothing. A category with a line break or tab stops with `error: The category has a line break, tab or other hidden character. Use one line of text.` Blank know-how stops with `error: Log reading needs its know-how: what a model does when it uses the skill.` A name another skill has stops too, so saving never replaces a skill by accident:
 
 ```console
 $ synevyr skill save --name "Plain language" --text "Write."
@@ -168,7 +192,7 @@ To include a skill in a playbook you saved already, save the playbook again with
 Save it again with `--replaces` and the name it's saved under. Give every field each time, since the save replaces the whole skill:
 
 ```console
-$ synevyr skill save --replaces "Log reading" --name "Sign-in log reading" --description "Reads sign-in logs for signs of a break-in." --text "Read the newest lines first. Look for many failed sign-ins from one address, a sign-in from a country the account has never used, and a new admin account. Quote each line you rely on, with its time."
+$ synevyr skill save --replaces "Log reading" --name "Sign-in log reading" --description "Reads sign-in logs for signs of a break-in." --category Defense --text "Read the newest lines first. Look for many failed sign-ins from one address, a sign-in from a country the account has never used, and a new admin account. Quote each line you rely on, with its time."
 Saved Sign-in log reading.
 ```
 
@@ -197,12 +221,12 @@ This calls `skill.remove`. A starter you remove stays removed, even after Synevy
 
 ## From your own client
 
-Skills came in protocol 1.5. These are the methods, and the param `playbook.save` adds:
+Skills came in protocol 1.5, and `category` in 1.6. These are the methods, and the param `playbook.save` adds:
 
 | Method | Params | Answers with |
 | --- | --- | --- |
-| `skill.list` | none | `skills`: each with `name`, `description`, `text` and `updated_at` |
-| `skill.save` | `name`, `description` and `text`, plus `replaces` to edit a saved one | the skill as saved, with `updated_at` |
+| `skill.list` | none | `skills`: each with `name`, `description`, `category`, `text` and `updated_at` |
+| `skill.save` | `name`, `description`, `category` and `text`, plus `replaces` to edit a saved one | the skill as saved, with `updated_at` |
 | `skill.remove` | `name` | `null` |
 | `playbook.save` | `skills`: skill names, in the order the model reads them | the playbook as saved, with each skill once |
 
@@ -214,7 +238,9 @@ Each playbook in `playbook.list` carries its `skills` too. Each refusal names th
 | 1601 | `SKILL_EXISTS` | `skill.save` gives a name another skill holds, at `/name` |
 | 1602 | `SKILL_IN_USE` | `skill.remove` names one a playbook includes, at `/name`. The message names the playbooks |
 
-`skill.save` refuses anything else wrong with `INVALID_PARAMS` at the field, such as `/text` when it's blank, or `/description` when it runs over more than one line. `playbook.save` refuses a blank skill name the same way, at its place in `/skills/N`, with "Every skill the playbook includes needs a name."
+`category` came in protocol 1.6 and is optional on the wire, and a skill saved without one is uncategorized, so a client that edits a skill sends back the category it read.
+
+`skill.save` refuses anything else wrong with `INVALID_PARAMS` at the field, such as `/text` when it's blank, or `/description` or `/category` when it runs over more than one line. `playbook.save` refuses a blank skill name the same way, at its place in `/skills/N`, with "Every skill the playbook includes needs a name."
 
 ## What to try next
 
@@ -224,4 +250,4 @@ Each playbook in `playbook.list` carries its `skills` too. Each refusal names th
 
 ## Keywords
 
-tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, Plain language, Source checking, Phishing triage, Writer, Researcher, Blue team, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5
+tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, starter categories, category, categories, --category, uncategorized, skill list by category, Scope check, Severity rating, Finding write-up, Plain language, Source checking, Phishing triage, Writer, Researcher, Blue team, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category

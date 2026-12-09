@@ -34,11 +34,11 @@ const NAME_TAKEN_HINT: &str =
     "Choose another name with --name, or edit the saved one with --replaces <name>.";
 
 /// What to run for each refusal of routing, of a tool's grade, of a playbook, a skill, a
-/// memory or an integration, by its code. A code goes before the param the refusal names,
-/// since one code points at a param that different commands give in different ways, such as
-/// a playbook's name. The daemon says what to do in words that read right in the app too, so
-/// the command that does it is added here.
-const CODE_HINTS: [(ErrorCode, &str); 16] = [
+/// memory, an integration or a workspace file, by its code. A code goes before the param the
+/// refusal names, since one code points at a param that different commands give in different
+/// ways, such as a playbook's name. The daemon says what to do in words that read right in the
+/// app too, so the command that does it is added here.
+const CODE_HINTS: [(ErrorCode, &str); 17] = [
     (
         ErrorCode::NO_PROVIDER,
         "Run `synevyr provider catalog` to see the platforms, then \
@@ -81,6 +81,10 @@ const CODE_HINTS: [(ErrorCode, &str); 16] = [
         ErrorCode::INTEGRATION_IN_USE,
         "Run `synevyr playbook show <name>` for each one, then save it again with \
          `synevyr playbook save --replaces <name>`, leaving out this integration's tools.",
+    ),
+    (
+        ErrorCode::WORKSPACE_FILE_NOT_FOUND,
+        "Run `synevyr workspace files`, with the same --playbook, to see every file in it.",
     ),
 ];
 

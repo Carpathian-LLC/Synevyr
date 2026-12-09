@@ -1,0 +1,31 @@
+[package]
+name = "synevyr-sandbox"
+description = "Where Synevyr runs code a model wrote: WebAssembly under wasmtime, and the folders it may touch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+synevyr-protocol.workspace = true
+cap-std.workspace = true
+# Not called here: zip inflates through flate2, and flate2's default features pick its pure Rust
+# backend, the one the testkit already builds, so no C library or second inflater joins.
+flate2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+wasmtime-wasi-io.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+wasmtime = { workspace = true, features = ["wat"] }
+
+[lints]
+workspace = true

@@ -21,6 +21,7 @@ import {
   refusing,
   resetDaemon,
   save,
+  sectionsShown,
   settingsDaemon,
   settle,
   sidebarFooter,
@@ -35,10 +36,14 @@ import { Agents } from "./Agents";
 import { Approvals } from "./Approvals";
 import { Connections } from "./Connections";
 import { Home } from "./Home";
+import { Integrations } from "./Integrations";
+import { Memories } from "./Memories";
+import { Playbooks } from "./Playbooks";
 import { Providers } from "./Providers";
 import { RunView } from "./RunView";
 import { Runs } from "./Runs";
 import { Settings } from "./Settings";
+import { Skills } from "./Skills";
 import { WorkflowEditor } from "./WorkflowEditor";
 import { Workflows } from "./Workflows";
 
@@ -61,6 +66,17 @@ function decisions() {
   answer("decide_call", (args) => {
     sent.push(args);
     return toolCall({ status: "running" });
+  });
+  return sent;
+}
+
+const LET_IT_RUN = "Approve and Let It Run";
+
+function standingApprovals() {
+  const sent: unknown[] = [];
+  answer("approve_run", (args) => {
+    sent.push(args);
+    return fullRun({});
   });
   return sent;
 }
@@ -621,17 +637,67 @@ describe("Chat", () => {
     expect(callsTo("cancel")).toBe(1);
   });
 
-  it("chat_sending_with_the_button_keeps_focus_on_the_button", async () => {
+  it("chat_sending_with_the_button_hands_focus_to_stop", async () => {
     oneModel();
     replying();
     await openChat();
     fireEvent.input(screen.getByLabelText("Message"), { target: { value: "Hi" } });
-    const button = screen.getByRole("button", { name: "Send" });
-    button.focus();
-    fireEvent.click(button);
+    await pressFocused(screen.getByRole("button", { name: "Send" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Stop" }));
+  });
+
+  it("chat_stopping_with_the_button_hands_focus_back_to_send", async () => {
+    oneModel();
+    stopping(replying());
+    await openChat();
+    await send("Hi");
+    await pressFocused(screen.getByRole("button", { name: "Stop" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Send" }));
+  });
+
+  it("chat_message_box_names_no_model", async () => {
+    oneModel();
+    await openChat();
+    expect(screen.getByLabelText("Message").getAttribute("placeholder") ?? "").toBe("");
+  });
+
+  const working = () => conversation().queryByRole("status", { name: "Working" });
+
+  it("chat_model_with_nothing_written_yet_shows_it_is_working", async () => {
+    oneModel();
+    replying();
+    await openChat();
+    await send("Hi");
+    expect(working()).not.toBeNull();
+  });
+
+  it("chat_model_working_sign_gives_way_to_the_first_words", async () => {
+    oneModel();
+    const reply = replying();
+    await openChat();
+    await send("Hi");
+    reply.write("Once upon");
     await settle();
-    expect(document.activeElement).toBe(button);
-    expect(button.textContent).toBe("Stop");
+    expect(working()).toBeNull();
+    expect(conversation().queryByText("Once upon")).not.toBeNull();
+  });
+
+  it("chat_call_waiting_for_you_shows_no_working_sign", async () => {
+    await askingFirst();
+    await settle();
+    expect(working()).toBeNull();
+  });
+
+  it("chat_second_click_of_a_double_click_on_send_does_not_stop_the_reply", async () => {
+    oneModel();
+    replying();
+    await openChat();
+    fireEvent.input(screen.getByLabelText("Message"), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }), { detail: 1 });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 2 });
+    await settle();
+    expect(callsTo("cancel")).toBe(0);
   });
 
   it("chat_stopped_reply_keeps_what_the_model_wrote", async () => {
@@ -938,6 +1004,23 @@ describe("Chat", () => {
   });
 });
 
+describe("Empty lists", () => {
+  it.each([
+    ["integrations", () => <Integrations />, "Add Integration"],
+    ["skills", () => <Skills />, "New Skill"],
+    ["playbooks", () => <Playbooks />, "New Playbook"],
+    ["workflows", () => <Workflows />, "New Workflow"],
+    ["memories", () => <Memories />, "Write a Memory"],
+  ])("%s_with_none_yet_offers_its_add_button_once_in_the_header", async (_, shown, add) => {
+    for (const command of ["integrations", "skills", "workflows", "memories"]) {
+      answer(command, () => []);
+    }
+    render(shown);
+    await settle();
+    expect(screen.getAllByRole("button", { name: add })).toHaveLength(1);
+  });
+});
+
 describe("Connections", () => {
   it("connections_offers_no_try_a_model_tab", async () => {
     appDaemon();
@@ -1110,6 +1193,26 @@ describe("Playbooks", () => {
     expect(cardOf("Writer").queryByText("Any model")).not.toBeNull();
   });
 
+  it("playbooks_grouped_under_each_category_with_the_uncategorized_last", async () => {
+    await openPlaybooks([
+      playbook({ name: "Writer", category: "Writing" }),
+      playbook({ name: "Loose" }),
+      playbook({ name: "Researcher", category: "Research" }),
+      playbook({ name: "Editor", category: "writing" }),
+    ]);
+    expect(sectionsShown()).toEqual([
+      ["Research", "Researcher"],
+      ["Writing", "Writer", "Editor"],
+      ["No Category", "Loose"],
+    ]);
+  });
+
+  it("playbooks_none_in_a_category_list_without_a_section_heading", async () => {
+    await openPlaybooks([playbook({}), playbook({ name: "Loose" })]);
+    expect(sectionsShown()).toEqual([]);
+    expect(cardOf("Loose").queryByRole("button", { name: "Edit" })).not.toBeNull();
+  });
+
   it("playbooks_none_saved_says_no_playbooks_yet", async () => {
     await openPlaybooks([]);
     expect(screen.queryByRole("heading", { name: "No playbooks yet" })).not.toBeNull();
@@ -1154,6 +1257,7 @@ describe("Playbooks", () => {
     await openEditor([], null);
     type("Name", "Analyst");
     type("What it's for (optional)", "Works through numbers step by step.");
+    type("Category (optional)", "Data");
     type("Instructions", "Show your working.");
     fireEvent.click(offer("time.now"));
     fireEvent.click(offer("web.fetch"));
@@ -1164,6 +1268,7 @@ describe("Playbooks", () => {
       {
         name: "Analyst",
         description: "Works through numbers step by step.",
+        category: "Data",
         instructions: "Show your working.",
         skills: [],
         tools: ["time.now", "web.fetch"],
@@ -1187,6 +1292,7 @@ describe("Playbooks", () => {
       {
         name: "Editor",
         description: saved.description,
+        category: "",
         instructions: saved.instructions,
         skills: ["Plain style"],
         tools: ["web.fetch"],
@@ -1703,6 +1809,60 @@ describe("Home", () => {
     await settle();
     expect(screen.queryAllByText("0")).toHaveLength(0);
   });
+  it("home_waiting_and_running_runs_offer_stop_run_and_a_failed_one_does_not", async () => {
+    homeDaemon(() => [
+      fullRun({ id: 1 }),
+      { ...waitingRun(), id: 2 },
+      fullRun({ id: 3, status: "failed", error: "Out of credit.", finished_at: nowSeconds() }),
+    ]);
+    render(() => <Home />);
+    await settle();
+    expect(screen.getAllByRole("button", { name: "Stop Run" })).toHaveLength(2);
+  });
+
+  it("home_stop_run_stops_that_run_and_reloads_the_runs", async () => {
+    const stopped: unknown[] = [];
+    homeDaemon(() => [fullRun({ id: 4 })]);
+    answer("cancel_run", (args) => {
+      stopped.push(args["run"]);
+      return fullRun({ id: 4, status: "cancelled", finished_at: 5 });
+    });
+    render(() => <Home />);
+    await settle();
+    const listed = callsTo("runs");
+    await press("Stop Run");
+    expect([stopped, callsTo("runs")]).toEqual([[4], listed + 1]);
+  });
+
+  it("home_stop_run_failing_names_the_run_and_says_why", async () => {
+    homeDaemon(() => [fullRun({})]);
+    answer("cancel_run", () => {
+      throw { code: 0, message: "The run already finished." };
+    });
+    render(() => <Home />);
+    await settle();
+    await press("Stop Run");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't stop run 7. The run already finished.",
+    );
+  });
+
+  it("home_stop_failing_on_a_second_run_keeps_the_first_runs_notice", async () => {
+    homeDaemon(() => [fullRun({ id: 7 }), fullRun({ id: 8 })]);
+    answer("cancel_run", (args) => {
+      throw { code: 0, message: `Run ${String(args["run"])} is busy.` };
+    });
+    render(() => <Home />);
+    await settle();
+    for (const stop of screen.getAllByRole("button", { name: "Stop Run" })) {
+      fireEvent.click(stop);
+      await settle();
+    }
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+      "Couldn't stop run 7. Run 7 is busy.",
+      "Couldn't stop run 8. Run 8 is busy.",
+    ]);
+  });
 });
 
 describe("Agents", () => {
@@ -1760,6 +1920,124 @@ describe("Runs", () => {
     await settle();
     expect(screen.queryByText("No runs yet. Start one from Workflows.")).toBeNull();
     expect(screen.queryAllByText("0")).toHaveLength(0);
+  });
+
+  const stoppable = () => [
+    fullRun({ id: 1 }),
+    { ...waitingRun(), id: 2 },
+    fullRun({ id: 3, status: "succeeded", finished_at: 5 }),
+  ];
+
+  it("runs_running_and_waiting_runs_offer_stop_run_and_a_finished_one_does_not", async () => {
+    answer("runs", stoppable);
+    render(() => <Runs />);
+    await settle();
+    expect(screen.getAllByRole("button", { name: "Stop Run" })).toHaveLength(2);
+  });
+
+  it("runs_stop_run_stops_that_run_and_reloads_the_list", async () => {
+    const stopped: unknown[] = [];
+    answer("runs", () => [fullRun({ id: 2 }), fullRun({ status: "succeeded", finished_at: 5 })]);
+    answer("cancel_run", (args) => {
+      stopped.push(args["run"]);
+      return fullRun({ id: 2, status: "cancelled", finished_at: 5 });
+    });
+    render(() => <Runs />);
+    await settle();
+    const listed = callsTo("runs");
+    await press("Stop Run");
+    expect([stopped, callsTo("runs")]).toEqual([[2], listed + 1]);
+  });
+
+  it("runs_stop_run_failing_names_the_run_and_says_why", async () => {
+    answer("runs", () => [fullRun({})]);
+    answer("cancel_run", () => {
+      throw { code: 0, message: "The run already finished." };
+    });
+    render(() => <Runs />);
+    await settle();
+    await press("Stop Run");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't stop run 7. The run already finished.",
+    );
+  });
+
+  const failingToStop = () =>
+    answer("cancel_run", (args) => {
+      throw { code: 0, message: `Run ${String(args["run"])} is busy.` };
+    });
+
+  const alertsShown = () => screen.queryAllByRole("alert").map((alert) => alert.textContent);
+
+  it("runs_stop_failing_on_a_second_run_keeps_the_first_runs_notice", async () => {
+    answer("runs", () => [fullRun({ id: 7 }), fullRun({ id: 8 })]);
+    failingToStop();
+    render(() => <Runs />);
+    await settle();
+    for (const stop of screen.getAllByRole("button", { name: "Stop Run" })) {
+      fireEvent.click(stop);
+      await settle();
+    }
+    expect(alertsShown()).toEqual([
+      "Couldn't stop run 7. Run 7 is busy.",
+      "Couldn't stop run 8. Run 8 is busy.",
+    ]);
+  });
+
+  it("runs_stop_failing_again_on_the_same_run_shows_one_notice_for_it", async () => {
+    answer("runs", () => [fullRun({ id: 7 })]);
+    failingToStop();
+    render(() => <Runs />);
+    await settle();
+    await press("Stop Run");
+    await press("Stop Run");
+    expect(alertsShown()).toEqual(["Couldn't stop run 7. Run 7 is busy."]);
+  });
+
+  it("runs_stop_failing_keeps_keyboard_focus_on_stop_run_when_the_engine_drops_it", async () => {
+    answer("runs", () => [fullRun({})]);
+    answer("cancel_run", () => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      throw { code: 0, message: "The run already finished." };
+    });
+    render(() => <Runs />);
+    await settle();
+    const stop = screen.getByRole("button", { name: "Stop Run" });
+    await pressFocused(stop);
+    expect(document.activeElement).toBe(stop);
+  });
+
+  it("runs_stop_failure_clears_once_that_run_has_finished", async () => {
+    let finished = false;
+    answer("runs", () => [fullRun(finished ? { status: "failed", finished_at: 5 } : {})]);
+    answer("cancel_run", () => {
+      throw { code: 0, message: "The run already finished." };
+    });
+    render(() => <Runs />);
+    await settle();
+    await press("Stop Run");
+    finished = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("runs_stopping_a_run_hands_focus_to_the_next_stop_run", async () => {
+    const stopped = new Set<unknown>();
+    const listed = () =>
+      [fullRun({ id: 1 }), fullRun({ id: 2 })].map((run) =>
+        stopped.has(run.id) ? { ...run, status: "cancelled" as const, finished_at: 5 } : run,
+      );
+    answer("runs", listed);
+    answer("cancel_run", (args) => {
+      stopped.add(args["run"]);
+      return fullRun({ id: 1, status: "cancelled", finished_at: 5 });
+    });
+    render(() => <Runs />);
+    await settle();
+    const [first, second] = screen.getAllByRole("button", { name: "Stop Run" });
+    if (!first) throw new Error("No Stop Run button");
+    await pressFocused(first);
+    expect(document.activeElement).toBe(second);
   });
 
   it("runs_listing_fails_shows_the_daemons_message", async () => {
@@ -1861,6 +2139,17 @@ describe("Approvals", () => {
     fireEvent.click(callCard().getByRole("button", { name: "Approve" }));
     await settle();
     expect(sent).toEqual([{ call: "c-1-0-0", approve: true }]);
+  });
+
+  it("approvals_approve_and_let_it_run_approves_the_calls_run_standing", async () => {
+    const sent = standingApprovals();
+    answer("runs", () => [waitingOnACall()]);
+    answer("run", () => waitingOnACall());
+    render(() => <Approvals />);
+    await settle();
+    fireEvent.click(callCard().getByRole("button", { name: LET_IT_RUN }));
+    await settle();
+    expect(sent).toEqual([{ run: 7, approve: true, standing: true }]);
   });
 
   it("approvals_decision_that_failed_leaves_its_note_off_the_call_waiting_next", async () => {
@@ -2078,6 +2367,13 @@ describe("WorkflowEditor", () => {
     expect(screen.getByRole("alert").textContent).toBe("Review needs at least one step.");
   });
 
+  it("workflow_editor_save_refused_at_the_name_of_an_approval_step_marks_its_name", async () => {
+    await saveRefused("/steps/1/name", "Every step needs a name.", "Add an Approval");
+    expect(nameField(2).getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(nameField(2))).toBe("Every step needs a name.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each(["model", "instruction", "playbook"])(
     "workflow_editor_save_refused_at_%s_of_an_approval_step_shows_the_banner",
     async (key) => {
@@ -2086,6 +2382,71 @@ describe("WorkflowEditor", () => {
       expect(screen.getByRole("alert").textContent).toBe(message);
     },
   );
+
+  async function withAnApproval() {
+    answer("models", () => ({ models: [], unreachable: [] }));
+    render(() => <WorkflowEditor name={null} />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Add an Approval" }));
+  }
+
+  const WAITS_HERE = "The run waits here for your approval. Rejecting ends the run.";
+
+  const checkpoint = () => {
+    const card = screen.getByText(WAITS_HERE).closest("section");
+    if (!card) throw new Error("No approval checkpoint");
+    return within(card);
+  };
+
+  it("workflow_editor_steps_offer_no_model_or_approval_tabs", async () => {
+    await withAnApproval();
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  });
+
+  it("workflow_editor_approval_says_the_run_waits_there_and_can_move_or_go", async () => {
+    await withAnApproval();
+    for (const name of ["Move up", "Move down", "Remove step"]) {
+      expect(checkpoint().queryByRole("button", { name })).not.toBeNull();
+    }
+  });
+
+  it("workflow_editor_approval_shows_its_name_as_the_only_field", async () => {
+    await withAnApproval();
+    const fields = checkpoint().queryAllByRole<HTMLInputElement>("textbox");
+    expect(fields.map((field) => field.value)).toEqual(["Approve"]);
+    expect(checkpoint().getByLabelText("Name")).toBe(fields[0]);
+  });
+
+  it("workflow_editor_approval_saves_as_an_approval_step", async () => {
+    const sent = specsSent("save_workflow", savedWorkflow());
+    await withAnApproval();
+    await save();
+    expect((sent[0] as api.SaveWorkflow).steps[1]).toEqual({
+      name: "Approve",
+      kind: "approval",
+      model: null,
+      instruction: "",
+    });
+  });
+
+  it("workflow_editor_approval_named_saves_its_name", async () => {
+    const sent = specsSent("save_workflow", savedWorkflow());
+    await withAnApproval();
+    fireEvent.input(checkpoint().getByLabelText("Name"), { target: { value: "Legal sign-off" } });
+    await save();
+    expect((sent[0] as api.SaveWorkflow).steps[1]).toEqual(
+      expect.objectContaining({ name: "Legal sign-off", kind: "approval" }),
+    );
+  });
+
+  it("workflow_editor_step_goal_says_what_to_write", async () => {
+    answer("models", () => ({ models: [], unreachable: [] }));
+    render(() => <WorkflowEditor name={null} />);
+    await settle();
+    expect(noteOf(screen.getByLabelText("Goal"))).toBe(
+      "What this step should achieve. The model gets it with the step's input.",
+    );
+  });
 
   it("workflow_editor_typing_in_another_field_keeps_the_mark", async () => {
     await saveRefused("/name", "The workflow needs a name.");
@@ -2279,7 +2640,7 @@ describe("WorkflowEditor", () => {
   it("workflow_editor_step_playbook_survives_an_edit_and_save", async () => {
     const sent = await editStepOf("Writer");
     expect(whoDoesIt().value).toBe("Writer");
-    fireEvent.input(screen.getByLabelText("Instruction"), { target: { value: "Keep it short." } });
+    fireEvent.input(screen.getByLabelText("Goal"), { target: { value: "Keep it short." } });
     expect(await saveSteps(sent)).toEqual([
       [
         {
@@ -2314,14 +2675,6 @@ describe("WorkflowEditor", () => {
     const sent = await editStepOf("Writer");
     fireEvent.change(whoDoesIt(), { target: { value: "" } });
     expect(await saveSteps(sent)).toEqual([[expect.objectContaining({ playbook: null })]]);
-  });
-
-  it("workflow_editor_switching_a_step_to_approval_clears_its_playbook", async () => {
-    const sent = await editStepOf("Writer");
-    fireEvent.click(screen.getByRole("tab", { name: "Approval" }));
-    expect(await saveSteps(sent)).toEqual([
-      [{ name: "Draft", kind: "approval", model: null, instruction: "", playbook: null }],
-    ]);
   });
 
   it("workflow_editor_save_refused_for_a_step_playbook_marks_that_steps_picker", async () => {
@@ -2464,6 +2817,62 @@ describe("Workflows", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
     await settle();
     expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  const TURNS = "Turns per step";
+
+  async function starting(turns: string) {
+    const sent: unknown[] = [];
+    answer("workflows", () => []);
+    answer("run_workflow", (args) => {
+      sent.push(args);
+      return never();
+    });
+    render(() => <Workflows launch="Review" />);
+    await settle();
+    type("Input", "Contract");
+    type(TURNS, turns);
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await settle();
+    return sent;
+  }
+
+  it("launcher_turns_given_starts_a_run_with_that_many_turns_a_step", async () => {
+    const sent = await starting(" 8 ");
+    expect(sent).toEqual([{ workflow: "Review", input: "Contract", maxTurns: 8 }]);
+  });
+
+  it("launcher_turns_left_blank_starts_a_run_that_answers_each_step_once", async () => {
+    const sent = await starting("");
+    expect(sent).toEqual([{ workflow: "Review", input: "Contract", maxTurns: null }]);
+  });
+
+  it.each(["0", "65", "2.5", "eight"])(
+    "launcher_turns_of_%s_marks_the_turns_and_starts_nothing",
+    async (turns) => {
+      await starting(turns);
+      const field = screen.getByLabelText(TURNS);
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(noteOf(field)).toBe("Enter a whole number from 1 to 64, or leave it blank.");
+      expect(callsTo("run_workflow")).toBe(0);
+    },
+  );
+
+  const NO_TURNS = "A run takes 1 to 64 turns a step.";
+
+  it("launcher_start_refused_for_the_turns_marks_the_turns_with_the_reason", async () => {
+    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
+    const field = screen.getByLabelText(TURNS);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(field)).toBe(NO_TURNS);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("launcher_typing_in_the_marked_turns_clears_the_mark", async () => {
+    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
+    type(TURNS, "8");
+    expect(screen.getByLabelText(TURNS).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(NO_TURNS)).toBeNull();
   });
 
   it("workflows_live_refresh_keeps_the_run_button", async () => {
@@ -2812,6 +3221,21 @@ describe("RunView", () => {
     expect([failed, alerts()]).toEqual([["Couldn't stop the run. The run already finished."], []]);
   });
 
+  it("run_view_stopping_the_run_hands_focus_to_the_title", async () => {
+    let stopped = false;
+    const shown = () => (stopped ? fullRun({ status: "cancelled", finished_at: 5 }) : fullRun({}));
+    answer("run", shown);
+    answer("watch_run", shown);
+    answer("cancel_run", () => {
+      stopped = true;
+      return shown();
+    });
+    render(() => <RunView id={7} />);
+    await settle();
+    await pressFocused(screen.getByRole("button", { name: "Stop Run" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
   it("run_view_ticks_while_a_reload_is_on_its_way_leave_no_reload_queued_behind_it", async () => {
     let loaded: (run: api.Run) => void = () => undefined;
     answer("watch_run", () => waitingRun());
@@ -2889,6 +3313,175 @@ describe("RunView", () => {
     await settle();
     expect(document.querySelector(".step .output")).toBeNull();
   });
+
+  it("run_view_approve_and_let_it_run_approves_the_run_standing", async () => {
+    const sent = standingApprovals();
+    answer("watch_run", () => (callsTo("watch_run") === 1 ? waitingOnACall() : never()));
+    answer("run", () => fullRun({}));
+    render(() => <RunView id={7} />);
+    await settle();
+    fireEvent.click(callCard().getByRole("button", { name: LET_IT_RUN }));
+    await settle();
+    expect(sent).toEqual([{ run: 7, approve: true, standing: true }]);
+  });
+
+  it("run_view_approval_step_offers_no_approve_and_let_it_run", async () => {
+    answer("watch_run", waitingRun);
+    answer("run", waitingRun);
+    render(() => <RunView id={7} />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: LET_IT_RUN })).toBeNull();
+  });
+
+  const goalMet = (summary: string) =>
+    toolCall({
+      id: "c-7-0-1",
+      tool: "run.goal_met",
+      grade: "G0",
+      status: "done",
+      arguments: { summary },
+      result: "Goal reported met. Your work on it ends after this turn.",
+    });
+
+  async function reported(summary: string) {
+    answer("watch_run", () => fullRun({ steps: [step({ calls: [goalMet(summary)] })] }));
+    render(() => <RunView id={7} />);
+    await settle();
+  }
+
+  it("run_view_step_whose_model_reported_the_goal_met_shows_its_summary_not_a_call", async () => {
+    await reported("Gave the time in UTC.");
+    const report = screen.getByRole("group", { name: "The model reports the goal met" });
+    expect(within(report).queryByText("Gave the time in UTC.")).not.toBeNull();
+    expect(screen.queryByRole("group", { name: "run.goal_met" })).toBeNull();
+  });
+
+  it("run_view_goal_report_marks_a_hidden_character_in_the_summary", async () => {
+    await reported("Sent\u{202E}it");
+    const report = screen.getByRole("group", { name: "The model reports the goal met" });
+    expect(markedIn(report).marks).toEqual(["U+202E"]);
+  });
+
+  it("run_view_step_out_of_turns_says_why_it_stopped", async () => {
+    const why =
+      "The model didn't report the goal met in 8 turns, so the step stopped. Raise the turn limit, or split the goal into smaller steps.";
+    answer("watch_run", () =>
+      fullRun({
+        status: "failed",
+        finished_at: 5,
+        steps: [step({ status: "failed", error: why })],
+      }),
+    );
+    render(() => <RunView id={7} />);
+    await settle();
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([why]);
+  });
+});
+
+describe("RunView instructions", () => {
+  const INSTRUCTION = "Give the time in UTC.";
+  const FINISHED = "Run 7 has finished, so its model can't read an instruction.";
+
+  function steering() {
+    const steer = {
+      sent: [] as Record<string, unknown>[],
+      read: () => undefined as unknown,
+      refuse: (failure: api.Failure) => failure as unknown,
+    };
+    answer("steer_run", (args) => {
+      steer.sent.push(args);
+      return new Promise((resolve, reject) => {
+        steer.read = () => resolve(fullRun({}));
+        steer.refuse = reject;
+      });
+    });
+    return steer;
+  }
+
+  async function sending(run: api.Run) {
+    const steer = steering();
+    const watch: { send: (run: api.Run) => unknown } = { send: () => undefined };
+    answer("watch_run", (args) => {
+      const channel = args["onChange"] as { onmessage: (run: api.Run) => void };
+      watch.send = (next) => channel.onmessage(next);
+      return never();
+    });
+    render(() => <RunView id={7} />);
+    await settle();
+    watch.send(run);
+    type("Instruction", INSTRUCTION);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await settle();
+    return { steer, watch };
+  }
+
+  it("run_view_instruction_goes_to_the_run_and_waits_for_the_model_to_read_it", async () => {
+    const { steer } = await sending(fullRun({}));
+    expect(steer.sent).toEqual([
+      expect.objectContaining({ run: 7, instruction: INSTRUCTION, request: expect.any(String) }),
+    ]);
+    expect(screen.queryByText("Waiting for the model to read it.")).not.toBeNull();
+  });
+
+  it("run_view_instruction_to_a_run_waiting_on_you_goes_to_the_run", async () => {
+    const { steer } = await sending(waitingRun());
+    expect(steer.sent).toHaveLength(1);
+  });
+
+  it("run_view_instruction_read_empties_the_box_and_says_the_model_read_it", async () => {
+    const { steer } = await sending(fullRun({}));
+    steer.read();
+    await settle();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Instruction").value).toBe("");
+    expect(screen.queryByText("The model read your instruction.")).not.toBeNull();
+    expect(screen.queryByText("Waiting for the model to read it.")).toBeNull();
+  });
+
+  it("run_view_instruction_blank_refused_marks_the_instruction_with_the_reason", async () => {
+    const blank = "The instruction is blank. Say what the model should do next.";
+    const { steer } = await sending(fullRun({}));
+    steer.refuse({ code: -32602, message: blank, field: "/instruction" });
+    await settle();
+    const field = screen.getByLabelText("Instruction");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(field)).toBe(blank);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("run_view_instruction_to_a_run_that_finished_says_the_model_cant_read_it", async () => {
+    const { steer, watch } = await sending(fullRun({}));
+    watch.send(fullRun({ status: "succeeded", finished_at: 5, steps: [step({})] }));
+    steer.refuse({ code: 1204, message: FINISHED });
+    await settle();
+    expect(screen.queryByLabelText("Instruction")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(
+      `Couldn't send the instruction. ${FINISHED}`,
+    );
+  });
+
+  it("run_view_instruction_taken_back_says_the_model_never_read_it", async () => {
+    const cancelled: unknown[] = [];
+    answer("cancel", (args) => {
+      cancelled.push(args["request"]);
+      return null;
+    });
+    const { steer } = await sending(fullRun({}));
+    fireEvent.click(screen.getByRole("button", { name: "Take Back" }));
+    await settle();
+    expect(cancelled).toContain(steer.sent[0]?.["request"]);
+    steer.refuse({ code: 1002, message: "Cancelled." });
+    await settle();
+    expect(screen.queryByText("Taken back before the model read it.")).not.toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("run_view_finished_run_offers_no_instruction_box", async () => {
+    answer("watch_run", () => fullRun({ status: "succeeded", finished_at: 5 }));
+    render(() => <RunView id={7} />);
+    await settle();
+    expect(screen.queryByLabelText("Instruction")).toBeNull();
+  });
 });
 
 describe("Settings", () => {
@@ -2904,6 +3497,20 @@ describe("Settings", () => {
     render(() => <Settings />);
     await settle();
     fireEvent.click(loginSwitch());
+    await settle();
+    expect(asked).toEqual([true]);
+  });
+
+  it("settings_open_at_login_name_clicked_turns_it_on", async () => {
+    settingsDaemon(false);
+    const asked: unknown[] = [];
+    answer("set_opens_at_login", (args) => {
+      asked.push(args["open"]);
+      return null;
+    });
+    render(() => <Settings />);
+    await settle();
+    fireEvent.click(screen.getByText("Open at login"));
     await settle();
     expect(asked).toEqual([true]);
   });

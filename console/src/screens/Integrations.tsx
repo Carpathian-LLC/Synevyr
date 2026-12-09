@@ -33,12 +33,7 @@ export function Integrations() {
               <Card
                 icon="integrations"
                 title="No integrations yet"
-                detail="Connect a program on this machine or a server at an address, such as your tracker or your files."
-                actions={
-                  <Button kind="primary" onClick={add}>
-                    Add Integration
-                  </Button>
-                }
+                detail="Connect a program on this machine or a server at an address."
               />
             }
           >

@@ -18,6 +18,7 @@ use crate::engine::Engine;
 use crate::model_log::ModelLog;
 use crate::providers::Endpoint;
 use crate::secrets::{SecretStore, provider_account};
+use crate::session::Chats;
 use crate::state::{ProviderRow, StateError, Store};
 use crate::tools::{Gate, Registry};
 
@@ -39,6 +40,8 @@ pub struct Shared {
     pub tools: Registry,
     /// The tool calls waiting for a person's decision.
     pub gate: Gate,
+    /// The chats answering now, with the standing approvals a person gave each answer.
+    pub chats: Chats,
     /// Fires when the daemon starts stopping.
     pub stopping: CancellationToken,
     /// Work that outlives the request that started it, such as a run. The daemon waits for it

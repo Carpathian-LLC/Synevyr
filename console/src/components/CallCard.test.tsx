@@ -45,3 +45,65 @@ describe("CallCard", () => {
     expect(markedIn(screen.getByRole("alert")).marks).toEqual(["U+202E"]);
   });
 });
+
+describe("CallCard standing approval", () => {
+  const LET_IT_RUN = "Approve and Let It Run";
+
+  it("call_card_g2_call_waiting_in_a_run_says_what_approve_and_let_it_run_does", () => {
+    render(() => <CallCard call={toolCall({})} run={7} />);
+    expect(screen.queryByRole("button", { name: LET_IT_RUN })).not.toBeNull();
+    expect(screen.queryByText(/lets this run make up to 16 more calls of the tool/)).not.toBeNull();
+  });
+
+  it("call_card_approve_and_let_it_run_approves_the_run_standing_then_reloads", async () => {
+    const sent: unknown[] = [];
+    answer("approve_run", (args) => {
+      sent.push(args);
+      return null;
+    });
+    const decided = vi.fn();
+    render(() => <CallCard call={toolCall({})} run={7} onDecided={decided} />);
+    fireEvent.click(screen.getByRole("button", { name: LET_IT_RUN }));
+    await settle();
+    expect(sent).toEqual([{ run: 7, approve: true, standing: true }]);
+    expect(decided).toHaveBeenCalledOnce();
+  });
+
+  it("call_card_approve_and_let_it_run_refused_shows_the_daemons_reason", async () => {
+    answer("approve_run", () => {
+      throw { code: -32602, message: "G3 asks every time.", field: "/standing" };
+    });
+    render(() => <CallCard call={toolCall({})} run={7} />);
+    fireEvent.click(screen.getByRole("button", { name: LET_IT_RUN }));
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't approve web.fetch. G3 asks every time.",
+    );
+  });
+
+  it("call_card_g3_call_waiting_in_a_run_offers_only_approve_and_decline", () => {
+    render(() => <CallCard call={toolCall({ grade: "G3" })} run={7} />);
+    expect(screen.queryByRole("button", { name: LET_IT_RUN })).toBeNull();
+  });
+
+  it("call_card_call_waiting_outside_a_run_offers_only_approve_and_decline", () => {
+    render(() => <CallCard call={toolCall({})} />);
+    expect(screen.queryByRole("button", { name: LET_IT_RUN })).toBeNull();
+  });
+
+  it("call_card_call_run_on_a_standing_approval_says_so", () => {
+    const grant = { kind: "standing" as const, call: "c-1-0-0" };
+    render(() => <CallCard call={toolCall({ id: "c-1-0-1", status: "done", grant })} />);
+    expect(screen.queryByText("Ran without asking, on your standing approval.")).not.toBeNull();
+  });
+
+  it("call_card_call_a_playbook_pre_authorized_names_the_playbook_marked", () => {
+    const grant = { kind: "playbook" as const, playbook: "Wri\u{202E}ter" };
+    render(() => <CallCard call={toolCall({ status: "done", grant })} />);
+    const line = screen.getByText(/^Ran without asking, pre-authorized by the/);
+    expect(markedIn(line)).toEqual({
+      shown: "Ran without asking, pre-authorized by the WriU+202Eter playbook.",
+      marks: ["U+202E"],
+    });
+  });
+});

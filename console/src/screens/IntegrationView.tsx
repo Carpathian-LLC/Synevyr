@@ -10,6 +10,7 @@ import { Pill } from "../components/Pill";
 import { Revealed } from "../components/Revealed";
 import { Stages } from "../components/Stages";
 import { Tabs } from "../components/Stat";
+import { Swap } from "../components/Swap";
 import { KINDS, STAGES, lastFailure, stageAt } from "../integrations";
 import { useNav } from "../nav";
 import { revealedText } from "../text";
@@ -106,12 +107,14 @@ export function IntegrationView(props: { integration: api.Integration }) {
             title="Server"
             detail="Refresh connects to it again and takes the tools it offers now."
             actions={
-              <Button
-                kind={request() ? "secondary" : undefined}
-                onClick={() => (request() ? cancel() : void refresh())}
+              <Swap
+                when={request() !== undefined}
+                fallback={<Button onClick={() => void refresh()}>Refresh</Button>}
               >
-                {request() ? "Cancel" : "Refresh"}
-              </Button>
+                <Button kind="secondary" onClick={cancel}>
+                  Cancel
+                </Button>
+              </Swap>
             }
           >
             <IntegrationFacts integration={integration()} />

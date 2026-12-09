@@ -8,9 +8,11 @@ import { Decision } from "../components/Decision";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Revealed } from "../components/Revealed";
+import { SendInstruction } from "../components/SendInstruction";
 import { Progress } from "../components/Stat";
 import { RunStatusBadge, StepStatusBadge, StepStatusMark } from "../components/Status";
-import { LIVE_MS, every, useNav, useRecount } from "../nav";
+import { StopRun, stoppable } from "../components/StopRun";
+import { LIVE_MS, every, useNav } from "../nav";
 import { ago, elapsed, nowSeconds, plural, writtenSoFar } from "../text";
 
 export interface RunViewProps {
@@ -19,13 +21,11 @@ export interface RunViewProps {
 
 export function RunView(props: RunViewProps) {
   const go = useNav();
-  const recount = useRecount();
   const [run, setRun] = createSignal<api.Run>();
   const [loadFailed, setLoadFailed] = createSignal<string>();
   const [watchFailed, setWatchFailed] = createSignal<string>();
   const [stopFailed, setStopFailed] = createSignal<string>();
   const [now, setNow] = createSignal(nowSeconds());
-  const [stopping, setStopping] = createSignal(false);
   const [playbooks] = createResource(api.playbooks);
   const request = crypto.randomUUID();
   const id = untrack(() => props.id);
@@ -84,21 +84,10 @@ export function RunView(props: RunViewProps) {
     if (untrack(run)?.status === "waiting" || untrack(trouble) !== undefined) void refresh();
   });
 
-  const stop = async () => {
-    setStopping(true);
-    setStopFailed();
-    try {
-      await api.cancelRun(id);
-      recount();
-      await refresh();
-    } catch (error) {
-      setStopFailed(api.failureOf(error).message);
-    } finally {
-      setStopping(false);
-    }
+  const going = () => {
+    const current = run();
+    return current !== undefined && stoppable(current.status);
   };
-
-  const going = () => run()?.status === "running" || run()?.status === "waiting";
   const playbookModel = (step: api.RunStep) => {
     if (!step.playbook) return null;
     const listed = api.loaded(playbooks);
@@ -115,9 +104,7 @@ export function RunView(props: RunViewProps) {
             All Runs
           </Button>
           <Show when={going()}>
-            <Button kind="danger" icon="stop" disabled={stopping()} onClick={() => void stop()}>
-              Stop Run
-            </Button>
+            <StopRun id={id} onStopped={refresh} onFailed={(why) => setStopFailed(why)} />
           </Show>
         </>
       }
@@ -149,6 +136,7 @@ export function RunView(props: RunViewProps) {
               <Progress done={current().steps_done} total={current().steps_total} />
             </div>
             <Decision run={current()} onDecided={refresh} />
+            <SendInstruction run={id} going={going()} />
             <Show when={current().finished_at}>
               <Summary run={current()} />
             </Show>
@@ -163,6 +151,7 @@ export function RunView(props: RunViewProps) {
               <Index each={current().steps}>
                 {(step) => (
                   <StepView
+                    run={id}
                     step={step()}
                     playbookModel={playbookModel(step())}
                     now={now()}
@@ -211,6 +200,7 @@ function Summary(props: { run: api.Run }) {
 }
 
 interface StepViewProps {
+  run: number;
   step: api.RunStep;
   playbookModel: string | null | undefined;
   now: number;
@@ -263,7 +253,7 @@ function StepView(props: StepViewProps) {
           <Show when={props.step.error}>
             {(message) => <Notice kind="error">{message()}</Notice>}
           </Show>
-          <CallList calls={props.step.calls} onDecided={() => props.onDecided()} />
+          <CallList calls={props.step.calls} run={props.run} onDecided={() => props.onDecided()} />
           <Show when={showOutput()}>
             <pre class="output">
               <Show when={written()} fallback="Waiting for the model to write...">

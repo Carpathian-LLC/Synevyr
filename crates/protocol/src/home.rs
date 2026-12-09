@@ -33,6 +33,10 @@ const STATE: &str = "state.sqlite3";
 const MODEL_LOG: &str = "model-calls.jsonl";
 /// The daemon log's file name.
 const DAEMON_LOG: &str = "daemon.log";
+/// The folder holding every workspace models write and run code in.
+const WORKSPACES: &str = "workspaces";
+/// The folder holding the runtimes code runs on, unpacked.
+const RUNTIMES: &str = "runtimes";
 /// FNV-1a 64-bit parameters, published so an SDK in any language derives the same pipe name.
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -88,6 +92,20 @@ impl Home {
     #[must_use]
     pub fn daemon_log(&self) -> PathBuf {
         self.root.join(DAEMON_LOG)
+    }
+
+    /// The folder holding every workspace: one each playbook's models write and run code in,
+    /// and one shared by answers given with no playbook.
+    #[must_use]
+    pub fn workspaces(&self) -> PathBuf {
+        self.root.join(WORKSPACES)
+    }
+
+    /// The folder the daemon unpacks the runtimes code runs on into, such as Python's standard
+    /// library, each checked against its pin before it's unpacked.
+    #[must_use]
+    pub fn runtimes(&self) -> PathBuf {
+        self.root.join(RUNTIMES)
     }
 
     /// Where the daemon listens: a socket file on Unix, a named pipe on Windows. The pipe name

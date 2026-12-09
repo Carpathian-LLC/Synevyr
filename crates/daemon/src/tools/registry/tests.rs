@@ -87,12 +87,16 @@ fn specs_offer_every_tool_by_its_model_name_with_its_schema() {
     let specs = Registry::default().specs();
     let names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
     let expected = [
+        "code_run",
         "math_calculate",
         "memory_search",
         "memory_suggest",
         "runs_read_output",
         "time_now",
         "web_fetch",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
     ];
     assert_eq!(names, expected);
     assert!(specs.iter().all(|spec| spec.input_schema["type"] == "object"));
@@ -160,10 +164,43 @@ async fn run_of_memory_suggest_with_a_playbook_saves_it_for_that_playbook() {
     assert_eq!(saved.len(), 1);
 }
 
+#[tokio::test]
+async fn run_of_a_workspace_tool_works_in_the_answers_playbooks_workspace_or_the_general_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let registry = Registry::working_in(folder.path());
+    let store = Store::in_memory().unwrap();
+    let (write, read) =
+        (registry.find("workspace_write").unwrap(), registry.find("workspace_read").unwrap());
+    let note = |text: &str| json!({ "path": "note.txt", "text": text });
+    registry.run(&store, write.clone(), &note("general"), None).await.unwrap();
+    registry.run(&store, write, &note("writer"), Some("Writer")).await.unwrap();
+    let path = json!({ "path": "note.txt" });
+    let general = registry.run(&store, read.clone(), &path, None).await.unwrap();
+    let writer = registry.run(&store, read, &path, Some("Writer")).await.unwrap();
+    let text = |read: &str| serde_json::from_str::<Value>(read).unwrap()["text"].clone();
+    assert_eq!((text(&general), text(&writer)), (json!("general"), json!("writer")));
+}
+
+#[tokio::test]
+async fn run_of_code_run_runs_python_in_the_workspace_and_returns_what_it_printed() {
+    let folder = tempfile::tempdir().unwrap();
+    let registry = Registry::working_in(folder.path());
+    let store = Store::in_memory().unwrap();
+    let code = json!({ "code": "open('sum.txt', 'w').write(str(6 * 7)); print('wrote')" });
+    let ran = registry.run(&store, Tool::Builtin(Builtin::CodeRun), &code, None).await.unwrap();
+    let ran: Value = serde_json::from_str(&ran).unwrap();
+    assert_eq!((&ran["ending"], &ran["stdout"]), (&json!("exited"), &json!("wrote\n")), "{ran}");
+    let read = registry.find("workspace.read").unwrap();
+    let sum = registry.run(&store, read, &json!({ "path": "sum.txt" }), None).await.unwrap();
+    assert!(sum.contains("\"text\":\"42\""), "{sum}");
+}
+
 #[test]
 fn needs_playbook_is_true_for_the_memory_tools_alone() {
     let registry = Registry::default();
     assert!(registry.find("memory_search").unwrap().needs_playbook());
     assert!(registry.find("memory.suggest").unwrap().needs_playbook());
     assert!(!registry.find("time.now").unwrap().needs_playbook());
+    assert!(!registry.find("code.run").unwrap().needs_playbook());
+    assert!(!registry.find("workspace.write").unwrap().needs_playbook());
 }

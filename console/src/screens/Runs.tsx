@@ -6,6 +6,7 @@ import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Progress, Tabs } from "../components/Stat";
 import { RunStatusBadge } from "../components/Status";
+import { StopFailures, StopRun, createStopFailure, stoppable } from "../components/StopRun";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds } from "../text";
 
@@ -28,6 +29,7 @@ export function Runs() {
   every(LIVE_MS, () => void refetch());
 
   const all = () => api.loaded(runs) ?? [];
+  const stopFailure = createStopFailure(all);
   const shown = () => all().filter((run) => filter() === "all" || run.status === filter());
   const counted = (key: Filter) => {
     if (!api.loaded(runs)) return undefined;
@@ -37,6 +39,7 @@ export function Runs() {
 
   return (
     <Page title="Runs" lead="Every run on this machine, newest first, whoever started it.">
+      <StopFailures of={stopFailure} />
       <Tabs tabs={tabs()} current={filter()} onSelect={setFilter} />
       <Card>
         <Show
@@ -66,6 +69,13 @@ export function Runs() {
                         <Progress done={run.steps_done} total={run.steps_total} />
                       </Show>
                       <span>{ago(run.started_at, nowSeconds())}</span>
+                      <Show when={stoppable(run.status)}>
+                        <StopRun
+                          id={run.id}
+                          onStopped={() => refetch()}
+                          onFailed={stopFailure.onFailed(run.id)}
+                        />
+                      </Show>
                     </>
                   }
                 />

@@ -7,6 +7,7 @@ fn skill(name: &str) -> SkillSpec {
     SkillSpec {
         name: name.into(),
         description: format!("{name} things"),
+        category: "Testing".into(),
         text: format!("Know {name}."),
     }
 }
@@ -23,7 +24,10 @@ async fn included(store: &Store, playbook: &str) -> Vec<String> {
 async fn skills_of_a_new_store_are_the_starters_each_included_by_its_starter_playbook() {
     let store = Store::in_memory().unwrap();
     let skills = store.skills().await.unwrap();
-    assert_eq!(names(&skills), ["Phishing triage", "Plain language", "Source checking"]);
+    let listed = names(&skills);
+    assert!(listed.is_sorted(), "{listed:?}");
+    let first = ["Phishing triage", "Plain language", "Source checking"];
+    assert!(first.iter().all(|name| listed.contains(name)), "{listed:?}");
     assert!(skills.iter().all(|info| !info.skill.text.is_empty()));
     assert_eq!(included(&store, "Writer").await, ["Plain language"]);
     assert_eq!(included(&store, "Researcher").await, ["Source checking"]);
@@ -44,7 +48,9 @@ async fn migration_includes_a_starter_skill_only_where_its_playbook_is_still_sav
     drop(old);
     let store = Store::open(&path).unwrap();
     assert!(store.playbook("Writer").await.unwrap().is_none());
-    assert_eq!(names(&store.skills().await.unwrap()).len(), 3);
+    let skills = store.skills().await.unwrap();
+    let first = ["Phishing triage", "Plain language", "Source checking"];
+    assert!(first.iter().all(|name| names(&skills).contains(name)));
     assert_eq!(included(&store, "Researcher").await, ["Source checking"]);
 }
 
@@ -68,7 +74,8 @@ async fn save_skill_over_renaming_moves_every_playbook_that_includes_it() {
     assert_eq!(renamed.await.unwrap().unwrap().skill, skill("Clear writing"));
     assert_eq!(included(&store, "Writer").await, ["Clear writing"]);
     let skills = store.skills().await.unwrap();
-    assert_eq!(names(&skills), ["Clear writing", "Phishing triage", "Source checking"]);
+    assert!(names(&skills).contains(&"Clear writing"));
+    assert!(!names(&skills).contains(&"Plain language"));
 }
 
 #[tokio::test]
@@ -87,10 +94,14 @@ async fn remove_skill_a_playbook_includes_is_in_use_and_names_the_playbooks() {
     let mut researcher = store.playbook("Researcher").await.unwrap().unwrap().playbook;
     researcher.skills.push("Plain language".into());
     store.save_playbook(researcher, Some("Researcher")).await.unwrap();
-    let in_use = store.remove_skill("Plain language").await.unwrap();
-    assert_eq!(in_use, Removal::InUse(vec!["Researcher".into(), "Writer".into()]));
-    store.remove_playbook("Writer").await.unwrap();
-    store.remove_playbook("Researcher").await.unwrap();
+    let Removal::InUse(users) = store.remove_skill("Plain language").await.unwrap() else {
+        panic!("a skill two playbooks include was removed");
+    };
+    assert!(users.is_sorted(), "{users:?}");
+    assert!(users.contains(&"Researcher".to_owned()) && users.contains(&"Writer".to_owned()));
+    for user in &users {
+        store.remove_playbook(user).await.unwrap();
+    }
     assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::Removed);
     assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::NotFound);
 }

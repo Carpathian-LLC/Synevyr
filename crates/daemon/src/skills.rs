@@ -101,10 +101,11 @@ fn checked(skill: &SkillSpec) -> Result<SkillSpec, RpcError> {
     let name = crate::workflows::named(&skill.name, "The skill")
         .map_err(|why| RpcError::invalid_field("/name", why))?;
     let description = crate::playbooks::described(&skill.description)?;
+    let category = crate::playbooks::categorized(&skill.category)?;
     let text = skill.text.trim().to_owned();
     if text.is_empty() {
         let why = format!("{name} needs its know-how: what a model does when it uses the skill.");
         return Err(RpcError::invalid_field("/text", why));
     }
-    Ok(SkillSpec { name, description, text })
+    Ok(SkillSpec { name, description, category, text })
 }

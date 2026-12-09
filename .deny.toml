@@ -44,6 +44,9 @@ wildcards = "deny"
 allow-wildcard-paths = true
 skip = [
     { crate = "syn@2.0.119", reason = "macro crates that haven't moved to syn 3 still build on syn 2: Tauri's own macros and its Windows, Linux and Android bindings, zbus on Linux (under the keychain and the single-instance plugin), plus tracing-attributes; the rest of the tree is on syn 3" },
+    { crate = "io-lifetimes@2.0.4", reason = "cap-primitives 4.0.3, under the sandbox's cap-std and wasmtime-wasi, is on io-lifetimes 3 while its fs-set-times 0.20 is still on 2" },
+    { crate = "wast@35.0.2", reason = "wasmtime-wasi's preview 1 bindings are generated at build time by wiggle, whose witx parser reads with wast 35; the sandbox's tests write modules as text through wasmtime's wat feature, on wast 264" },
+    { crate = "wasm-encoder@0.263.0", reason = "wasmtime-environ 51.0.1 pins wasm-encoder 0.263 while the wat the sandbox's tests use is on 0.264; the shipped binaries hold only 0.263" },
 ]
 # The desktop app's window toolkit pins its own versions of crates the rest of the workspace
 # also uses, per platform (GTK on Linux, JNI on Android). Duplicates inside it cost build time

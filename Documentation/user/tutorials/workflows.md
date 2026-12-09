@@ -10,6 +10,7 @@ covers:
   - run.changed
   - run.approve
   - run.cancel
+  - run.steer
 ---
 
 # Workflows
@@ -24,11 +25,11 @@ You need the Synevyr app open with at least one provider connected. [The Synevyr
 
 Open **Workflows** and select **New Workflow**. Give it a name, such as `Contract review`, and a line on what it's for.
 
-Each step is either a **Model** step or an **Approval**:
+A new workflow starts with one model step. **Add a Model Step** and **Add an Approval**, under the steps, add one at the end:
 
-- A model step sends its input to a model. The **Instruction** goes first, as the model's instructions, then the input. Pick a model, or leave **The only model connected** when you have just one.
-- **Who does it** gives a model step a playbook, a role such as Writer or Researcher with its own instructions and tools. The model reads the playbook's instructions first, then the step's, and it's offered only the playbook's tools. It starts at No playbook. When the playbook sets a model, **Model** offers it first, as `The playbook's model` and its name, and a model you pick wins over it. A step's saved model that isn't connected right now stays chosen under its own name, so saving the workflow keeps it. [Playbooks](playbooks.md) shows how to make your own.
-- An approval stops the run until you look at what the steps above produced and approve or reject it. Switch a model step to **Approval** and its model, instruction and playbook are cleared, since you do that step yourself.
+- A model step sends its input to a model. Its **Goal** says what the step should achieve, such as "Pull out every date, amount and party." The model gets the goal first, as its instructions, then the input. Pick a model, or leave **The only model connected** when you have just one.
+- **Who does it** gives a model step a playbook, a role such as Writer or Researcher with its own instructions and tools. The model reads the playbook's instructions first, then the step's goal, and it's offered only the playbook's tools. It starts at No playbook. When the playbook sets a model, **Model** offers it first, as `The playbook's model` and its name, and a model you pick wins over it. A step's saved model that isn't connected right now stays chosen under its own name, so saving the workflow keeps it. [Playbooks](playbooks.md) shows how to make your own.
+- An approval is a checkpoint: a slim card with a dashed border that reads "The run waits here for your approval. Rejecting ends the run." The run stops there until you look at what the steps above produced and approve or reject it. It has no model, goal or playbook, since you do that step yourself. An approval you add starts named Approve. Change its **Name** to say what you're checking, such as Check the summary, and **Approvals** and the run's page show that name while the run waits there. A blank name stops the save, with the reason in red under **Name**. A step stays the kind you added, so to turn a model step into an approval, remove it and add an approval in its place.
 
 Steps run top to bottom, and each one works on what the step above produced. Use the arrows, **Move up** and **Move down**, to reorder them. Keyboard focus stays on the arrow you pressed as its step moves, so pressing Enter again moves the step one more place. A double click on an arrow moves the step one place, since the step moves out from under the pointer before the second click. Once the step reaches the top or the bottom, focus moves to the other arrow. To take a step out, select **Remove step**, the bin beside the arrows. A double click takes out that one step, never the one that moves up into its place. From the keyboard, focus then moves to **Remove step** on the step after it, or on the step above when you took out the last, and to the page's heading when no step is left. For example:
 
@@ -53,6 +54,18 @@ Select **Run** on the workflow, paste what the first step should work on, and se
 
 Leave the input blank and nothing starts: **The run needs an input for the first step to work on.** shows in red under **Input**, and goes away as you type.
 
+### Let each step keep working until its goal is met
+
+By default each model step answers once: the model reads its goal and the input, writes, and the run moves on. To let a step keep going until the goal is met, set **Turns per step** before you select **Start Run**. A turn is one reply from the model, so a limit of 10 lets a step search, read, and write over up to ten replies. That sends `max_turns` with `workflow.run`. Leave it blank and each step answers once, as before.
+
+With a turn limit, each model step is offered one more tool, `run_goal_met`. The model calls it with a short summary once it judges the goal met, and the step ends there. A reply that calls no tool goes back to the model with a reminder to keep going. Each tool call still asks you first when its grade says so.
+
+In place of that call's card, the step shows a box headed **The model reports the goal met** with the model's summary under it, hidden characters marked. That's the model's own report, not a check. Synevyr records it and moves on, and the report never lets the run do more than it could before. Read the step's output before you rely on it.
+
+If the model uses up its turns without reporting the goal met, the step fails with **The model didn't report the goal met in 10 turns, so the step stopped. Raise the turn limit, or split the goal into smaller steps.** and the run stops there. A model that can't call tools can't report a goal met either, so a run with a turn limit on one fails at that step and says to pick a model that can, or to run without a turn limit.
+
+Enter anything but a whole number from 1 to 64 and nothing starts: **Enter a whole number from 1 to 64, or leave it blank.** shows in red under **Turns per step**, and goes away as you type. An agent that sends `max_turns` outside that range gets **A run takes 1 to 64 turns a step.** from Synevyr itself.
+
 The run page fills in as it goes. It uses `run.watch`, which sends a `run.changed` update every time a step starts, writes, or finishes. You'll see each step's status, the playbook it works in, such as **Researcher playbook**, which model answered, or the one it'll ask while it hasn't started, how long it took, its output as the model writes it, and a card for each tool call the step made. A step waiting on a tool call keeps what the model wrote before the call in view under the card, so you can read what it set out to do before you decide. The bar at the top counts steps done.
 
 A model can write characters that don't show on screen, such as one that flips the text after it to read right to left, so what you read isn't what the next step gets. The run page shows each one as a small marked code in the place it sits, such as `U+202E`, in a step's output and in the finished run's summary, and keeps the model's line breaks as it wrote them, Windows line endings included, which show as plain line breaks. The **Input** card marks them the same way in what the run started from, since a connected agent can start a run with text you never typed. A running step reads **Waiting for the model to write...** until there's output to show. A Windows line ending can arrive split across two pieces, so a carriage return at the very end waits for the next piece before it shows, and a step whose output so far is only that still reads **Waiting for the model to write...**.
@@ -73,18 +86,46 @@ A model step waiting on a tool call is different: it keeps waiting when Synevyr 
 
 Only add approvals where they matter, such as before anything leaves your machine. A run that stops for every small step teaches you to approve without reading.
 
-## 4. Stop a run
+## 4. Approve once and let it run
 
-Select **Stop Run** on a run that's working or waiting. That calls `run.cancel`, which stops the step in progress and hangs up on the provider, so the model stops writing too. The steps it never reached are marked **Skipped**. When the run was waiting on you, the **Approvals** count goes down as soon as it stops. If the stop doesn't go through, **Couldn't stop the run.** shows with the reason in a notice of its own, so a **Couldn't reload the run.** notice above it stays in view too. Select **Stop Run** again to try once more. The notice goes away when you do, or once the run finishes, such as when it ended on its own just as you selected **Stop Run**. While the run still goes, it stays through a reload.
+A step that works over several turns may call the same tool many times, such as fetching one page after another. On a waiting call's card, select **Approve and Let It Run** instead of **Approve**. The button sits between **Approve** and **Decline** on the run's page and on **Approvals**, and the card's hint says what it does. That calls `run.approve` with `standing` set: the call runs, and the run's later calls of the same tool go ahead without asking, up to 16 of them. Each of those cards reads **Ran without asking, on your standing approval.** If Synevyr refuses, the card says why, such as **Couldn't approve web.fetch.** followed by the reason, and the call keeps waiting.
 
-## 5. Delete a workflow
+Some calls still ask:
+
+- A tool at G3 asks every time, so its card has no **Approve and Let It Run**. An integration's tools start at G3. Raise a tool to G3 while the run goes, and its calls ask again from the model's next turn.
+- A call of another tool asks the first time, as any call would.
+- After 16 calls of the tool, the next one asks again. Approve it the same way for 16 more.
+- An approval step always asks.
+
+A standing approval lasts only for this run. It's gone when the run ends, or when Synevyr quits while the run waits, so a run picked up after Synevyr opens again asks you again. To stop a tool from asking at all, lower its grade below G2 where its floor allows, as [Tools models call](tools.md) shows.
+
+## 5. Send an instruction while it runs
+
+You can tell a running step something new without stopping it, such as "Check the second file too." While a run is working or waiting on you, its page has a **Send an Instruction** card. Type in **Instruction** and select **Send**, or press Enter; Shift and Enter adds a new line. That calls `run.steer`. **Send** turns into **Take Back**, and **Waiting for the model to read it.** shows beside it until the model reads your instruction as its next turn starts. Then the box empties and the line reads **The model read your instruction.**
+
+- While the run waits on you, your instruction waits too, and the model reads it once the run goes on.
+- When the step has no turn limit and its model has already answered, the model takes one more turn to read your instruction.
+- Select **Take Back** to withdraw it before the model reads it, and the line reads **Taken back before the model read it.** If the model read it first, it stays read.
+- If the run ends before the model reads it, such as when you stop the run, the card goes away and **Couldn't send the instruction. Run 7 has finished, so its model can't read an instruction.** shows in its place. The model never sees it.
+- A blank instruction isn't sent: **The instruction is blank. Say what the model should do next.** shows in red under **Instruction**, and goes away as you type.
+- Leaving the run's page doesn't take an instruction back. It still goes to the model.
+
+An instruction the model has read stays part of the step, so a run picked up after Synevyr opens again still has it. One the model hasn't read yet when Synevyr quits is lost, so send it again.
+
+## 6. Stop a run
+
+Select **Stop Run** on a run that's working or waiting. It's at the top of the run's own page, beside each run still going on **Runs**, and beside each run under **Running Now** and each run waiting under **Needs you** on **Home**. That calls `run.cancel`, which stops the step in progress wherever it is: it hangs up on the provider, so the model stops writing, and it stops a tool that's running, so the call's card reads **Stopped**. The steps it never reached are marked **Skipped**. When the run was waiting on you, the **Approvals** count goes down as soon as it stops. From the keyboard, focus then moves to **Stop Run** on the next run still going, or on the one above when you stopped the last, and to the page's heading when none is left.
+
+If the stop doesn't go through, **Couldn't stop the run.** shows with the reason in a notice of its own, so a **Couldn't reload the run.** notice above it stays in view too. On **Runs** and **Home** the notice names the run, such as **Couldn't stop run 7.**, and each run that couldn't stop keeps a notice of its own, so a second failure never hides the first. Select **Stop Run** again to try once more. From the keyboard, focus stays on **Stop Run** after a failure, so Enter tries again. The notice goes away when you do, or once the run finishes, such as when it ended on its own just as you selected **Stop Run**. While the run still goes, it stays through a reload.
+
+## 7. Delete a workflow
 
 Open the workflow and select **Delete**, then **Delete Workflow**. That calls `workflow.remove`. Its past runs stay in **Runs**. **Cancel** takes the place where **Delete** was, at the right edge of the card, with **Delete Workflow** to its left, so a second click where you first clicked cancels instead of deleting, while a double click on **Delete** leaves both open. A double click on **Delete Workflow** deletes it once: the second click does nothing, whether it lands while the delete goes through or on **Workflows** once that page has opened. From the keyboard, focus moves to **Cancel** when **Delete Workflow** appears, and back to **Delete** if you cancel, as it does on every page with a **Delete** card.
 
 ## What's next
 
-**Agents** lists every controller that has started a run, from this app to your own agents. An agent connects to the same local socket, starts runs with `workflow.run`, and follows them with `run.watch`, so it never has to poll.
+**Agents** lists every controller that has started a run, from this app to your own agents. An agent connects to the same local socket, starts runs with `workflow.run`, follows them with `run.watch`, so it never has to poll, and sends a running run instructions with `run.steer`.
 
 ## Keywords
 
-workflows, workflow, steps, model step, Who does it, step playbook, playbook, role, approval, approve, reject, approval after quitting, quit, run, runs, run history, stop a run, cancel, controller, agents, human in the loop, tool call, tool call card, decline a tool call, save error, field turns red, needs a name, name already saved, rename a workflow, hidden character, hidden characters in step output, hidden characters in the run input, Input card, run input, U+202E, Windows line endings, couldn't reload the run, couldn't load the run, couldn't stop the run, stop notice clears when the run finishes, reload retry, reloads never stack, live update wins over a slow reload, Synevyr restarts, Cancel in place, double click, double click on Approve, Remove step, Waiting for the model to write, description one line, couldn't be found, model not connected, waiting step output, step playbook on the run page, tool call waiting after quitting, same model after a restart, provider removed while waiting, Move up, Move down, reorder steps, keyboard focus, Cancel focus, Delete Workflow, double click on Delete Workflow, double click on Delete, Approvals count, stop a waiting run, workflow.save, workflow.run, run.watch, run.approve
+workflows, workflow, steps, model step, Who does it, step playbook, playbook, role, approval, approve, reject, approval after quitting, quit, run, runs, run history, stop a run, cancel, controller, agents, human in the loop, tool call, tool call card, decline a tool call, save error, field turns red, needs a name, name already saved, rename a workflow, hidden character, hidden characters in step output, hidden characters in the run input, Input card, run input, U+202E, Windows line endings, couldn't reload the run, couldn't load the run, couldn't stop the run, stop notice clears when the run finishes, reload retry, reloads never stack, live update wins over a slow reload, Synevyr restarts, Cancel in place, double click, double click on Approve, Remove step, Waiting for the model to write, description one line, couldn't be found, model not connected, waiting step output, step playbook on the run page, tool call waiting after quitting, same model after a restart, provider removed while waiting, Move up, Move down, reorder steps, keyboard focus, Cancel focus, Delete Workflow, double click on Delete Workflow, double click on Delete, Approvals count, stop a waiting run, Goal, step goal, what this step should achieve, Add a Model Step, Add an Approval, approval checkpoint, Stop Run on Runs, Stop Run on Home, couldn't stop run, focus after Stop Run, workflow.save, workflow.run, run.watch, run.approve, run.steer, goal met, run_goal_met, turns per step, turn limit, max_turns, keep working until the goal is met, didn't report the goal met, approve and let it run, standing approval, run on its own, ran on your standing approval, send an instruction, steer a run, instruction while it runs, stop a running tool, Send an Instruction, Take Back, taken back, the model read your instruction, couldn't send the instruction, The model reports the goal met, goal summary, Ran without asking, approval name, name an approval

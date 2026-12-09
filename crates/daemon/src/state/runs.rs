@@ -1,19 +1,20 @@
 //! The record of every run: where it stands, and what each step did with which model.
 
+mod rows;
 #[cfg(test)]
 mod tests;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, params};
 use synevyr_protocol::methods::{
     RunInfo, RunStatus, RunStepInfo, RunSummary, StepSpec, StepStatus, WorkflowInfo,
 };
 
-use super::columns::{
-    key, kind_of, kind_text, now, position_of, run_of, run_text, step_of_text, step_text, unsigned,
-};
+use super::columns::{key, kind_text, now, position_of, run_text, step_text, unsigned};
 use super::tools::{calls_of_run, stop_calls};
 use super::workflows::{spec_row, workflow_info};
 use super::{StateError, Store};
+pub(super) use rows::{SUMMARY, summary_row};
+use rows::{step_of, summary_of};
 
 /// How many of the newest runs `run.list` returns. Every run waiting for approval comes too,
 /// however old, so none drops out of sight.
@@ -50,20 +51,17 @@ pub struct RunPlan {
     pub from: usize,
     /// That step's input.
     pub input: String,
+    /// How many turns each model step may take toward its goal, or `None` to answer each step
+    /// once.
+    pub max_turns: Option<u32>,
 }
-
-/// Selects a run's summary; callers add the WHERE clause.
-pub(super) const SUMMARY: &str =
-    "SELECT id, workflow, controller, status, error, started_at, finished_at,
-        (SELECT COUNT(*) FROM run_steps s WHERE s.run = runs.id AND s.status = 'done'),
-        (SELECT COUNT(*) FROM run_steps s WHERE s.run = runs.id)
-    FROM runs";
 
 impl Store {
     /// Records a new run of the workflow saved as `workflow`, with every step pending, and
     /// returns the run and its steps. Reads the workflow in the same transaction, so a rename
     /// or a removal since the caller last read it can't start a run of steps no workflow holds.
-    /// Returns `None` when no workflow has that name.
+    /// Returns `None` when no workflow has that name. `max_turns` is how many turns each model
+    /// step may take toward its goal, or `None` to answer each step once.
     ///
     /// # Errors
     ///
@@ -73,6 +71,7 @@ impl Store {
         workflow: &str,
         controller: &str,
         input: &str,
+        max_turns: Option<u32>,
     ) -> Result<Option<(RunSummary, Vec<StepSpec>)>, StateError> {
         let (workflow, controller, input) =
             (workflow.to_owned(), controller.to_owned(), input.to_owned());
@@ -81,7 +80,7 @@ impl Store {
             let Some(workflow) = workflow_info(&transaction, &workflow)? else {
                 return Ok(None);
             };
-            let summary = insert_run(&transaction, &workflow, &controller, &input)?;
+            let summary = insert_run(&transaction, &workflow, &controller, &input, max_turns)?;
             transaction.commit()?;
             Ok(Some((summary, workflow.steps)))
         })
@@ -250,21 +249,24 @@ impl Store {
     /// Fails when the store can't be read.
     pub async fn waiting_runs(&self) -> Result<Vec<RunPlan>, StateError> {
         self.run(|connection| {
-            let waiting: Vec<(i64, String, i64, String)> = connection
+            let waiting: Vec<(i64, String, i64, String, Option<u32>)> = connection
                 .prepare(
                     "SELECT r.id, r.controller, s.position, COALESCE((SELECT b.output
-                     FROM run_steps b WHERE b.run = r.id AND b.position = s.position - 1), r.input)
+                     FROM run_steps b WHERE b.run = r.id AND b.position = s.position - 1), r.input),
+                     r.max_turns
                      FROM runs r JOIN run_steps s ON s.run = r.id AND s.status = 'waiting'
                      WHERE r.status = 'waiting' ORDER BY r.id",
                 )?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                .query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                })?
                 .collect::<Result<_, _>>()?;
             waiting
                 .into_iter()
-                .map(|(id, controller, from, input)| {
+                .map(|(id, controller, from, input, max_turns)| {
                     let steps = specs_of(connection, id)?;
                     let from = position_of(from);
-                    Ok(RunPlan { id: unsigned(id), controller, steps, from, input })
+                    Ok(RunPlan { id: unsigned(id), controller, steps, from, input, max_turns })
                 })
                 .collect()
         })
@@ -324,11 +326,12 @@ fn insert_run(
     workflow: &WorkflowInfo,
     controller: &str,
     input: &str,
+    max_turns: Option<u32>,
 ) -> Result<RunSummary, rusqlite::Error> {
     connection.execute(
-        "INSERT INTO runs (workflow, controller, input, status, started_at)
-         VALUES (?1, ?2, ?3, 'running', ?4)",
-        params![workflow.name, controller, input, now()],
+        "INSERT INTO runs (workflow, controller, input, status, started_at, max_turns)
+         VALUES (?1, ?2, ?3, 'running', ?4, ?5)",
+        params![workflow.name, controller, input, now(), max_turns],
     )?;
     let id = connection.last_insert_rowid();
     for (position, step) in (0_i64..).zip(&workflow.steps) {
@@ -359,39 +362,4 @@ fn specs_of(connection: &Connection, id: i64) -> Result<Vec<StepSpec>, rusqlite:
         )?
         .query_map([id], spec_row)?
         .collect()
-}
-
-fn summary_of(connection: &Connection, id: i64) -> Result<Option<RunSummary>, rusqlite::Error> {
-    connection.query_row(&format!("{SUMMARY} WHERE id = ?1"), [id], summary_row).optional()
-}
-
-pub(super) fn summary_row(row: &Row<'_>) -> Result<RunSummary, rusqlite::Error> {
-    Ok(RunSummary {
-        id: unsigned(row.get(0)?),
-        workflow: row.get(1)?,
-        controller: row.get(2)?,
-        status: run_of(&row.get::<_, String>(3)?),
-        error: row.get(4)?,
-        started_at: unsigned(row.get(5)?),
-        finished_at: row.get::<_, Option<i64>>(6)?.map(unsigned),
-        steps_done: u32::try_from(row.get::<_, i64>(7)?).unwrap_or(u32::MAX),
-        steps_total: u32::try_from(row.get::<_, i64>(8)?).unwrap_or(u32::MAX),
-    })
-}
-
-fn step_of(row: &Row<'_>) -> Result<RunStepInfo, rusqlite::Error> {
-    Ok(RunStepInfo {
-        name: row.get(0)?,
-        kind: kind_of(&row.get::<_, String>(1)?),
-        requested_model: row.get(2)?,
-        status: step_of_text(&row.get::<_, String>(3)?),
-        provider: row.get(4)?,
-        model: row.get(5)?,
-        output: row.get(6)?,
-        error: row.get(7)?,
-        started_at: row.get::<_, Option<i64>>(8)?.map(unsigned),
-        finished_at: row.get::<_, Option<i64>>(9)?.map(unsigned),
-        calls: Vec::new(),
-        playbook: row.get(10)?,
-    })
 }

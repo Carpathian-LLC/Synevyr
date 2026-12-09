@@ -10,6 +10,7 @@ export function playbook(change: Partial<api.Playbook> = {}): api.Playbook {
   return {
     name: "Writer",
     description: "Turns notes into clear drafts.",
+    category: "",
     instructions: "Write plainly. Keep every fact the notes give.",
     skills: [],
     tools: [],
@@ -24,6 +25,7 @@ export function skill(change: Partial<api.Skill> = {}): api.Skill {
   return {
     name: "Plain language",
     description: "Writes so a busy reader gets the point on the first read.",
+    category: "",
     text: "Lead with the point. Keep sentences short.",
     updated_at: 0,
     ...change,
@@ -41,13 +43,6 @@ export function markedIn(element: Element | null) {
 
 export const press = async (name: string) => {
   fireEvent.click(screen.getByRole("button", { name }));
-  await settle();
-};
-
-export const pressFirst = async (name: string) => {
-  const button = screen.getAllByRole("button", { name })[0];
-  if (!button) throw new Error(`No ${name} button`);
-  fireEvent.click(button);
   await settle();
 };
 
@@ -88,6 +83,13 @@ export const cardElement = (name: string) => {
 export const cardOf = (name: string) => within(cardElement(name));
 
 export const groupOf = (name: string) => within(screen.getByRole("group", { name }));
+
+export const sectionsShown = () =>
+  screen.queryAllByRole("region").map((region) =>
+    within(region)
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent),
+  );
 
 export function settingsDaemon(opensAtLogin: boolean) {
   answer("status", () => ({

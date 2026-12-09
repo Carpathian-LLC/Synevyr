@@ -42,12 +42,14 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
     RunInfo { summary, input: "in".into(), steps }
 }
 
-fn engine_with(id: u64, partial: Option<(usize, &str)>) -> Engine {
+/// An engine driving run `id`, whose running step has streamed `partial`.
+pub(super) fn engine_with(id: u64, partial: Option<(usize, &str)>) -> Engine {
     let engine = Engine::default();
     let active = Active {
         cancel: tokio_util::sync::CancellationToken::new(),
         approval: None,
         partial: partial.map(|(position, text)| (position, text.to_owned())),
+        steering: super::steering::Steering::default(),
     };
     engine.lock().insert(id, active);
     engine

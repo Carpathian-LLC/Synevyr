@@ -29,6 +29,7 @@ fn analyst() -> SavePlaybookParams {
     let playbook = PlaybookSpec {
         name: "Analyst".into(),
         description: String::new(),
+        category: String::new(),
         instructions: "Show your working.".into(),
         skills: vec![],
         tools: vec!["memory.search".into(), "memory.suggest".into()],
@@ -232,7 +233,7 @@ async fn session_complete_without_a_playbook_is_offered_no_memory_tools() {
     client.complete(&ask(Some("Analyst")), |_| {}, pending()).await.unwrap();
     let bodies = fake.completions();
     let without = tools_offered(&bodies[0]);
-    assert_eq!(without, ["math_calculate", "runs_read_output", "time_now", "web_fetch"]);
+    assert!(without.iter().all(|tool| !tool.starts_with("memory_")), "{without:?}");
     assert_eq!(tools_offered(&bodies[1]), ["memory_search", "memory_suggest"]);
 }
 

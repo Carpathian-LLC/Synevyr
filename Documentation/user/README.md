@@ -18,16 +18,17 @@ This is the documentation for using Synevyr. Every feature gets a guided tutoria
 ## Tutorials
 
 - [The Synevyr app](tutorials/desktop-app.md): open the app, connect any AI platform, and chat with its models from one window.
-- [Workflows](tutorials/workflows.md): chain models and approvals, run them, and approve what they produce before it goes on.
+- [Workflows](tutorials/workflows.md): chain models and approvals, run them, and approve what they produce before it goes on. Give each step turns to work toward its goal, let a run go on without asking for every call, and send the model an instruction while it works.
 - [Your first answer through Synevyr](tutorials/first-answer.md): install the command, start the daemon, connect any AI platform, and stream an answer from a model.
 - [Tools models call](tutorials/tools.md): let models read the clock, work out sums and fetch web pages, and approve each call that reaches past your machine.
 - [Playbooks](tutorials/playbooks.md): give a chat or a workflow step a role, such as Writer, Researcher or Blue team, with its own instructions and the only tools it may call.
 - [Skills](tutorials/skills.md): write down how your team does a job, such as triaging a phishing report, and include it in every playbook that does it.
 - [Memories](tutorials/memories.md): keep facts a playbook carries into later answers, and decide which facts a model suggests are worth keeping.
 - [Integrations](tutorials/integrations.md): connect your own MCP servers, on your machine or at an address, so models can call their tools once you approve.
+- [Workspaces](tutorials/workspaces.md): let models keep files and run the Python they write, in a folder for each playbook, and see, read and clear what they left there.
 
 The other sections are added with the first feature they describe.
 
 ## Keywords
 
-using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements, tools, tool calls, approvals, playbooks, roles, skills, know-how, memories, facts a playbook keeps, integrations, MCP servers
+using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements, tools, tool calls, approvals, playbooks, roles, skills, know-how, memories, facts a playbook keeps, integrations, MCP servers, workspaces, run code, Python

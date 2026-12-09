@@ -74,7 +74,7 @@ function Waiting(props: { id: number; done: number; onDecided: () => Promise<voi
           }
         >
           <Decision run={found()} onDecided={() => props.onDecided()} />
-          <CallList calls={waitingCalls(found())} onDecided={decided} />
+          <CallList calls={waitingCalls(found())} run={found().id} onDecided={decided} />
         </Card>
       )}
     </Show>

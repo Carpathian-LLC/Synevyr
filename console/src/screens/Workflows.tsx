@@ -12,6 +12,15 @@ import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds, plural } from "../text";
 
 const INPUT = "/input";
+const TURNS = "/max_turns";
+const TURNS_WANTED = `Enter a whole number from 1 to ${api.MAX_TURNS}, or leave it blank.`;
+
+function turnsFrom(text: string): number | null | undefined {
+  const given = text.trim();
+  if (given === "") return null;
+  const turns = Number(given);
+  return /^\d+$/.test(given) && turns >= 1 && turns <= api.MAX_TURNS ? turns : undefined;
+}
 
 export interface WorkflowsProps {
   launch?: string | undefined;
@@ -46,12 +55,7 @@ export function Workflows(props: WorkflowsProps) {
               <Card
                 icon="workflows"
                 title="No workflows yet"
-                detail="A workflow sends its input through each step in order: a model writes, the next model checks, you approve before anything goes out."
-                actions={
-                  <Button kind="primary" onClick={() => go({ to: "workflow", name: null })}>
-                    New Workflow
-                  </Button>
-                }
+                detail="Make one to chain models and approvals."
               />
             }
           >
@@ -107,14 +111,20 @@ interface LauncherProps {
 function Launcher(props: LauncherProps) {
   const go = useNav();
   const [input, setInput] = createSignal("");
+  const [turns, setTurns] = createSignal("");
   const [busy, setBusy] = createSignal(false);
-  const failure = createFormFailure(() => [INPUT]);
+  const failure = createFormFailure(() => [INPUT, TURNS]);
 
   const start = async () => {
     if (busy()) return;
+    const maxTurns = turnsFrom(turns());
+    if (maxTurns === undefined) {
+      failure.fail({ message: TURNS_WANTED, field: TURNS });
+      return;
+    }
     setBusy(true);
     try {
-      const run = await api.runWorkflow(props.workflow, input());
+      const run = await api.runWorkflow(props.workflow, input(), maxTurns);
       go({ to: "run", id: run.id });
     } catch (error) {
       failure.fail(error);
@@ -140,6 +150,16 @@ function Launcher(props: LauncherProps) {
         onSubmit={() => void start()}
         placeholder="Enter to start, Shift and Enter for a new line"
         error={failure.errorAt(INPUT)}
+      />
+      <TextField
+        label="Turns per step"
+        value={turns()}
+        onInput={(value) => {
+          setTurns(value);
+          failure.clearAt(TURNS);
+        }}
+        hint={`Leave it blank and each step answers once. Give a number from 1 to ${api.MAX_TURNS} and each step works toward its goal for up to that many turns, until the model reports the goal met.`}
+        error={failure.errorAt(TURNS)}
       />
       <div class="row">
         <Button kind="primary" icon="play" disabled={busy()} onClick={() => void start()}>

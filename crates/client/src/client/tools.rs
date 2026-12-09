@@ -8,6 +8,9 @@ use synevyr_protocol::methods::{
 use super::Client;
 use crate::ClientError;
 
+#[cfg(test)]
+mod tests;
+
 impl Client {
     /// Every tool models can call, with its grade.
     ///
@@ -40,7 +43,23 @@ impl Client {
         call: &str,
         approve: bool,
     ) -> Result<ToolCallInfo, ClientError> {
-        let params = DecideCallParams { call: call.to_owned(), approve };
-        self.call(methods::TOOL_DECIDE, &params).await
+        self.decide_call_with(&DecideCallParams { call: call.to_owned(), approve, standing: false })
+            .await
+    }
+
+    /// Decides the waiting tool call `params.call` as `params` asks. With `params.standing`,
+    /// the call runs and the later G2 calls of the same tool in its chat answer or run go
+    /// without asking. Answers once the call has started or been declined.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `CALL_NOT_WAITING` when no call with that id waits for a decision, or with
+    /// `INVALID_PARAMS` at `/standing` when a standing approval can't apply: a decline or a
+    /// G3 call.
+    pub async fn decide_call_with(
+        &mut self,
+        params: &DecideCallParams,
+    ) -> Result<ToolCallInfo, ClientError> {
+        self.call(methods::TOOL_DECIDE, params).await
     }
 }

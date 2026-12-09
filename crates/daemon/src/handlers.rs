@@ -8,7 +8,7 @@ use synevyr_protocol::{ErrorCode, RpcError};
 use crate::context::{Call, params, result};
 use crate::{
     VERSION, catalog, integration_admin, memories, playbooks, provider_admin, runs, session,
-    skills, tool_admin, workflows,
+    skills, tool_admin, workflows, workspace_admin,
 };
 
 /// Handles one request after the connection has negotiated a version.
@@ -64,6 +64,7 @@ async fn dispatch_workflows(call: &Call, method: &str, value: Value) -> Result<V
         methods::RUN_WATCH => runs::watch(call, params(method, value)?).await,
         methods::RUN_APPROVE => runs::approve(call, params(method, value)?).await,
         methods::RUN_CANCEL => runs::cancel(call, params(method, value)?).await,
+        methods::RUN_STEER => runs::steer(call, params(method, value)?).await,
         _ => dispatch_know_how(call, method, value).await,
     }
 }
@@ -78,6 +79,18 @@ async fn dispatch_know_how(call: &Call, method: &str, value: Value) -> Result<Va
         methods::MEMORY_KEEP => memories::keep(call, params(method, value)?).await,
         methods::MEMORY_WRITE => memories::write(call, params(method, value)?).await,
         methods::MEMORY_REMOVE => memories::remove(call, params(method, value)?).await,
+        _ => dispatch_workspaces(call, method, value).await,
+    }
+}
+
+/// The workspace methods, kept apart so each match stays short.
+async fn dispatch_workspaces(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::WORKSPACE_LIST => workspace_admin::list(call).await,
+        methods::WORKSPACE_FILES => workspace_admin::files(call, params(method, value)?).await,
+        methods::WORKSPACE_READ => workspace_admin::read(call, params(method, value)?).await,
+        methods::WORKSPACE_DELETE => workspace_admin::delete(call, params(method, value)?).await,
+        methods::WORKSPACE_CLEAR => workspace_admin::clear(call, params(method, value)?).await,
         unknown => Err(RpcError::new(
             ErrorCode::METHOD_NOT_FOUND,
             format!("The daemon has no method {unknown}."),

@@ -23,8 +23,15 @@ pub(crate) enum Allowed {
 pub(crate) const RULES: &[(&str, Allowed)] = &[
     ("synevyr-protocol", Allowed::Only(&[])),
     ("synevyr-client", Allowed::Only(&["synevyr-protocol"])),
-    ("synevyr-daemon", Allowed::Only(&["synevyr-protocol", "synevyr-plugin-sdk"])),
-    ("synevyr-plugin-host", Allowed::Only(&["synevyr-protocol", "synevyr-plugin-sdk"])),
+    (
+        "synevyr-daemon",
+        Allowed::Only(&["synevyr-protocol", "synevyr-plugin-sdk", "synevyr-sandbox"]),
+    ),
+    (
+        "synevyr-plugin-host",
+        Allowed::Only(&["synevyr-protocol", "synevyr-plugin-sdk", "synevyr-sandbox"]),
+    ),
+    ("synevyr-sandbox", Allowed::Only(&["synevyr-protocol"])),
     ("synevyr-plugin-sdk", Allowed::Only(&["synevyr-protocol"])),
     ("synevyr-cli", Allowed::Only(&["synevyr-protocol", "synevyr-client", "synevyr-daemon"])),
     ("synevyr-app", Allowed::Only(&["synevyr-protocol", "synevyr-client", "synevyr-daemon"])),

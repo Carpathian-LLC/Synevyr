@@ -3,7 +3,12 @@ use synevyr_protocol::methods::{MemoryInfo, MemoryState, SkillSpec};
 use super::{MAX_MEMORY_PROMPT_CHARS, MEMORIES_ARE_NOTES, briefing};
 
 fn skill(name: &str, text: &str) -> SkillSpec {
-    SkillSpec { name: name.into(), description: String::new(), text: text.into() }
+    SkillSpec {
+        name: name.into(),
+        description: String::new(),
+        category: String::new(),
+        text: text.into(),
+    }
 }
 
 fn memory(text: &str) -> MemoryInfo {

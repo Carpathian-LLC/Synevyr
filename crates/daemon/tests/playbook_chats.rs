@@ -38,6 +38,7 @@ fn analyst(tools: &[&str], preauthorized: &[&str]) -> SavePlaybookParams {
     let playbook = PlaybookSpec {
         name: "Analyst".into(),
         description: String::new(),
+        category: String::new(),
         instructions: "Show your working.".into(),
         skills: vec![],
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),

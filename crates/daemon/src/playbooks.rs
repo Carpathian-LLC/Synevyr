@@ -102,13 +102,26 @@ pub fn not_found(field: &str, name: &str) -> RpcError {
 /// `description` trimmed, or an error at `/description` when it isn't one line of text or holds
 /// a character that hides text on screen. Playbooks, skills and workflows each carry one.
 pub(crate) fn described(description: &str) -> Result<String, RpcError> {
-    let description = description.trim().to_owned();
-    if description.chars().any(|c| hidden(c).is_some()) {
-        let why = "The description has a line break, tab or other hidden character. Use one \
-                   line of text.";
-        return Err(RpcError::invalid_field("/description", why));
+    one_line(description, "description")
+}
+
+/// `category` trimmed, empty for none, or an error at `/category` when it isn't one line of text
+/// or holds a character that hides text on screen. Playbooks and skills each carry one.
+pub(crate) fn categorized(category: &str) -> Result<String, RpcError> {
+    one_line(category, "category")
+}
+
+/// `text` trimmed, or an error at the param `field` when it isn't one line of text or holds a
+/// character that hides text on screen.
+fn one_line(text: &str, field: &str) -> Result<String, RpcError> {
+    let text = text.trim().to_owned();
+    if text.chars().any(|c| hidden(c).is_some()) {
+        let why = format!(
+            "The {field} has a line break, tab or other hidden character. Use one line of text."
+        );
+        return Err(RpcError::invalid_field(&format!("/{field}"), why));
     }
-    Ok(description)
+    Ok(text)
 }
 
 /// A playbook checked and ready to save.
@@ -133,6 +146,7 @@ fn checked(
     let name = crate::workflows::named(&spec.name, "The playbook")
         .map_err(|why| RpcError::invalid_field("/name", why))?;
     let description = described(&spec.description)?;
+    let category = categorized(&spec.category)?;
     let instructions = spec.instructions.trim().to_owned();
     if instructions.is_empty() {
         let why = format!("{name} needs instructions: what the model does in this role, and how.");
@@ -149,6 +163,7 @@ fn checked(
     let spec = PlaybookSpec {
         name,
         description,
+        category,
         instructions,
         skills: spec.skills,
         tools: offered.into_iter().map(|tool| tool.name().to_owned()).collect(),

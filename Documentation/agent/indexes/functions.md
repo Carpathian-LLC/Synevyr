@@ -9,9 +9,19 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::refresh_integration`: Connects to the integration `name`'s server afresh and takes the tools it offers now, handing each stage to `on_stage`, until it's done or [`Self::cancel`] is called with the same `request`, which keeps the tools it had.
 - `Backend::remove_integration`: Disconnects an integration no saved playbook offers a tool of, and deletes its tools.
 
+## `crates/app/src/backend/runs.rs`
+
+- `Backend::start_run`: Starts a run as `params` asks, with this app as its controller.
+- `Backend::runs`: The most recent runs of `workflow`, or of every workflow, newest first.
+- `Backend::run`: Run `run` with every step.
+- `Backend::watch_run`: Passes run `run` to `on_change` now and on every change until it finishes or waits, or until [`Self::cancel`] is called with the same `request`.
+- `Backend::decide_run`: Decides what the run waits on as `params` asks, with `standing` letting the run's later G2 calls of the waiting call's tool run without asking.
+- `Backend::steer_run`: Sends run `run`'s model `instruction`. `on_queued` gets the run once the daemon has queued it, and the call answers once the model reads it. [`Self::cancel`] with the same `request` takes the instruction back, unless the model already has it.
+- `Backend::cancel_run`: Stops run `run`. A finished run is left as it is.
+
 ## `crates/app/src/backend.rs`
 
-- `Backend::start`: Uses the daemon already serving `home`, or starts one in this process with `secrets` as its key store.
+- `Backend::start`: Uses the daemon already serving `home`, or starts one in this process with `secrets` as its key store, running code on `python`.
 - `Backend::runs_its_own_daemon`: Whether this app started the daemon it uses.
 - `Backend::shut_down`: Stops the daemon this app started, if it started one, once its connections close.
 - `Backend::status`: (no doc comment)
@@ -37,13 +47,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::keep_memory`: Keeps a suggested memory, or edits a kept one, with the text `params` gives if any.
 - `Backend::write_memory`: Saves a kept memory the user wrote for a playbook.
 - `Backend::remove_memory`: Discards a suggested memory or forgets a kept one.
-- `Backend::run_workflow`: Starts a run with this app as its controller.
-- `Backend::runs`: (no doc comment)
-- `Backend::run`: (no doc comment)
-- `Backend::watch_run`: Passes run `run` to `on_change` now and on every change until it finishes or waits, or until [`Self::cancel`] is called with the same `request`.
-- `Backend::approve_run`: (no doc comment)
-- `Backend::cancel_run`: (no doc comment)
-- `Backend::cancel`: Stops the answer, watch or integration stream for `request`. The window's Stop can reach the app before the request it stops does, so a request with no stream yet is stopped as soon as its stream starts.
+- `Backend::cancel`: Stops the answer, watch, instruction or integration stream for `request`. The window's Stop can reach the app before the request it stops does, so a request with no stream yet is stopped as soon as its stream starts.
 
 ## `crates/app/src/commands/integrations.rs`
 
@@ -56,6 +60,16 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/app/src/commands/logs.rs`
 
 - `open_logs_folder`: Opens the home folder, where both logs live, in the system's file manager. The window can't name the folder, so it can't have this command open any other. The call waits on the system, so it runs off the main thread and the window keeps responding meanwhile.
+
+## `crates/app/src/commands/runs.rs`
+
+- `run_workflow`: Starts a run of `workflow` on `input`. With `max_turns`, from 1 to 64, each model step works toward its goal for up to that many turns; without it, each step answers once.
+- `runs`: The most recent runs of `workflow`, or of every workflow, newest first.
+- `run`: Run `run` with every step.
+- `watch_run`: Sends run `run` to `on_change` now and on every change until it finishes or waits, or until the window cancels `request`.
+- `approve_run`: Decides what run `run` waits on. `standing`, which the window may leave out, also lets the run's later G2 calls of the waiting call's tool run without asking.
+- `steer_run`: Sends run `run`'s model `instruction`, which it reads as its next turn starts. The run goes to `on_queued` once the daemon has queued the instruction, and the command answers once the model reads it. Cancelling `request` takes the instruction back, unless the model has it.
+- `cancel_run`: Stops run `run`. A finished run is left as it is.
 
 ## `crates/app/src/commands.rs`
 
@@ -87,13 +101,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `keep_memory`: Keeps memory `id`, as written or with `text` in its place. Keeping a kept memory with new text edits it.
 - `write_memory`: Saves `text` as a kept memory of `playbook`.
 - `remove_memory`: Discards a suggested memory or forgets a kept one.
-- `run_workflow`: (no doc comment)
-- `runs`: (no doc comment)
-- `run`: (no doc comment)
-- `watch_run`: (no doc comment)
-- `approve_run`: (no doc comment)
-- `cancel_run`: (no doc comment)
-- `cancel`: (no doc comment)
+- `cancel`: Stops the answer, watch, instruction or integration stream the window started as `request`.
 
 ## `crates/app/src/login.rs`
 
@@ -154,15 +162,15 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/cli/src/commands/playbooks.rs`
 
-- `playbooks`: `synevyr playbook list`.
+- `playbooks`: `synevyr playbook list`: every playbook, or only those in `category`, filed by category.
 - `show_playbook`: `synevyr playbook show`: each field on a line of its own, then the instructions below a blank line, since they run to many lines.
 - `save_playbook`: `synevyr playbook save`: a new playbook, or an edit of the saved one `params.replaces` names.
 - `remove_playbook`: `synevyr playbook remove`.
 
 ## `crates/cli/src/commands/skills.rs`
 
-- `skills`: `synevyr skill list`.
-- `show_skill`: `synevyr skill show`: its name and description, then its text below a blank line, since it runs to many lines.
+- `skills`: `synevyr skill list`: every skill, or only those in `category`, filed by category.
+- `show_skill`: `synevyr skill show`: its name, description and category, then its text below a blank line, since it runs to many lines.
 - `save_skill`: `synevyr skill save`: a new skill, or an edit of the saved one `params.replaces` names.
 - `remove_skill`: `synevyr skill remove`.
 
@@ -176,6 +184,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `decision`: How `synevyr ask` decides `call`, or `None` when it isn't waiting. The question or notice starts a line of its own, and `cursor` follows it. At a terminal it asks, and the first line typed after the question decides: `y` or `yes` runs the call, anything else declines it. Without one it declines the call and says why.
 - `answer_piece`: Prints a piece of the answer from where `cursor` stands, and moves it to where the piece ends.
 - `end_line`: Ends the line a piece or a question left open, so what's printed next starts a line of its own.
+
+## `crates/cli/src/commands/workspaces.rs`
+
+- `workspaces`: `synevyr workspace list`: the general workspace first, then each playbook's.
+- `workspace_files`: `synevyr workspace files`: each file by path, with its size and when it last changed.
+- `read_workspace_file`: `synevyr workspace read`: the file's text, or why it can't be shown.
+- `delete_workspace_file`: `synevyr workspace delete`.
+- `clear_workspace`: `synevyr workspace clear`.
 
 ## `crates/cli/src/commands.rs`
 
@@ -202,6 +218,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `columns`: Prints rows as aligned columns, the first row as the header, each cell as `line` shows it.
 - `failure`: Reports the error that stopped the command, with any character that could hide text shown as its escape, then the flag or command that fixes it, when the CLI has one for that error.
 
+## `crates/cli/src/workspace.rs`
+
+- `workspace_command`: Runs `synevyr workspace`.
+
 ## `crates/client/src/client/chat.rs`
 
 - `Client::complete`: Sends a conversation to be routed and answered. Each piece of the reply goes to `on_delta` as it arrives. Every tool call that waits for a person is declined, so the model goes on without it; use [`Client::converse`] to decide them. When `cancel` resolves first, the daemon is told to stop, and the call ends with its `CANCELLED` error.
@@ -227,6 +247,18 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::save_playbook`: Saves a playbook: a new one when `params.replaces` is `None`, otherwise an edit of the saved playbook it names, renamed when the names differ.
 - `Client::remove_playbook`: Deletes a playbook no saved workflow uses, and forgets its memories with it.
 
+## `crates/client/src/client/runs.rs`
+
+- `Client::run_workflow`: Starts a run of `workflow` on `input`, with this client as its controller.
+- `Client::start_run`: Starts a run as `params` asks, with this client as its controller. With `params.max_turns`, each model step works toward its instruction as a goal for up to that many turns.
+- `Client::runs`: The most recent runs, newest first, of `workflow` or of every workflow, with every older run of theirs still waiting for approval.
+- `Client::run`: One run with every step.
+- `Client::watch_run`: Follows run `run`: `on_change` gets the run now and after every change, until it finishes or waits for approval, which is what the call returns. When `cancel` resolves first, the watch stops with `CANCELLED` and the run carries on.
+- `Client::approve_run`: Approves, or with `approve` false rejects, the step run `run` is waiting on. When a model step's tool call is what waits, `true` runs the call and `false` declines it.
+- `Client::decide_run`: Decides what the run waits on as `params` asks. With `params.standing`, the waiting tool call runs and the run's later G2 calls of the same tool run without asking.
+- `Client::steer_run`: Sends run `run`'s model `instruction`, which it reads as its next turn starts. `on_queued` gets the run once the daemon has queued the instruction, and the call answers once the model has it. When `cancel` resolves first, the daemon takes the instruction back unless the model already has it.
+- `Client::cancel_run`: Stops run `run`. A finished run is left as it is.
+
 ## `crates/client/src/client/skills.rs`
 
 - `Client::skills`: Every skill, by name.
@@ -238,6 +270,15 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::tools`: Every tool models can call, with its grade.
 - `Client::grade_tool`: Sets the grade of `tool`, which decides whether its calls wait for a person.
 - `Client::decide_call`: Decides the tool call `call`, which is waiting for a person: `true` runs it and `false` declines it. Answers once the call has started or been declined.
+- `Client::decide_call_with`: Decides the waiting tool call `params.call` as `params` asks. With `params.standing`, the call runs and the later G2 calls of the same tool in its chat answer or run go without asking. Answers once the call has started or been declined.
+
+## `crates/client/src/client/workspaces.rs`
+
+- `Client::workspaces`: Every workspace, the general one first, with its folder and how much it holds.
+- `Client::workspace_files`: The files in the workspace `params` names, sorted by path.
+- `Client::read_workspace_file`: The file `params` names: its size, and its text when it's text.
+- `Client::delete_workspace_file`: Deletes the file `params` names, along with any folder it leaves empty.
+- `Client::clear_workspace`: Deletes every file and folder in the workspace `params` names.
 
 ## `crates/client/src/client.rs`
 
@@ -245,7 +286,6 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::over`: Negotiates over an already open stream.
 - `Client::version`: The version this connection speaks and the daemon's release.
 - `Client::call`: Calls `method` and waits for its result, ignoring notifications meant for other calls.
-- `Client::watch_run`: Follows run `run`: `on_change` gets the run now and after every change, until it finishes or waits for approval, which is what the call returns. When `cancel` resolves first, the watch stops with `CANCELLED` and the run carries on.
 - `Client::status`: The daemon's version, uptime and provider count.
 - `Client::catalog`: Every AI platform the daemon can connect to.
 - `Client::add_provider`: Connects a provider.
@@ -255,11 +295,6 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::save_workflow`: Saves a workflow: a new one when `params.replaces` is `None`, otherwise an edit of the saved workflow it names, renamed when the names differ.
 - `Client::workflows`: Every workflow with its most recent run.
 - `Client::remove_workflow`: Deletes a workflow, keeping its runs.
-- `Client::run_workflow`: Starts a run of `workflow` on `input`, with this client as its controller.
-- `Client::runs`: The most recent runs, newest first, of `workflow` or of every workflow, with every older run of theirs still waiting for approval.
-- `Client::run`: One run with every step.
-- `Client::approve_run`: Approves, or with `approve` false rejects, the step run `run` is waiting on. When a model step's tool call is what waits, `true` runs the call and `false` declines it.
-- `Client::cancel_run`: Stops run `run`. A finished run is left as it is.
 
 ## `crates/client/src/error.rs`
 
@@ -269,7 +304,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/client/src/local_server.rs`
 
 - `variables`: The variables a local server gets: each `given` with its value, or with the value `lookup` finds for it in the user's shell when it has none.
-- `located`: The full path of the program `command` names, as text: itself when it's a full path, from the current folder when it names a folder and `relative` allows it, or else the first match in the folders `path` lists, as the `PATH` variable does. A folder there that isn't a full path, an empty entry included, follows `relative` too: searched from the current folder, or passed over. Each name is tried as Windows' `cmd.exe` tries it with `PATHEXT`, here `extensions`: a name whose extension isn't one of them is tried as given and then with each added, a name with none only with each added, and a name ending in a period only as given. A full or relative path that no file matches is kept as given, so the daemon's refusal to start it names the path the user gave.
+- `located`: The full path of the program `command` names, as text: itself when it's a full path, from the current folder when it names a folder and `relative` allows it, or else the first match in the folders `path` lists, as the `PATH` variable does. A folder there that isn't a full path, an empty entry included, follows `relative` too: searched from the current folder, or passed over. Each name is tried as Windows' `cmd.exe` tries it with `PATHEXT`, here `extensions`: a name whose extension isn't one of them is tried as given and then with each added, a name with none only with each added, and a name ending in a period only as given. A path that no file matches is kept as given, a relative one made full first, so the daemon's refusal to start it names the path the user meant.
 - `pathext`: The extensions this platform tries on a program named without one: those Windows' `PATHEXT` lists, and none elsewhere or when it's unset.
 
 ## `crates/client/src/transport.rs`
@@ -316,7 +351,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Engine::cancel`: Stops run `id`. Returns `false` when it isn't being driven.
 - `Engine::decide`: Delivers a decision to run `id`'s approval step and returns that step's position, or `None` when no step is waiting.
 - `Engine::load_run`: Run `id` as stored, with the output its running step has streamed so far, or `None` when there's no such run.
-- `start`: Starts driving run `id`, started by `controller`, through `steps` from `input`, in the background. The run stops when it ends, is cancelled, or the daemon stops. A run waiting for approval when the daemon stops stays waiting, for [`resume`] to pick back up.
+- `start`: Starts driving `plan` in the background, from its step `from`. The run stops when it ends, is cancelled, or the daemon stops. A run waiting for approval when the daemon stops stays waiting, for [`resume`] to pick back up.
 - `resume`: Picks back up every run left waiting for a person when the daemon last stopped, so `run.approve`, `tool.decide` and `run.cancel` work on it again. Approved, it goes on from where it waited; rejected, it goes on as a run rejected or declined before the stop would.
 
 ## `crates/daemon/src/handlers.rs`
@@ -371,7 +406,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/listener.rs`
 
-- `Daemon::bind`: Creates the home folder, claims the socket, then opens and migrates the state store and picks back up every run left waiting for approval. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`.
+- `Daemon::bind`: [`Self::bind_with`] the Python runtime in the `python` folder beside this program, where the command-line tool's install puts it.
+- `Daemon::bind_with`: Creates the home folder, claims the socket, then opens and migrates the state store, deletes the workspaces of removed playbooks, and picks back up every run left waiting for approval. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`. Code models write runs on `runtime`, loaded the first time code runs.
 - `Daemon::endpoint`: Where clients connect.
 - `Daemon::run`: Serves connections until `shutdown` resolves, then cancels every request and run in flight, waits for each connection and run to record how it ended, closes every integration's server, and removes the socket. A connection the system refuses, as when it runs out of file handles, is logged, and the daemon takes connections again a moment later, so nothing that happens while it serves stops it early.
 
@@ -466,12 +502,17 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `resolve`: Picks the route for a request naming `requested`, among `providers`, sorted by name.
 - `pinned`: The route to `model` at `provider` and nowhere else, for a step picked back up on the model that began it. Like a model named with its provider, it routes even when the provider's last listing missed the model.
 
+## `crates/daemon/src/runs/steer.rs`
+
+- `steer`: Sends `instruction` to run `run`'s model, which reads it as its next turn starts. Sends the run as `run.changed` once the instruction is queued, and answers with the run once the model has it. An instruction sent while the run waits for a person reaches the model once the run goes on. Without a goal, a step whose model has already answered takes one more turn to read it.
+- `stand_call`: `tool.decide` with `standing` for call `id` of run `run`: approves the call and lets the run's later G2 calls of the same tool run without asking, as `run.approve` with `standing` does. Answers with the call once it runs, or `None` when there's no such run or the call doesn't wait.
+
 ## `crates/daemon/src/runs.rs`
 
 - `list`: The most recent runs, newest first, with every run still waiting for approval however old.
 - `get`: One run with every step, including what its running step has streamed so far.
 - `watch`: Sends the run as `run.changed` now and on every change, and answers with it once it finishes or waits for approval.
-- `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A later approval step the run reaches doesn't hold the answer back. A model step waiting on a tool call has the call approved or declined, as `tool.decide` would, and answers once the call is running or declined.
+- `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A later approval step the run reaches doesn't hold the answer back. A model step waiting on a tool call has the call approved or declined, as `tool.decide` would, and answers once the call is running or declined. With `standing`, the run's later G2 calls of the same tool run without asking.
 - `cancel`: Stops run `run`, and answers once it has recorded how it ended. A finished run is left as it is.
 
 ## `crates/daemon/src/secrets.rs`
@@ -484,9 +525,19 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `KeychainStore::for_home`: The keychain entries belonging to `home`.
 - `provider_account`: The account a provider's key is stored under.
 
+## `crates/daemon/src/session/chats.rs`
+
+- `Chats::open`: Starts keeping chat `chat`, as its answer starts.
+- `Chats::close`: Forgets chat `chat` and its standing approvals, as its answer ends.
+- `Chats::changed`: Notes that `call`, of chat `chat`, changed, so a call that waits can be found by its id and one that stopped waiting can't.
+- `Chats::waiting`: The chat whose call `call` waits for a person, with the call, or `None` when no chat's call with that id waits.
+- `Chats::grant`: Lets chat `chat`'s later G2 calls of `tool` run without asking, on the standing approval a person gave with call `call`. `false` when the chat's answer ended, or that call already gave one.
+- `Chats::revoke`: Takes back the standing approval given with call `call` of chat `chat`.
+- `Chats::standing`: The call whose standing approval lets a G2 call of `tool` in chat `chat` run without asking, counting the call toward that approval's limit, or `None` when none has room.
+
 ## `crates/daemon/src/session.rs`
 
-- `complete`: Answers `request`, offering the model the tools, or only its playbook's, and streams the reply as `session.delta` and each change to a call as `session.tool`. A call that needs a person waits for `tool.decide`, unless the playbook pre-authorizes it below G3. Cancelling the request drops the provider connection or the running tool, and takes a waiting call out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
+- `complete`: Answers `request`, offering the model the tools, or only its playbook's, and streams the reply as `session.delta` and each change to a call as `session.tool`. A call that needs a person waits for `tool.decide`, unless the playbook pre-authorizes it below G3, or a standing approval given with `tool.decide` in this answer covers its G2 tool. Cancelling the request drops the provider connection or the running tool, and takes a waiting call out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
 
 ## `crates/daemon/src/skills.rs`
 
@@ -495,6 +546,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `remove`: Deletes a skill no playbook includes.
 - `included`: The skills `names` lists, trimmed and each once, in the order first listed. The store checks each is saved when it saves the playbook, in the same transaction.
 - `not_included`: `SKILL_NOT_FOUND` for `skill`, at the first place in `names`, the skills a `playbook.save` listed, that holds it once trimmed.
+
+## `crates/daemon/src/standing.rs`
+
+- `Grants::give`: Lets later G2 calls of `tool` run on the approval a person gave with call `call`. `false` when that call already gave one, since a call takes one decision.
+- `Grants::revoke`: Takes back the approval given with call `call`.
+- `Grants::spend`: The call whose approval lets a G2 call of `tool` run without asking, counting the call toward that approval's limit, or `None` when no approval of `tool` has room.
+- `only_approval`: `INVALID_PARAMS` at `/standing` for a standing decision that doesn't approve.
+- `approve`: Gives the standing approval `grant` gives for the waiting call `waiting`, then approves the call, and answers with it once it runs. Answers `None` when `grant` finds its chat answer or run gone, or the call no longer waits. `revoke` takes the approval back unless the call took the decision, so a decision cancelled before the call takes it, or sent after the call stopped, leaves nothing standing.
 
 ## `crates/daemon/src/state/integrations.rs`
 
@@ -523,7 +582,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/state/runs.rs`
 
-- `Store::start_run_of`: Records a new run of the workflow saved as `workflow`, with every step pending, and returns the run and its steps. Reads the workflow in the same transaction, so a rename or a removal since the caller last read it can't start a run of steps no workflow holds. Returns `None` when no workflow has that name.
+- `Store::start_run_of`: Records a new run of the workflow saved as `workflow`, with every step pending, and returns the run and its steps. Reads the workflow in the same transaction, so a rename or a removal since the caller last read it can't start a run of steps no workflow holds. Returns `None` when no workflow has that name. `max_turns` is how many turns each model step may take toward its goal, or `None` to answer each step once.
 - `Store::begin_step`: Marks step `position` of run `id` as started, `Running` or `Waiting`, and the run with it.
 - `Store::step_playbook`: The playbook step `position` of run `id` takes on, or `None` for none. A playbook renamed since the run started is named by its new name.
 - `Store::end_step`: Records how step `position` of run `id` ended. A step that finished sets a waiting run back to running; a failed one leaves the run for [`Self::finish_run`] to end.
@@ -539,15 +598,24 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::save_skill_over`: Saves `spec` as an edit of the skill saved as `replaces`, renaming it when the names differ, or as a new skill when `replaces` is `None`. A rename moves every playbook that includes the skill to the new name. Returns `None`, having changed nothing, when a skill other than `replaces` already holds `spec`'s name.
 - `Store::remove_skill`: Deletes the skill called `name`, unless a playbook includes it.
 
-## `crates/daemon/src/state/tools.rs`
+## `crates/daemon/src/state/steering.rs`
+
+- `Store::record_steers`: Records `texts`, the instructions a person sent, as read by step `position` of run `run` before round `round`, in order.
+- `Store::step_steers`: The instructions step `position` of run `run` read, by the round it read them before, each round's in the order they were sent.
+
+## `crates/daemon/src/state/tools/call_at.rs`
 
 - `CallAt::id`: The call's id, such as `r7-0-1-0`: unique on this machine, since run numbers never repeat, and the same after a restart.
+- `CallAt::parse`: Where the call `id` names sits, the reverse of [`Self::id`], or `None` when `id` isn't a run call's id exactly as [`Self::id`] writes it.
+
+## `crates/daemon/src/state/tools.rs`
+
 - `Store::tool_grades`: Every grade a person set away from the one its tool starts at, by tool name.
 - `Store::set_tool_grade`: Keeps `grade` for `tool`, or with `None` forgets it, so the tool runs at the grade it starts at.
 - `Store::mark_without_tools`: Records that `model` at `provider` refused the tools offered to it. A provider that no longer exists is left alone.
 - `Store::models_without_tools`: Every model that refused tools, as its provider and its id there.
 - `Store::record_round`: Records round `round` of step `position` of run `run`: the text around its calls, each call as it stands, and any content the provider needs back.
-- `Store::update_call`: Records where call `at` stands now, and what went back to the model once it finished. A call that starts waiting puts its step and run in waiting with it; any other change sets them back to running.
+- `Store::update_call`: Records where call `at` stands now, what went back to the model once it finished, and what let it run without asking a person, if anything did. A call that starts waiting puts its step and run in waiting with it; any other change sets them back to running.
 - `Store::record_step_tools`: Records `tools`, by the names clients use, as the tools step `position` of run `run` offers its model in every round of its answer.
 - `Store::step_tools`: The tools step `position` of run `run` offers its model, by name, as [`Store::record_step_tools`] recorded them; none when it recorded none.
 - `Store::step_rounds`: Every round step `position` of run `run` recorded, in order, each with its calls and any content the provider needs back.
@@ -558,6 +626,11 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::workflows`: Every workflow, by name, with its most recent run.
 - `Store::workflow`: One workflow's steps, or `None` when no workflow has that name.
 - `Store::remove_workflow`: Deletes a workflow, keeping its runs. Returns `false` when there was none by that name.
+
+## `crates/daemon/src/state/workspaces.rs`
+
+- `Store::playbook_workspace`: The number of `playbook`'s workspace folder, given the first time it's asked for, or `None` when no playbook has that name.
+- `Store::playbook_workspaces`: Every playbook, by name, with its workspace folder's number, giving one to each playbook that has none yet.
 
 ## `crates/daemon/src/state.rs`
 
@@ -574,17 +647,17 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `grade`: Sets the grade a tool's calls run at from now on. A call already made keeps the grade it was made at.
 - `found`: The tool `name` names, or `TOOL_NOT_FOUND` pointing at `field`, the param that holds the name.
 - `no_tool`: `TOOL_NOT_FOUND` for `name`, which the param at `field` holds.
-- `decide`: Approves or declines a call waiting for a person, and answers with it once it's running or declined.
+- `decide`: Approves or declines a call waiting for a person, and answers with it once it's running or declined. With `standing`, the approval also lets the later G2 calls of the same tool in the same chat answer or run go without asking, as [`standing::approve`] does.
 - `deliver`: Sends a decision through `decide`, taken out of the gate, and returns the call once it's running or declined, or `None` when its chat or run stopped before it took the decision. Cancelling stops the wait, not the decision.
 
 ## `crates/daemon/src/tool_loop.rs`
 
-- `converse`: Answers `ask`, offering the model every tool, or only its playbook's, unless it refused tools before, and reporting to `host` as it goes. The tools offered stay the same in every round. `resumed` picks back up a model step whose call waited when the daemon stopped, on the model and with the tools the step started with. Dropping the future drops the provider connection or the running tool.
+- `converse`: Answers `ask`, offering the model every tool, or only its playbook's, unless it refused tools before, and reporting to `host` as it goes. The tools offered stay the same in every round. With a turn limit the model is also offered [`synevyr_protocol::methods::GOAL_TOOL`] and goes on until it reports the goal met. `resumed` picks back up a model step whose call waited when the daemon stopped, on the model and with the tools the step started with. Dropping the future drops the provider connection or the running tool.
 
 ## `crates/daemon/src/tools/builtin.rs`
 
 - `Builtin::name`: The name clients and the protocol use.
-- `Builtin::floor`: The grade it starts at, the lowest it can be set to. A suggestion is G1 because it writes only to this machine and a person discards it in one step. A fetch is G2 because the site sees it, as `action-classification.md` section 1.1 grades anything seen outside this machine.
+- `Builtin::floor`: The grade it starts at, the lowest it can be set to. A suggestion, a write to the workspace and a run of code are G1 because each changes only files on this machine, which a person discards in one step, and code runs with no network. A fetch is G2 because the site sees it, as `action-classification.md` section 1.1 grades anything seen outside this machine.
 - `Builtin::needs_playbook`: Whether it works only in an answer given with a playbook, since it reads or writes that playbook's memories.
 - `Builtin::description`: What it does, in the words a model reads to decide when to call it.
 - `Builtin::model_name`: The name a model calls it by: [`Self::name`] with `_` for `.`, since OpenAI and Anthropic take only letters, digits, `_` and `-` in a tool's name.
@@ -622,8 +695,9 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/tools/registry.rs`
 
-- `Registry::new`: The built-in tools, with integrations' secrets read from `keychain`. Integrations' tools join with [`Integrated::load`].
+- `Registry::new`: The built-in tools, with integrations' secrets read from `keychain` and files kept in `workspaces`. Integrations' tools join with [`Integrated::load`].
 - `Registry::integrated`: The integrations' tools and clients.
+- `Registry::workspaces`: The workspaces files are kept and code runs in.
 - `Registry::find`: The tool `name` names: the name a model calls it by, or the one clients use.
 - `Registry::infos`: Every tool, by name, at the grade it runs at now.
 - `Registry::specs`: Every tool as a model is offered it, by the name the model calls it by.
@@ -658,6 +732,26 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `remove`: Deletes a workflow and keeps its runs.
 - `run`: Starts a run, with the calling client as its controller, and answers at once.
 
+## `crates/daemon/src/workspace_admin.rs`
+
+- `list`: Every workspace, the general one first, with its folder and how much it holds. Deletes the folder of each playbook removed since the last time.
+- `files`: The files in one workspace, sorted by path.
+- `read`: One file's size, and its text up to [`MAX_SHOWN_BYTES`] when it's text.
+- `delete`: Deletes one file, and each folder above it that it leaves empty.
+- `clear`: Deletes every file and folder in one workspace.
+
+## `crates/daemon/src/workspaces.rs`
+
+- `PythonRuntime::shipped_in`: The archive in the `python` folder of `resources`, the folder Synevyr's installed files sit in, unpacked under `home`'s runtimes folder.
+- `PythonRuntime::beside_this_program`: The archive in the `python` folder beside this program, where the command-line tool's install puts it, unpacked under `home`'s runtimes folder. When the program's own path can't be found, code can't run, and a call that runs it says the runtime is missing.
+- `PythonRuntime::fetched_into`: The archive `cargo xtask python` fetched into the build folder of the repository at `repo`, unpacked where every test shares it, so no test fetches it and each unpacks it at most once.
+- `Workspaces::new`: The workspaces under `root`, running code on `runtime`, which is loaded the first time code runs.
+- `Workspaces::general`: The workspace answers with no playbook share.
+- `Workspaces::of`: The workspace of `playbook`, or the general one when there's none. `None` when no playbook has that name.
+- `Workspaces::every`: Every workspace: the general one first, then each playbook's by its name. Deletes the folder of each playbook removed since the last time.
+- `Workspaces::python`: The Python runtime, unpacked and compiled the first time it's asked for. A failure is not kept, so the next call tries again.
+- `blocking`: Runs `work` on a blocking thread, since every file operation blocks.
+
 ## `crates/protocol/src/hidden.rs`
 
 - `hidden`: How `c` can hide text on screen, or `None` when it draws as itself. The joiners U+200C and U+200D and the direction marks U+200E and U+200F draw as themselves: emoji sequences, Arabic, Hebrew and the scripts that join letters need them, and none of them moves or hides another character. So do the zero-width space U+200B and the word joiner U+2060, which mark where a line may or may not break in Thai, Khmer and other scripts written without spaces.
@@ -671,6 +765,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Home::state_file`: The state store the daemon owns.
 - `Home::model_log`: The model log: one JSON line per model call the daemon makes, holding what was sent and the reply that came back.
 - `Home::daemon_log`: The daemon log: one line of plain text for each start, warning and error inside Synevyr. It never holds a prompt, a reply or a secret.
+- `Home::workspaces`: The folder holding every workspace: one each playbook's models write and run code in, and one shared by answers given with no playbook.
+- `Home::runtimes`: The folder the daemon unpacks the runtimes code runs on into, such as Python's standard library, each checked against its pin before it's unpacked.
 - `Home::endpoint`: Where the daemon listens: a socket file on Unix, a named pipe on Windows. The pipe name carries a hash of the home folder, since pipes live in one machine-wide namespace.
 - `Home::fingerprint`: A stable hash of the home folder's path, the same on every run and in every SDK.
 
@@ -714,9 +810,50 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `OwnerOnly::as_raw`: The attributes as the raw pointer pipe creation takes. Valid while `self` lives.
 - `served_by_current_user`: Whether the process serving `pipe` runs as the same user as this one.
 
+## `crates/protocol/src/python.rs`
+
+- `digest`: The SHA-256 of the file at `path`, in lowercase hex, the way [`SHA256`] is written.
+
 ## `crates/protocol/src/version.rs`
 
 - `negotiate`: The version both sides speak, given the versions a peer offers: the newest major both support, at the lower of the two minors. `None` when they share no major.
+
+## `crates/sandbox/src/folder.rs`
+
+- `Folder::at`: The folder at `root`, made when first written to, with a workspace's limits.
+- `Folder::with_limits`: The same folder held to `limits`.
+- `Folder::root`: Its path on this machine.
+- `Folder::limits`: The limits it's held to.
+- `Folder::create`: Makes the folder when it doesn't exist yet.
+- `Folder::files`: Its files, sorted by path. A link and an empty folder aren't listed.
+- `Folder::usage`: How much it holds.
+- `Folder::over_limits`: Which of its limits it's past, in words, or `None` within them all. A program can pass them while it runs, since its writes go straight to the folder; a Python run checks this as it goes and is stopped when it does.
+- `Folder::read`: The file at `path`: its size, and its text up to `max_bytes` bytes.
+- `Folder::write`: Writes `contents` to the file at `path`, replacing what it held and making the folders it names.
+- `Folder::delete`: Deletes the file at `path`, then each folder above it that it left empty.
+- `Folder::clear`: Deletes every file and folder inside it, keeping the folder itself.
+
+## `crates/sandbox/src/path.rs`
+
+- `split_path`: `path` split into its names, or why it's refused. A `.` part means the same folder and is dropped, so `./notes.txt` is `notes.txt`.
+- `same_name`: Whether two names are the same file on a system that ignores case, as macOS and Windows do by default. Linux is held to the same rule, so a workspace behaves alike everywhere.
+- `joined`: `parts` joined with `/`, as a path is shown and sent.
+
+## `crates/sandbox/src/python.rs`
+
+- `Python::load`: Unpacks the runtime from `archive` into `runtimes` when it isn't there yet, then compiles it or loads the compiled form kept from an earlier start. The first call takes seconds; call it off the async runtime.
+- `Python::home`: The folder the runtime is unpacked in.
+- `Python::run`: Runs `source` with `workspace` as its folder, until it ends, runs out of time, pushes the workspace past a limit or `stop` is cancelled.
+
+## `crates/sandbox/src/run/capture.rs`
+
+- `Printed::text`: The bytes as text. Bytes that aren't UTF-8, such as a character the cap cut in half, show as the replacement character.
+
+## `crates/sandbox/src/run.rs`
+
+- `Sandbox::new`: An engine that compiles with Cranelift and interrupts runs by epoch.
+- `Sandbox::compile`: Compiles a program from its binary form, or its text form in tests.
+- `Sandbox::run`: Runs `module` as a WASI command until it exits, runs out of time or `stop` is cancelled. Dropping the returned future stops the run too.
 
 ## `crates/testkit/src/connected.rs`
 
@@ -732,6 +869,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `TestDaemon::restart`: Stops the daemon and starts a new one on the same home and keys, as a reboot would.
 - `TestDaemon::stop`: Stops the daemon and waits for it to finish.
 - `TestDaemon::model_log`: Stops the daemon, so every pending line of its model log is written, and returns the log's text, read before the temp home goes.
+- `fetched_python`: The Python runtime `cargo xtask python` fetched into this repository's build folder, which every test daemon runs code on.
 
 ## `crates/testkit/src/fake_mcp.rs`
 

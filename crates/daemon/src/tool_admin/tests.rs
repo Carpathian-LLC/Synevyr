@@ -29,6 +29,7 @@ fn running() -> ToolCallInfo {
         arguments: json!({"url": "https://example.com"}),
         status: CallStatus::Running,
         result: None,
+        grant: None,
     }
 }
 

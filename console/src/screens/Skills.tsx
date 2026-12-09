@@ -1,8 +1,9 @@
-import { For, Show, createResource } from "solid-js";
+import { Show, createResource } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { Card, CardList } from "../components/Card";
+import { Card } from "../components/Card";
+import { CategorySections } from "../components/Categories";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { useNav } from "../nav";
@@ -37,38 +38,31 @@ export function Skills() {
               <Card
                 icon="skills"
                 title="No skills yet"
-                detail="A skill holds know-how, such as how to check a source. Include it in a playbook, and every model working in that role gets it."
-                actions={
-                  <Button kind="primary" onClick={create}>
-                    New Skill
-                  </Button>
-                }
+                detail="Write one, then include it in a playbook."
               />
             }
           >
-            <CardList>
-              <For each={list()}>
-                {(skill) => (
-                  <Card
-                    icon="skills"
-                    title={skill.name}
-                    detail={skill.description}
-                    actions={
-                      <Button onClick={() => go({ to: "skill", name: skill.name })}>Edit</Button>
-                    }
-                  >
-                    <Show when={api.loaded(playbooks)}>
-                      {(all) => (
-                        <dl class="facts">
-                          <dt>Playbooks</dt>
-                          <dd>{including(all(), skill.name)}</dd>
-                        </dl>
-                      )}
-                    </Show>
-                  </Card>
-                )}
-              </For>
-            </CardList>
+            <CategorySections items={list()}>
+              {(skill) => (
+                <Card
+                  icon="skills"
+                  title={skill.name}
+                  detail={skill.description}
+                  actions={
+                    <Button onClick={() => go({ to: "skill", name: skill.name })}>Edit</Button>
+                  }
+                >
+                  <Show when={api.loaded(playbooks)}>
+                    {(all) => (
+                      <dl class="facts">
+                        <dt>Playbooks</dt>
+                        <dd>{including(all(), skill.name)}</dd>
+                      </dl>
+                    )}
+                  </Show>
+                </Card>
+              )}
+            </CategorySections>
           </Show>
         )}
       </Show>

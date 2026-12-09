@@ -31,16 +31,20 @@ mod runs;
 pub mod secrets;
 mod session;
 mod skills;
+mod standing;
 pub mod state;
 mod tool_admin;
 mod tool_loop;
 pub mod tools;
 mod workflows;
+mod workspace_admin;
+mod workspaces;
 
 pub use daemon_log::DaemonLog;
 pub use error::{DaemonError, IoAction};
 pub use listener::Daemon;
 pub use secrets::{KeychainStore, MemoryStore, Secret, SecretStore};
+pub use workspaces::PythonRuntime;
 
 /// This build's release version, reported by `daemon.status` and `protocol.version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

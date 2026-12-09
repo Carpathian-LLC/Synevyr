@@ -40,7 +40,7 @@ Your server needs to speak a version of MCP that Synevyr speaks. Each version is
 
 ### 1. Connect a server on your machine
 
-Select **Integrations**, under **Platform** in the sidebar. Until you connect one, it reads "No integrations yet". Choose **Add Integration**, then fill in:
+Select **Integrations**, under **Platform** in the sidebar. Until you connect one, it reads "No integrations yet" and "Connect a program on this machine or a server at an address." Choose **Add Integration**, at the top of the page, then fill in:
 
 - **Name**: `notes`. Up to 32 lowercase letters, digits and dashes, starting with a letter. Each tool's name starts with it, so two servers that both offer `search` never clash.
 - **Server**: **A program on this machine**.
@@ -87,7 +87,7 @@ If a server failed the last time Synevyr reached it, its card and its page say "
 
 ### 5. Refresh a server's tools
 
-When a server gains or drops tools, after an update for example, open it, select the **Server** tab and choose **Refresh**. The same two stages show while it works, with any note about its last connection hidden until the refresh ends, and **Tools** then lists what the server offers now. This calls `integration.refresh`. A tool you'd graded keeps its grade. Choose **Cancel** while it works and the integration keeps the tools it had. If the server can't be reached, the page says "Couldn't refresh notes." followed by why, in place of any note about its last connection, and the integration keeps its tools. While a refresh runs, **Delete** on the last card waits, and the card says "Delete waits until the refresh ends." If notes is removed from somewhere else meanwhile, such as a terminal, the refresh keeps nothing and says "notes was removed during the refresh, so the tools it found weren't kept."
+When a server gains or drops tools, after an update for example, open it, select the **Server** tab and choose **Refresh**. The same two stages show while it works, with any note about its last connection hidden until the refresh ends, and **Tools** then lists what the server offers now. This calls `integration.refresh`. A tool you'd graded keeps its grade. While it works, **Refresh** gives way to **Cancel** in the same place, and comes back when the refresh ends. Choose **Cancel** and the integration keeps the tools it had. They're two buttons, so a double click on **Refresh** never cancels the refresh it just started, and from the keyboard focus moves from one to the other as they swap. If the server can't be reached, the page says "Couldn't refresh notes." followed by why, in place of any note about its last connection, and the integration keeps its tools. While a refresh runs, **Delete** on the last card waits, and the card says "Delete waits until the refresh ends." If notes is removed from somewhere else meanwhile, such as a terminal, the refresh keeps nothing and says "notes was removed during the refresh, so the tools it found weren't kept."
 
 ### 6. Remove an integration
 
@@ -202,12 +202,16 @@ The tools show up in `synevyr tool list` too, each at G3 with a floor of G1:
 ```console
 $ synevyr tool list
 TOOL              GRADE  FLOOR
+code.run          G1     G1
 math.calculate    G0     G0
 memory.search     G0     G0
 memory.suggest    G1     G1
 runs.read_output  G0     G0
 time.now          G0     G0
 web.fetch         G2     G2
+workspace.list    G0     G0
+workspace.read    G0     G0
+workspace.write   G1     G1
 notes.read        G3     G1
 notes.search      G3     G1
 search.query      G3     G1
@@ -327,4 +331,4 @@ Each refusal names the param to fix in its `data.field`, when there's one:
 
 ## Keywords
 
-tutorial, integrations, integration, Integrations screen, Add Integration, Choose File, file picker, Variables, variable marked, variable field, remove a variable, double click, /server/env, JSON Pointer, Refresh, Delete Integration, double click on Delete Integration, double click on Delete, Delete waits, removed during the refresh, tool left out, hidden character, marked code, U+202E, daemon log, full path, relative path, path ending in a period, Open Toolkit, in the app, in a terminal, login shell, shell read again, .zshrc, try again without quitting, program not on your PATH, add a folder to PATH, node_modules/.bin, PATH folder that doesn't start at the top, MCP, Model Context Protocol, MCP server, local server, remote server, stdio, Streamable HTTP, npx, uvx, PATH, PATHEXT, program folder first, environment variables, token, API key, bearer token, OS keychain, secrets, G3, G1, floor, approvals, refresh, remove, synevyr integration add, synevyr integration list, synevyr integration refresh, synevyr integration remove, --name, --env, variable given twice, keep one, not valid text, NUL character, --url, --ask-key, --key-stdin, synevyr tool list, synevyr tool grade, synevyr ask, integration.list, integration.add, integration.progress, integration.refresh, integration.remove, tool.list, tool.grade, INTEGRATION_EXISTS, INTEGRATION_NOT_FOUND, INTEGRATION_FAILED, TOOL_NAME_CONFLICT, INTEGRATION_IN_USE, playbooks, Cancel in place, protocol 1.5, zero-width space, invisible character, tag character, U+200B, variation selector, Hangul filler, blank space, saved tools checked at start, Connection refused, last connection failed, MCP version, protocol version, versions Synevyr speaks, 2025-06-18, version refused, asked again, no shared version, built-in tool name, update builds in a tool, time.now
+tutorial, integrations, integration, Integrations screen, Add Integration, No integrations yet, Refresh and Cancel, double click on Refresh, Choose File, file picker, Variables, variable marked, variable field, remove a variable, double click, /server/env, JSON Pointer, Refresh, Delete Integration, double click on Delete Integration, double click on Delete, Delete waits, removed during the refresh, tool left out, hidden character, marked code, U+202E, daemon log, full path, relative path, path ending in a period, Open Toolkit, in the app, in a terminal, login shell, shell read again, .zshrc, try again without quitting, program not on your PATH, add a folder to PATH, node_modules/.bin, PATH folder that doesn't start at the top, MCP, Model Context Protocol, MCP server, local server, remote server, stdio, Streamable HTTP, npx, uvx, PATH, PATHEXT, program folder first, environment variables, token, API key, bearer token, OS keychain, secrets, G3, G1, floor, approvals, refresh, remove, synevyr integration add, synevyr integration list, synevyr integration refresh, synevyr integration remove, --name, --env, variable given twice, keep one, not valid text, NUL character, --url, --ask-key, --key-stdin, synevyr tool list, synevyr tool grade, synevyr ask, integration.list, integration.add, integration.progress, integration.refresh, integration.remove, tool.list, tool.grade, INTEGRATION_EXISTS, INTEGRATION_NOT_FOUND, INTEGRATION_FAILED, TOOL_NAME_CONFLICT, INTEGRATION_IN_USE, playbooks, Cancel in place, protocol 1.5, zero-width space, invisible character, tag character, U+200B, variation selector, Hangul filler, blank space, saved tools checked at start, Connection refused, last connection failed, MCP version, protocol version, versions Synevyr speaks, 2025-06-18, version refused, asked again, no shared version, built-in tool name, update builds in a tool, time.now

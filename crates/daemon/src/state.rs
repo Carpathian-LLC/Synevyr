@@ -10,10 +10,13 @@ mod memories;
 mod playbooks;
 mod runs;
 mod skills;
+mod starters;
+mod steering;
 #[cfg(test)]
 mod tests;
 mod tools;
 mod workflows;
+mod workspaces;
 
 pub use integrations::{IntegrationRow, ServerRow, ToolRow};
 pub use memories::Suggestion;
@@ -21,6 +24,7 @@ pub use playbooks::{PlaybookSave, Removal};
 pub use runs::{INTERRUPTED, RunPlan, StepResult};
 pub use tools::{CallAt, StoredCall, StoredRound};
 pub use workflows::WorkflowSave;
+pub use workspaces::Numbered;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -143,6 +147,13 @@ const MIGRATIONS: &[&str] = &[
     memories::MIGRATION,
     echoes::MIGRATION,
     tools::STEP_TOOLS_MIGRATION,
+    starters::CATEGORY_MIGRATION,
+    starters::general::MIGRATION,
+    starters::recon::MIGRATION,
+    starters::web::MIGRATION,
+    starters::review::MIGRATION,
+    steering::MIGRATION,
+    workspaces::MIGRATION,
 ];
 
 /// The state store failed.

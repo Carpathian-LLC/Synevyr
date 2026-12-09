@@ -11,10 +11,10 @@
   --text-muted: #9ca3af;
   --text-faint: #868d9a;
 
-  --primary: #058fcb;
-  --primary-hover: #12a4e2;
+  --primary: #047eb3;
+  --primary-hover: #046c9a;
   --primary-light: #87d6f7;
-  --on-primary: #04121f;
+  --on-primary: #ffffff;
   --link: #87d6f7;
 
   --success: #22c55e;
@@ -75,4 +75,10 @@
   --switch-height: 1.25rem;
   --switch-knob: 1rem;
   --switch-inset: 0.125rem;
+  --working-dot: 0.375rem;
+  --working-gap: 0.3125rem;
+  --working-height: 0.875rem;
+  --working-dim: 0.32;
+  --working-period: 1.15s;
+  --working-step: 0.16s;
 }

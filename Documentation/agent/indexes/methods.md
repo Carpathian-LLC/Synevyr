@@ -82,7 +82,7 @@ Routes a conversation to a model and streams the reply as session.delta.
 - Params: `CompleteParams`
 - Result: `CompleteResult`
 - Errors: `NOT_NEGOTIATED` (1001), `NO_PROVIDER` (1100), `MODEL_NOT_FOUND` (1101), `MODEL_REQUIRED` (1102), `PROVIDER_FAILED` (1106), `ROUND_LIMIT` (1303), `PLAYBOOK_NOT_FOUND` (1400), `PLAYBOOK_NEEDS_TOOLS` (1403), `CANCELLED` (1002)
-- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md), [memories.md](../../user/tutorials/memories.md), [playbooks.md](../../user/tutorials/playbooks.md)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md), [first-answer.md](../../user/tutorials/first-answer.md), [memories.md](../../user/tutorials/memories.md), [playbooks.md](../../user/tutorials/playbooks.md), [workspaces.md](../../user/tutorials/workspaces.md)
 
 ## `session.delta`
 
@@ -148,7 +148,7 @@ Starts a run of a workflow and answers at once with the run.
 - Direction: request, client to daemon, answered with a response
 - Params: `RunWorkflowParams`
 - Result: `RunSummary`
-- Errors: `NOT_NEGOTIATED` (1001), `WORKFLOW_NOT_FOUND` (1200)
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `WORKFLOW_NOT_FOUND` (1200)
 - Taught in: [workflows.md](../../user/tutorials/workflows.md)
 
 ## `run.list`
@@ -183,7 +183,7 @@ Streams a run as run.changed until it finishes or waits for approval.
 
 ## `run.changed`
 
-A watched run changed, sent while run.watch runs.
+A watched run changed, sent while run.watch runs, and once by run.steer as it queues the instruction.
 
 - Direction: notification, daemon to client
 - Params: `RunChangedParams`
@@ -197,7 +197,7 @@ Approves or rejects the step, or the tool call, a run is waiting on.
 - Direction: request, client to daemon, answered with a response
 - Params: `ApproveRunParams`
 - Result: `RunSummary`
-- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `RUN_NOT_WAITING` (1202), `CANCELLED` (1002)
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `RUN_NOT_FOUND` (1201), `RUN_NOT_WAITING` (1202), `CANCELLED` (1002)
 - Taught in: [workflows.md](../../user/tutorials/workflows.md)
 
 ## `run.cancel`
@@ -208,6 +208,16 @@ Stops a run. A finished run is left as it is.
 - Params: `RunParams`
 - Result: `RunSummary`
 - Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `CANCELLED` (1002)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `run.steer`
+
+Sends a running run's model an instruction. Sends run.changed once it's queued, and answers once the model takes it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SteerRunParams`
+- Result: `RunSummary`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `RUN_NOT_FOUND` (1201), `RUN_FINISHED` (1204), `CANCELLED` (1002)
 - Taught in: [workflows.md](../../user/tutorials/workflows.md)
 
 ## `tool.list`
@@ -232,12 +242,12 @@ Changes the grade a tool's calls run at, never below its floor.
 
 ## `tool.decide`
 
-Approves or declines a tool call waiting for a person, then reports it.
+Approves or declines a tool call waiting for a person, then reports it. With standing, the approval also lets the same tool's later G2 calls in that chat answer or run go without asking.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `DecideCallParams`
 - Result: `ToolCallInfo`
-- Errors: `NOT_NEGOTIATED` (1001), `CALL_NOT_WAITING` (1301), `CANCELLED` (1002)
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `CALL_NOT_WAITING` (1301), `CANCELLED` (1002)
 - Taught in: [tools.md](../../user/tutorials/tools.md)
 
 ## `playbook.list`
@@ -388,6 +398,56 @@ Discards a suggested memory or forgets a kept one.
 - Result: `none`
 - Errors: `NOT_NEGOTIATED` (1001), `MEMORY_NOT_FOUND` (1700)
 - Taught in: [memories.md](../../user/tutorials/memories.md)
+
+## `workspace.list`
+
+Lists every workspace, the general one first, with its folder and how much it holds.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `WorkspacesResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `workspace.files`
+
+Lists the files in the general workspace or a playbook's, with each one's size and when it changed.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WorkspaceParams`
+- Result: `WorkspaceFilesResult`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `workspace.read`
+
+Reads a file in a workspace, its text cut short past 256 KiB.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WorkspaceFileParams`
+- Result: `WorkspaceText`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `PLAYBOOK_NOT_FOUND` (1400), `WORKSPACE_FILE_NOT_FOUND` (1800)
+- Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `workspace.delete`
+
+Deletes a file from a workspace, along with any folder it leaves empty.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WorkspaceFileParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `PLAYBOOK_NOT_FOUND` (1400), `WORKSPACE_FILE_NOT_FOUND` (1800)
+- Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `workspace.clear`
+
+Deletes every file and folder in a workspace.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `WorkspaceParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
 
 ## Keywords
 

@@ -21,7 +21,7 @@ impl Driver<'_> {
         input: &str,
         resumed: Option<Resumed>,
     ) -> Result<Step, StateError> {
-        let Self { shared, id, controller, cancel } = *self;
+        let Self { shared, id, controller, cancel, max_turns } = *self;
         if resumed.is_none() {
             shared.store.begin_step(id, position, StepStatus::Running).await?;
             shared.engine.announce(id);
@@ -37,6 +37,7 @@ impl Driver<'_> {
             caller: Caller { client: controller.to_owned(), step: Some(at) },
             cancel,
             playbook: playbook.as_deref(),
+            max_turns,
         };
         let mut host = RunHost { shared, run: id, position, last: None };
         let (result, next) = match tool_loop::converse(shared, ask, &mut host, resumed).await {
@@ -118,9 +119,32 @@ impl Host for RunHost<'_> {
     }
 
     async fn changed(&mut self, place: Place, call: &ToolCallInfo) -> Result<(), StateError> {
-        let result = call.result.clone();
-        self.shared.store.update_call(self.at(place), call.status, result).await?;
+        let (result, grant) = (call.result.clone(), call.grant.clone());
+        self.shared.store.update_call(self.at(place), call.status, result, grant).await?;
         self.shared.engine.announce(self.run);
         Ok(())
+    }
+
+    async fn steers(&mut self, round: usize) -> Result<Vec<String>, StateError> {
+        let taken = self.shared.engine.take_steers(self.run);
+        if taken.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (texts, read): (Vec<String>, Vec<_>) = taken.into_iter().unzip();
+        self.shared.store.record_steers(self.run, self.position, round, texts.clone()).await?;
+        for read in read {
+            // A sender that gave up already is told nothing; the model reads it either way.
+            let _ = read.send(());
+        }
+        self.shared.engine.announce(self.run);
+        Ok(texts)
+    }
+
+    fn steered(&self) -> bool {
+        self.shared.engine.steered(self.run)
+    }
+
+    fn standing(&mut self, tool: &str) -> Option<String> {
+        self.shared.engine.standing(self.run, tool)
     }
 }

@@ -7,12 +7,14 @@ import {
   answer,
   callsTo,
   cardOf,
+  groupOf,
   noteOf,
   playbook,
   press,
   refusing,
   resetDaemon,
   save,
+  sectionsShown,
   settle,
   skill,
   specsSent,
@@ -64,6 +66,26 @@ describe("Skills", () => {
     expect(cardOf("Plain language").queryByText("No playbook yet")).not.toBeNull();
   });
 
+  it("skills_grouped_under_each_category_with_the_uncategorized_last", async () => {
+    await openSkills([
+      skill({ name: "Tables", category: "Data" }),
+      skill({ name: "Loose" }),
+      skill({ name: "Plain language", category: "Writing" }),
+      skill({ name: "Charts", category: "data" }),
+    ]);
+    expect(sectionsShown()).toEqual([
+      ["Data", "Tables", "Charts"],
+      ["Writing", "Plain language"],
+      ["No Category", "Loose"],
+    ]);
+  });
+
+  it("skills_none_in_a_category_list_without_a_section_heading", async () => {
+    await openSkills([skill({}), skill({ name: "Loose" })]);
+    expect(sectionsShown()).toEqual([]);
+    expect(cardOf("Loose").queryByRole("button", { name: "Edit" })).not.toBeNull();
+  });
+
   it("skills_none_saved_says_no_skills_yet", async () => {
     await openSkills([]);
     expect(screen.queryByRole("heading", { name: "No skills yet" })).not.toBeNull();
@@ -105,6 +127,7 @@ describe("SkillEditor", () => {
       {
         name: "Tables",
         description: "Lays figures out so they compare.",
+        category: "",
         text: "Put figures in a table, one row each.",
       },
     ]);
@@ -119,10 +142,39 @@ describe("SkillEditor", () => {
       {
         name: "Plain words",
         description: skill({}).description,
+        category: "",
         text: skill({}).text,
         replaces: "Plain language",
       },
     ]);
+  });
+
+  it("skill_editor_saving_an_edit_keeps_its_category", async () => {
+    const sent = specsSent("save_skill", skill());
+    await openEditor([skill({ category: "Writing" })], "Plain language");
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ category: "Writing" })]);
+  });
+
+  it("skill_editor_category_suggests_each_category_in_use_once_in_order", async () => {
+    await openEditor(
+      [
+        skill({ name: "Tables", category: "Data" }),
+        skill({ name: "Plain language", category: "Writing" }),
+        skill({ name: "Charts", category: "data" }),
+      ],
+      "Plain language",
+    );
+    const picks = groupOf("Categories in use").getAllByRole("button");
+    expect(picks.map((pick) => pick.textContent)).toEqual(["Data", "Writing"]);
+  });
+
+  it("skill_editor_category_suggestion_pressed_is_saved", async () => {
+    const sent = specsSent("save_skill", skill());
+    await openEditor([skill({}), skill({ name: "Tables", category: "Data" })], "Plain language");
+    fireEvent.click(groupOf("Categories in use").getByRole("button", { name: "Data" }));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ category: "Data" })]);
   });
 
   it("skill_editor_saved_goes_back_to_the_skills", async () => {
@@ -142,6 +194,7 @@ describe("SkillEditor", () => {
     ["/name", "Name"],
     ["/replaces", "Name"],
     ["/description", "What it's for (optional)"],
+    ["/category", "Category (optional)"],
     ["/text", "Know-how"],
   ])("skill_editor_save_refused_at_%s_marks_%s_with_the_reason", async (field, label) => {
     await saveRefused(field, "That can't be saved.");

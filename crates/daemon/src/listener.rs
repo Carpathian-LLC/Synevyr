@@ -20,8 +20,10 @@ use crate::context::Shared;
 use crate::engine::{self, Engine};
 use crate::model_log::ModelLog;
 use crate::secrets::SecretStore;
+use crate::session::Chats;
 use crate::state::Store;
 use crate::tools::{Gate, Registry};
+use crate::workspaces::{PythonRuntime, Workspaces};
 use crate::{DaemonError, connection, providers};
 
 /// A daemon that has claimed its socket and opened its state store, ready to serve.
@@ -31,23 +33,39 @@ pub struct Daemon {
 }
 
 impl Daemon {
-    /// Creates the home folder, claims the socket, then opens and migrates the state store and
-    /// picks back up every run left waiting for approval. The socket comes first because
-    /// opening the store repairs runs left going, which would fail the live runs of a daemon
-    /// already serving `home`.
+    /// [`Self::bind_with`] the Python runtime in the `python` folder beside this program, where
+    /// the command-line tool's install puts it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when [`Self::bind_with`] does.
+    pub async fn bind(home: &Home, secrets: Arc<dyn SecretStore>) -> Result<Self, DaemonError> {
+        Self::bind_with(home, secrets, PythonRuntime::beside_this_program(home)).await
+    }
+
+    /// Creates the home folder, claims the socket, then opens and migrates the state store,
+    /// deletes the workspaces of removed playbooks, and picks back up every run left waiting
+    /// for approval. The socket comes first because opening the store repairs runs left going,
+    /// which would fail the live runs of a daemon already serving `home`. Code models write
+    /// runs on `runtime`, loaded the first time code runs.
     ///
     /// # Errors
     ///
     /// Fails when another daemon already serves `home`, or a file, the socket or the state
     /// store can't be created.
-    pub async fn bind(home: &Home, secrets: Arc<dyn SecretStore>) -> Result<Self, DaemonError> {
+    pub async fn bind_with(
+        home: &Home,
+        secrets: Arc<dyn SecretStore>,
+        runtime: PythonRuntime,
+    ) -> Result<Self, DaemonError> {
         let endpoint = home.endpoint()?;
         platform::create_private_dir(home.root())?;
         let http = providers::http_client().map_err(DaemonError::Http)?;
         let listener = platform::Listener::bind(&endpoint).await?;
         let store = Store::open(&home.state_file()).inspect_err(|_| listener.remove())?;
         let background = TaskTracker::new();
-        let tools = Registry::new(Arc::clone(&secrets));
+        let workspaces = Workspaces::new(home.workspaces(), runtime);
+        let tools = Registry::new(Arc::clone(&secrets), workspaces);
         let shared = Shared {
             store,
             secrets,
@@ -57,6 +75,7 @@ impl Daemon {
             engine: Engine::default(),
             tools,
             gate: Gate::default(),
+            chats: Chats::default(),
             stopping: CancellationToken::new(),
             background,
         };
@@ -64,6 +83,8 @@ impl Daemon {
         // Integrations' tools come first, so a run that waited on one finds it again.
         let integrated = shared.tools.integrated().load(&shared.store).await;
         integrated.inspect_err(|_| listener.remove())?;
+        let workspaces = shared.tools.workspaces().every(&shared.store).await;
+        workspaces.inspect_err(|_| listener.remove())?;
         engine::resume(&shared).await.inspect_err(|_| listener.remove())?;
         Ok(Self { listener, shared })
     }

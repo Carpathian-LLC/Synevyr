@@ -12,12 +12,15 @@ use synevyr_protocol::methods::{Grade, ToolInfo};
 use tokio::sync::OnceCell;
 
 use super::builtin::{Builtin, math_calculate, runs_read_output, time_now, web_fetch};
+use super::code::code_run;
 use super::integrated::{self, Integrated, IntegratedTool};
-use super::memory;
 use super::web_fetch::{FetchLimits, NetworkGuard, WebClient};
+use super::workspace::workspace_of;
+use super::{memory, workspace};
 use crate::providers::ToolSpec;
 use crate::secrets::SecretStore;
 use crate::state::{StateError, Store};
+use crate::workspaces::Workspaces;
 
 /// A tool models can call: one built into the daemon, or one an integration's server offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,46 +32,66 @@ pub enum Tool {
 }
 
 /// The tools, and what running them shares: the web client fetches go through, built on the
-/// first fetch so a daemon whose models never fetch never builds one, and each integration's
-/// client.
+/// first fetch so a daemon whose models never fetch never builds one, each integration's
+/// client, and the workspaces files are kept and code runs in.
 #[derive(Debug)]
 pub struct Registry {
     guard: NetworkGuard,
     web: OnceCell<WebClient>,
     integrated: Integrated,
+    workspaces: Workspaces,
 }
 
+/// A registry whose workspaces sit in a folder no test writes to. A test that runs a
+/// workspace tool or code gives the registry its own folder with [`Registry::working_in`].
 #[cfg(test)]
 impl Default for Registry {
     fn default() -> Self {
-        Self::new(Arc::new(crate::secrets::MemoryStore::default()))
+        Self::working_in(&std::env::temp_dir().join("synevyr-unused-workspaces"))
     }
 }
 
 impl Registry {
-    /// The built-in tools, with integrations' secrets read from `keychain`. Integrations'
-    /// tools join with [`Integrated::load`].
+    /// The built-in tools, with integrations' secrets read from `keychain` and files kept in
+    /// `workspaces`. Integrations' tools join with [`Integrated::load`].
     #[must_use]
-    pub fn new(keychain: Arc<dyn SecretStore>) -> Self {
-        Self::guarded(NetworkGuard::STRICT, keychain)
+    pub fn new(keychain: Arc<dyn SecretStore>, workspaces: Workspaces) -> Self {
+        Self::guarded(NetworkGuard::STRICT, keychain, workspaces)
     }
 
-    fn guarded(guard: NetworkGuard, keychain: Arc<dyn SecretStore>) -> Self {
-        Self { guard, web: OnceCell::new(), integrated: Integrated::new(keychain) }
+    fn guarded(
+        guard: NetworkGuard,
+        keychain: Arc<dyn SecretStore>,
+        workspaces: Workspaces,
+    ) -> Self {
+        Self { guard, web: OnceCell::new(), integrated: Integrated::new(keychain), workspaces }
+    }
+
+    /// A registry whose workspaces sit in `folder`, running code on the runtime this
+    /// repository's build fetched.
+    #[cfg(test)]
+    pub(crate) fn working_in(folder: &std::path::Path) -> Self {
+        let keychain = Arc::new(crate::secrets::MemoryStore::default());
+        Self::new(keychain, Workspaces::testing(folder))
     }
 
     /// A registry whose fetches may reach this machine, so a test can fetch from a server on
     /// it.
     #[cfg(test)]
     pub(crate) fn allowing_loopback() -> Self {
-        let keychain = Arc::new(crate::secrets::MemoryStore::default());
-        Self::guarded(NetworkGuard::allowing_loopback(), keychain)
+        Self { guard: NetworkGuard::allowing_loopback(), ..Self::default() }
     }
 
     /// The integrations' tools and clients.
     #[must_use]
     pub fn integrated(&self) -> &Integrated {
         &self.integrated
+    }
+
+    /// The workspaces files are kept and code runs in.
+    #[must_use]
+    pub fn workspaces(&self) -> &Workspaces {
+        &self.workspaces
     }
 
     /// The tool `name` names: the name a model calls it by, or the one clients use.
@@ -110,7 +133,20 @@ impl Registry {
         arguments: &Value,
         playbook: Option<&str>,
     ) -> Result<String, String> {
+        let folder = || workspace_of(&self.workspaces, store, playbook);
         match tool {
+            Tool::Builtin(Builtin::CodeRun) => {
+                code_run(&self.workspaces, &folder().await?, arguments).await
+            }
+            Tool::Builtin(Builtin::WorkspaceList) => {
+                workspace::list(&folder().await?, arguments).await
+            }
+            Tool::Builtin(Builtin::WorkspaceRead) => {
+                workspace::read(&folder().await?, arguments).await
+            }
+            Tool::Builtin(Builtin::WorkspaceWrite) => {
+                workspace::write(&folder().await?, arguments).await
+            }
             Tool::Builtin(Builtin::MathCalculate) => math_calculate(arguments),
             Tool::Builtin(Builtin::MemorySearch) => {
                 memory::search(store, playbook, arguments).await
@@ -120,13 +156,16 @@ impl Registry {
             }
             Tool::Builtin(Builtin::RunsReadOutput) => runs_read_output(store, arguments).await,
             Tool::Builtin(Builtin::TimeNow) => time_now(arguments),
-            Tool::Builtin(Builtin::WebFetch) => {
-                let build = || async { WebClient::new(self.guard, FetchLimits::default()) };
-                let client = self.web.get_or_try_init(build).await.map_err(|e| e.to_string())?;
-                web_fetch(client, arguments).await
-            }
+            Tool::Builtin(Builtin::WebFetch) => self.run_web_fetch(arguments).await,
             Tool::Integrated(tool) => self.integrated.run(store, &tool, arguments).await,
         }
+    }
+
+    /// Runs a `web.fetch` call through the one web client, built on the first fetch.
+    async fn run_web_fetch(&self, arguments: &Value) -> Result<String, String> {
+        let build = || async { WebClient::new(self.guard, FetchLimits::default()) };
+        let client = self.web.get_or_try_init(build).await.map_err(|e| e.to_string())?;
+        web_fetch(client, arguments).await
     }
 }
 

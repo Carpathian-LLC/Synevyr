@@ -6,6 +6,7 @@
 mod commands;
 mod know_how;
 mod output;
+mod workspace;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -51,6 +52,10 @@ enum Command {
     /// A model can only suggest one, and it reaches no model until you keep it.
     #[command(subcommand)]
     Memory(know_how::MemoryCommand),
+    /// List, read, delete and clear the files in workspaces: the folders where models write
+    /// files and run code, one for each playbook and a general one.
+    #[command(subcommand)]
+    Workspace(workspace::WorkspaceCommand),
     /// Connect your own MCP servers, on this machine or remote, so models can call their
     /// tools. List, refresh and remove them.
     #[command(subcommand)]
@@ -127,8 +132,13 @@ enum ToolCommand {
 
 #[derive(Subcommand)]
 enum PlaybookCommand {
-    /// List every playbook, with how many tools each offers.
-    List,
+    /// List every playbook by category, with how many tools each offers.
+    List {
+        /// Only the playbooks in this category, such as Reconnaissance, in any case. `none`
+        /// lists the ones with no category.
+        #[arg(long)]
+        category: Option<String>,
+    },
     /// Show a playbook in full: its skills, its tools, which run without asking, its model and
     /// its instructions.
     Show {
@@ -216,6 +226,10 @@ struct SavePlaybook {
     /// One line on what it's for.
     #[arg(long, default_value = "")]
     description: String,
+    /// The category it's listed under, such as Reconnaissance. Leave it out to list it with
+    /// no category.
+    #[arg(long, default_value = "")]
+    category: String,
     /// What the model is told first: the role, and how to work in it.
     #[arg(long)]
     instructions: String,
@@ -245,6 +259,7 @@ impl SavePlaybook {
         let playbook = PlaybookSpec {
             name: self.name,
             description: self.description,
+            category: self.category,
             instructions: self.instructions,
             skills: self.skills,
             tools: self.tools,
@@ -278,16 +293,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Daemon => commands::daemon(&home).await,
         Command::Status => commands::status(&home).await,
         Command::Provider(command) => provider_command(&home, command).await,
-        Command::Tool(ToolCommand::List) => commands::tools(&home).await,
-        Command::Tool(ToolCommand::Grade { tool, grade }) => {
-            commands::grade_tool(&home, &tool, grade).await
-        }
-        Command::Tool(ToolCommand::Decide { call, approve, .. }) => {
-            commands::decide_call(&home, &call, approve).await
-        }
+        Command::Tool(command) => tool_command(&home, command).await,
         Command::Playbook(command) => playbook_command(&home, command).await,
         Command::Skill(command) => know_how::skill_command(&home, command).await,
         Command::Memory(command) => know_how::memory_command(&home, command).await,
+        Command::Workspace(command) => workspace::workspace_command(&home, command).await,
         Command::Integration(command) => integration_command(&home, command).await,
         Command::Models => commands::models(&home).await,
         Command::Ask { model, playbook, prompt } => {
@@ -307,9 +317,19 @@ async fn provider_command(home: &Home, command: ProviderCommand) -> anyhow::Resu
     }
 }
 
+async fn tool_command(home: &Home, command: ToolCommand) -> anyhow::Result<()> {
+    match command {
+        ToolCommand::List => commands::tools(home).await,
+        ToolCommand::Grade { tool, grade } => commands::grade_tool(home, &tool, grade).await,
+        ToolCommand::Decide { call, approve, .. } => {
+            commands::decide_call(home, &call, approve).await
+        }
+    }
+}
+
 async fn playbook_command(home: &Home, command: PlaybookCommand) -> anyhow::Result<()> {
     match command {
-        PlaybookCommand::List => commands::playbooks(home).await,
+        PlaybookCommand::List { category } => commands::playbooks(home, category.as_deref()).await,
         PlaybookCommand::Show { name } => commands::show_playbook(home, &name).await,
         PlaybookCommand::Save(playbook) => {
             commands::save_playbook(home, &playbook.into_params()).await

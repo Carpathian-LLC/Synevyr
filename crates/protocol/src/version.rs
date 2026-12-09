@@ -17,7 +17,7 @@ pub struct Version {
 }
 
 /// The newest version this build speaks.
-pub const CURRENT: Version = Version { major: 1, minor: 5 };
+pub const CURRENT: Version = Version { major: 1, minor: 6 };
 
 /// Every version this build speaks, newest first. The daemon keeps the previous major for one
 /// release cycle after a breaking change, so an update never strands a client.

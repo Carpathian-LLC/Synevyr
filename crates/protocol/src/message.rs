@@ -123,6 +123,8 @@ impl ErrorCode {
     pub const RUN_NOT_WAITING: Self = Self(1_202);
     /// Another workflow is already saved under that name.
     pub const WORKFLOW_EXISTS: Self = Self(1_203);
+    /// The run has finished, so there's nothing left to steer.
+    pub const RUN_FINISHED: Self = Self(1_204);
     /// No tool with that name exists.
     pub const TOOL_NOT_FOUND: Self = Self(1_300);
     /// No tool call with that id is waiting for a decision: it was decided, or it stopped.
@@ -158,6 +160,8 @@ impl ErrorCode {
     pub const SKILL_IN_USE: Self = Self(1_602);
     /// No memory has that id.
     pub const MEMORY_NOT_FOUND: Self = Self(1_700);
+    /// No file is at that path in the workspace.
+    pub const WORKSPACE_FILE_NOT_FOUND: Self = Self(1_800);
 
     /// The constant's name, as the method index and SDKs spell it.
     #[must_use]
@@ -183,6 +187,7 @@ impl ErrorCode {
             Self::RUN_NOT_FOUND => "RUN_NOT_FOUND",
             Self::RUN_NOT_WAITING => "RUN_NOT_WAITING",
             Self::WORKFLOW_EXISTS => "WORKFLOW_EXISTS",
+            Self::RUN_FINISHED => "RUN_FINISHED",
             Self::TOOL_NOT_FOUND => "TOOL_NOT_FOUND",
             Self::CALL_NOT_WAITING => "CALL_NOT_WAITING",
             Self::GRADE_BELOW_FLOOR => "GRADE_BELOW_FLOOR",
@@ -200,6 +205,7 @@ impl ErrorCode {
             Self::SKILL_EXISTS => "SKILL_EXISTS",
             Self::SKILL_IN_USE => "SKILL_IN_USE",
             Self::MEMORY_NOT_FOUND => "MEMORY_NOT_FOUND",
+            Self::WORKSPACE_FILE_NOT_FOUND => "WORKSPACE_FILE_NOT_FOUND",
             Self(_) => "UNKNOWN",
         }
     }

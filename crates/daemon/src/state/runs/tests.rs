@@ -17,7 +17,8 @@ impl Store {
         controller: &str,
         input: &str,
     ) -> Result<RunSummary, StateError> {
-        let Some((run, _)) = self.start_run_of(&workflow.name, controller, input).await? else {
+        let started = self.start_run_of(&workflow.name, controller, input, None).await?;
+        let Some((run, _)) = started else {
             panic!("a fixture's workflow {} isn't saved", workflow.name)
         };
         Ok(run)
@@ -73,7 +74,7 @@ async fn start_run_of_a_workflow_renamed_since_it_was_named_records_no_run() {
     saved(&store).await;
     let renamed = spec("w2", &[("Draft", StepKind::Model)]);
     store.save_workflow_over(renamed, Some("w".into())).await.unwrap();
-    assert_eq!(store.start_run_of("w", "app", "x").await.unwrap(), None);
+    assert_eq!(store.start_run_of("w", "app", "x", None).await.unwrap(), None);
     assert_eq!(store.runs(None).await.unwrap(), []);
 }
 
@@ -81,7 +82,7 @@ async fn start_run_of_a_workflow_renamed_since_it_was_named_records_no_run() {
 async fn start_run_of_returns_the_steps_the_run_was_recorded_with() {
     let store = Store::in_memory().unwrap();
     let workflow = saved(&store).await;
-    let (run, steps) = store.start_run_of("w", "app", "x").await.unwrap().unwrap();
+    let (run, steps) = store.start_run_of("w", "app", "x", None).await.unwrap().unwrap();
     assert_eq!(steps, workflow.steps);
     assert_eq!(store.waiting_runs().await.unwrap(), []);
     assert_eq!(run.steps_total, 3);
@@ -209,8 +210,20 @@ async fn waiting_runs_carry_each_steps_instruction_and_the_text_the_approval_wai
         steps: workflow.steps,
         from: 1,
         input: "draft".into(),
+        max_turns: None,
     };
     assert_eq!(store.waiting_runs().await.unwrap(), [plan]);
+}
+
+/// A run that works toward goals picks back up after a restart with the same turn limit.
+#[tokio::test]
+async fn waiting_runs_keep_the_turns_each_model_step_may_take() {
+    let store = Store::in_memory().unwrap();
+    saved(&store).await;
+    let (run, _) = store.start_run_of("w", "app", "x", Some(8)).await.unwrap().unwrap();
+    store.begin_step(run.id, 1, StepStatus::Waiting).await.unwrap();
+    let plans = store.waiting_runs().await.unwrap();
+    assert_eq!(plans.iter().map(|plan| plan.max_turns).collect::<Vec<_>>(), [Some(8)]);
 }
 
 #[tokio::test]

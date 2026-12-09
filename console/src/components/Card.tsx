@@ -1,5 +1,5 @@
 import type { JSX, ParentProps } from "solid-js";
-import { Show } from "solid-js";
+import { Show, createUniqueId } from "solid-js";
 
 import { Icon, type IconName } from "./Icon";
 
@@ -83,4 +83,44 @@ export function Row(props: RowProps) {
 
 export function RowList(props: ParentProps) {
   return <div class="row-list">{props.children}</div>;
+}
+
+export interface SettingIds {
+  name: string;
+  detail: string;
+  control: string;
+}
+
+export interface SettingRowProps {
+  name: string;
+  detail?: string;
+  control?: (ids: SettingIds) => JSX.Element;
+  children?: string;
+}
+
+export function SettingRow(props: SettingRowProps) {
+  const ids: SettingIds = {
+    name: createUniqueId(),
+    detail: createUniqueId(),
+    control: createUniqueId(),
+  };
+  return (
+    <Row
+      title={
+        <Show when={props.control} fallback={<span id={ids.name}>{props.name}</span>}>
+          <label id={ids.name} class="setting-name" for={ids.control}>
+            {props.name}
+          </label>
+        </Show>
+      }
+      detail={
+        props.detail === undefined ? undefined : (
+          <span id={ids.detail} class="setting-detail">
+            {props.detail}
+          </span>
+        )
+      }
+      trail={props.control?.(ids) ?? props.children}
+    />
+  );
 }

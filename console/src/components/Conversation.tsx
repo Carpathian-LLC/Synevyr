@@ -5,6 +5,7 @@ import { writtenSoFar } from "../text";
 import { Button } from "./Button";
 import { TextField } from "./Field";
 import { Revealed } from "./Revealed";
+import { Swap } from "./Swap";
 
 export function Conversation(props: ParentProps) {
   let log: HTMLDivElement | undefined;
@@ -50,9 +51,11 @@ export interface MessageProps extends ParentProps {
   mark?: JSX.Element;
   text: string;
   writing?: boolean;
+  working?: boolean;
 }
 
 export function Message(props: MessageProps) {
+  const written = () => writtenSoFar(props.text, props.writing);
   return (
     <div
       class="message"
@@ -66,7 +69,16 @@ export function Message(props: MessageProps) {
         {props.mark}
       </div>
       {props.children}
-      <Show when={writtenSoFar(props.text, props.writing) !== ""}>
+      <Show
+        when={written() !== ""}
+        fallback={
+          <Show when={props.working}>
+            <div class="message-working">
+              <Working />
+            </div>
+          </Show>
+        }
+      >
         <div class="message-text">
           <Show when={props.from === "model"} fallback={props.text}>
             <Revealed text={props.text} writing={props.writing} />
@@ -77,9 +89,18 @@ export function Message(props: MessageProps) {
   );
 }
 
+export function Working() {
+  return (
+    <span class="working" role="status" aria-label="Working">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
 export interface ComposerProps {
   value: string;
-  placeholder: string;
   busy: boolean;
   onInput: (value: string) => void;
   onSend: () => void;
@@ -93,18 +114,22 @@ export function Composer(props: ComposerProps) {
         label="Message"
         multiline
         value={props.value}
-        placeholder={props.placeholder}
         hint="Enter sends. Shift and Enter adds a new line."
         onInput={(value) => props.onInput(value)}
         onSubmit={() => props.onSend()}
       />
-      <Button
-        kind={props.busy ? "secondary" : "primary"}
-        icon={props.busy ? "stop" : undefined}
-        onClick={() => (props.busy ? props.onStop() : props.onSend())}
+      <Swap
+        when={props.busy}
+        fallback={
+          <Button kind="primary" onClick={() => props.onSend()}>
+            Send
+          </Button>
+        }
       >
-        {props.busy ? "Stop" : "Send"}
-      </Button>
+        <Button kind="secondary" icon="stop" onClick={() => props.onStop()}>
+          Stop
+        </Button>
+      </Swap>
     </div>
   );
 }

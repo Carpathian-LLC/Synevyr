@@ -37,12 +37,16 @@ async fn tool_list_names_every_built_in_tool_at_its_floor() {
     assert_eq!(
         listed,
         [
+            ("code.run", Grade::G1, Grade::G1),
             ("math.calculate", Grade::G0, Grade::G0),
             ("memory.search", Grade::G0, Grade::G0),
             ("memory.suggest", Grade::G1, Grade::G1),
             ("runs.read_output", Grade::G0, Grade::G0),
             ("time.now", Grade::G0, Grade::G0),
             ("web.fetch", Grade::G2, Grade::G2),
+            ("workspace.list", Grade::G0, Grade::G0),
+            ("workspace.read", Grade::G0, Grade::G0),
+            ("workspace.write", Grade::G1, Grade::G1),
         ]
     );
     assert!(tools.iter().all(|tool| tool.input_schema["type"] == "object"));
@@ -93,7 +97,17 @@ async fn session_complete_offers_the_tools_and_runs_a_g0_call_without_asking() {
     );
     let bodies = fake.completions();
     let offered = tools_offered(&bodies[0]);
-    assert_eq!(offered, ["math_calculate", "runs_read_output", "time_now", "web_fetch"]);
+    let every = [
+        "code_run",
+        "math_calculate",
+        "runs_read_output",
+        "time_now",
+        "web_fetch",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+    ];
+    assert_eq!(offered, every);
     assert_eq!(results_sent(&bodies[1]), ["42"]);
 }
 

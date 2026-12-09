@@ -1,4 +1,4 @@
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,6 +6,7 @@ import {
   callsTo,
   cardElement,
   cardOf,
+  noteOf,
   press,
   resetDaemon,
   settingsDaemon,
@@ -81,5 +82,33 @@ describe("Logs", () => {
     answer("open_logs_folder", () => null);
     await press("Open Folder");
     expect(cardOf("Logs").queryByText(CANT_OPEN)).toBeNull();
+  });
+});
+
+describe("Setting rows", () => {
+  const OPENS_AT_LOGIN = "Starts Synevyr in the background when you sign in to this computer.";
+  const loginSwitch = () => screen.getByRole("switch", { name: "Open at login" });
+  const after = (first: Element, second: Element) =>
+    (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it("settings_open_at_login_switch_follows_its_name_and_description", async () => {
+    await settle();
+    const texts = [screen.getByText("Open at login"), screen.getByText(OPENS_AT_LOGIN)];
+    expect(texts.map((text) => after(text, loginSwitch()))).toEqual([true, true]);
+  });
+
+  it("settings_open_at_login_switch_is_described_by_its_row", async () => {
+    await settle();
+    expect(noteOf(loginSwitch())).toBe(OPENS_AT_LOGIN);
+  });
+
+  it("settings_rows_hold_no_list_of_terms", async () => {
+    await settle();
+    expect(screen.queryAllByRole("term")).toHaveLength(0);
+  });
+
+  it("settings_service_row_with_a_value_of_zero_still_shows_it", async () => {
+    await settle();
+    expect(cardOf("Synevyr Service").queryByText("0")).not.toBeNull();
   });
 });

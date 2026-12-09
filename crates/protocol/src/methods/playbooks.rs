@@ -15,6 +15,10 @@ pub struct PlaybookSpec {
     /// One line on what it's for.
     #[serde(default)]
     pub description: String,
+    /// The group it's listed under, such as `Reconnaissance` (protocol 1.6). Empty leaves it
+    /// uncategorized, and a client from before categories sends none.
+    #[serde(default)]
+    pub category: String,
     /// What the model is told first, before the conversation and before a step's instruction.
     #[serde(default)]
     pub instructions: String,

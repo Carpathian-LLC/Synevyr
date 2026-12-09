@@ -17,7 +17,7 @@ mod window;
 
 use std::sync::Arc;
 
-use synevyr_daemon::{DaemonLog, KeychainStore};
+use synevyr_daemon::{DaemonLog, KeychainStore, PythonRuntime};
 use synevyr_protocol::Home;
 use tauri::{App, Manager, RunEvent};
 
@@ -82,7 +82,11 @@ fn set_up(app: &mut App) -> Result<(), AppError> {
     // Installed before a daemon binds, so it keeps what binding warns about, and started once
     // one, this app's or another's, has made the home folder private.
     let log = DaemonLog::install(&home);
-    let backend = tauri::async_runtime::block_on(Backend::start(home.clone(), secrets))?;
+    // Without its resource folder the app opens all the same, and a call that runs code says
+    // the runtime is missing.
+    let resources = app.path().resource_dir().unwrap_or_default();
+    let python = PythonRuntime::shipped_in(&resources, &home);
+    let backend = tauri::async_runtime::block_on(Backend::start(home.clone(), secrets, python))?;
     app.manage(backend);
     log.start();
     app.manage(log);

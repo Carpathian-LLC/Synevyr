@@ -7,6 +7,7 @@ import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Progress, Stat, StatRow } from "../components/Stat";
 import { RunStatusBadge } from "../components/Status";
+import { StopFailures, StopRun, createStopFailure, stoppable } from "../components/StopRun";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds, plural } from "../text";
 
@@ -35,6 +36,7 @@ export function Home() {
   const failedToday = () => today().filter((run) => run.status === "failed");
   const needsYou = () => [...waiting(), ...failedToday()];
   const counted = (list: api.RunSummary[]) => (api.loaded(runs) ? list.length : undefined);
+  const stopFailure = createStopFailure(all);
 
   return (
     <Page
@@ -46,6 +48,7 @@ export function Home() {
         </Button>
       }
     >
+      <StopFailures of={stopFailure} />
       <Show when={api.loaded(providers)?.length === 0}>
         <Card
           icon="connections"
@@ -107,7 +110,18 @@ export function Home() {
                       lead={<RunStatusBadge status={run.status} />}
                       title={run.workflow}
                       detail={run.error ?? `Run ${run.id}, started by ${run.controller}`}
-                      trail={ago(run.started_at, nowSeconds())}
+                      trail={
+                        <>
+                          <span>{ago(run.started_at, nowSeconds())}</span>
+                          <Show when={stoppable(run.status)}>
+                            <StopRun
+                              id={run.id}
+                              onStopped={() => refetchRuns()}
+                              onFailed={stopFailure.onFailed(run.id)}
+                            />
+                          </Show>
+                        </>
+                      }
                       onOpen={() => go({ to: "run", id: run.id })}
                     />
                   )}
@@ -125,7 +139,17 @@ export function Home() {
               <RowList>
                 <For each={running()}>
                   {(run) => (
-                    <Row title={run.workflow} onOpen={() => go({ to: "run", id: run.id })}>
+                    <Row
+                      title={run.workflow}
+                      onOpen={() => go({ to: "run", id: run.id })}
+                      trail={
+                        <StopRun
+                          id={run.id}
+                          onStopped={() => refetchRuns()}
+                          onFailed={stopFailure.onFailed(run.id)}
+                        />
+                      }
+                    >
                       <Progress done={run.steps_done} total={run.steps_total} />
                     </Row>
                   )}

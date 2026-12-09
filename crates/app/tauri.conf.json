@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "ai.carpathian.synevyr",
   "build": {
-    "beforeBuildCommand": "cargo xtask console",
-    "beforeDevCommand": "cargo xtask console --dev",
+    "beforeBuildCommand": "cargo xtask python && cargo xtask console",
+    "beforeDevCommand": "cargo xtask python && cargo xtask console --dev",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../../console/dist"
   },
@@ -44,8 +44,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../../target/python-wasi/python-3.15.2-wasi_sdk-33.zip": "python/python-3.15.2-wasi_sdk-33.zip"
+    },
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "entitlements": "Entitlements.plist"
     },
     "linux": {
       "deb": {

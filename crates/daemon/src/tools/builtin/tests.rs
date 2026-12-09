@@ -8,6 +8,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::{Builtin, MAX_OUTPUT_CHARS, math_calculate, output_of, runs_read_output, time_now};
 use crate::state::{StepResult, Store};
+use crate::tools::code::{DEFAULT_SECONDS, MAX_SECONDS, MEMORY_BYTES};
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
@@ -82,20 +83,34 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
     assert_eq!(names, sorted);
     let model_names: Vec<String> = Builtin::ALL.into_iter().map(Builtin::model_name).collect();
     let expected = [
+        "code_run",
         "math_calculate",
         "memory_search",
         "memory_suggest",
         "runs_read_output",
         "time_now",
         "web_fetch",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
     ];
     assert_eq!(model_names, expected);
 }
 
 #[test]
-fn builtin_floor_is_g2_for_web_fetch_g1_for_memory_suggest_and_g0_for_the_rest() {
+fn builtin_floor_is_g2_for_web_fetch_g1_for_what_writes_here_and_g0_for_the_rest() {
     let floors: Vec<Grade> = Builtin::ALL.into_iter().map(Builtin::floor).collect();
-    assert_eq!(floors, [Grade::G0, Grade::G0, Grade::G1, Grade::G0, Grade::G0, Grade::G2]);
+    let (g0, g1, g2) = (Grade::G0, Grade::G1, Grade::G2);
+    assert_eq!(floors, [g1, g0, g0, g1, g0, g0, g2, g0, g0, g1]);
+}
+
+#[test]
+fn description_of_code_run_names_the_limits_a_run_keeps_to() {
+    let described = Builtin::CodeRun.description();
+    let memory = format!("{} MiB", MEMORY_BYTES >> 20);
+    for limit in [DEFAULT_SECONDS.to_string(), MAX_SECONDS.to_string(), memory] {
+        assert!(described.contains(&limit), "{limit} is missing from: {described}");
+    }
 }
 
 #[test]

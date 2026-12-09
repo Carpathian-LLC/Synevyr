@@ -4,10 +4,12 @@ mod chat;
 mod integrations;
 mod memories;
 mod playbooks;
+mod runs;
 mod skills;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod workspaces;
 
 use std::future::Future;
 
@@ -17,9 +19,8 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 use synevyr_protocol::message::{MAX_LINE, Outcome, decode, encode, to_value};
 use synevyr_protocol::methods::{
-    self, AddProviderParams, ApproveRunParams, CancelParams, CatalogResult, ListRunsParams,
-    ModelsResult, ProviderInfo, ProvidersResult, RemoveProviderParams, RemoveWorkflowParams,
-    RunChangedParams, RunInfo, RunParams, RunSummary, RunWorkflowParams, RunsResult,
+    self, AddProviderParams, CancelParams, CatalogResult, ModelsResult, ProviderInfo,
+    ProvidersResult, RemoveProviderParams, RemoveWorkflowParams, RunChangedParams,
     SaveWorkflowParams, StatusResult, VersionParams, VersionResult, WorkflowInfo, WorkflowsResult,
 };
 use synevyr_protocol::version::SUPPORTED;
@@ -90,23 +91,6 @@ impl Client {
                 return outcome(method, response);
             }
         }
-    }
-
-    /// Follows run `run`: `on_change` gets the run now and after every change, until it
-    /// finishes or waits for approval, which is what the call returns. When `cancel` resolves
-    /// first, the watch stops with `CANCELLED` and the run carries on.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there's no such run, the watch is cancelled, or the connection breaks.
-    pub async fn watch_run(
-        &mut self,
-        run: u64,
-        mut on_change: impl FnMut(&RunInfo),
-        cancel: impl Future<Output = ()>,
-    ) -> Result<RunInfo, ClientError> {
-        let on_note = |changed: RunChangedParams| on_change(&changed.run);
-        self.stream(methods::RUN_WATCH, &RunParams { run }, on_note, cancel).await
     }
 
     /// Calls `method` and hands each `N` notification for it to `on_note` until it answers.
@@ -241,64 +225,6 @@ impl Client {
     pub async fn remove_workflow(&mut self, name: &str) -> Result<(), ClientError> {
         let params = RemoveWorkflowParams { name: name.to_owned() };
         self.call::<_, serde_json::Value>(methods::WORKFLOW_REMOVE, &params).await.map(drop)
-    }
-
-    /// Starts a run of `workflow` on `input`, with this client as its controller.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no workflow has that name, or with `INVALID_PARAMS` pointing at `/input` when
-    /// the input is blank.
-    pub async fn run_workflow(
-        &mut self,
-        workflow: &str,
-        input: &str,
-    ) -> Result<RunSummary, ClientError> {
-        let params = RunWorkflowParams { workflow: workflow.to_owned(), input: input.to_owned() };
-        self.call(methods::WORKFLOW_RUN, &params).await
-    }
-
-    /// The most recent runs, newest first, of `workflow` or of every workflow, with every older
-    /// run of theirs still waiting for approval.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the connection breaks.
-    pub async fn runs(&mut self, workflow: Option<&str>) -> Result<RunsResult, ClientError> {
-        let params = ListRunsParams { workflow: workflow.map(str::to_owned) };
-        self.call(methods::RUN_LIST, &params).await
-    }
-
-    /// One run with every step.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there's no such run.
-    pub async fn run(&mut self, run: u64) -> Result<RunInfo, ClientError> {
-        self.call(methods::RUN_GET, &RunParams { run }).await
-    }
-
-    /// Approves, or with `approve` false rejects, the step run `run` is waiting on. When a
-    /// model step's tool call is what waits, `true` runs the call and `false` declines it.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there's no such run or it isn't waiting.
-    pub async fn approve_run(
-        &mut self,
-        run: u64,
-        approve: bool,
-    ) -> Result<RunSummary, ClientError> {
-        self.call(methods::RUN_APPROVE, &ApproveRunParams { run, approve }).await
-    }
-
-    /// Stops run `run`. A finished run is left as it is.
-    ///
-    /// # Errors
-    ///
-    /// Fails when there's no such run.
-    pub async fn cancel_run(&mut self, run: u64) -> Result<RunSummary, ClientError> {
-        self.call(methods::RUN_CANCEL, &RunParams { run }).await
     }
 
     async fn send<P: Serialize>(

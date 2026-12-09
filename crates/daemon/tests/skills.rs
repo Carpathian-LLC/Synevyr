@@ -20,6 +20,7 @@ fn logs() -> SkillSpec {
     SkillSpec {
         name: "Log reading".into(),
         description: "Reads auth logs".into(),
+        category: "Defense".into(),
         text: "Read the newest lines first.".into(),
     }
 }
@@ -33,6 +34,7 @@ fn analyst(skills: &[&str]) -> SavePlaybookParams {
     let playbook = PlaybookSpec {
         name: "Analyst".into(),
         description: String::new(),
+        category: String::new(),
         instructions: "Show your working.".into(),
         skills: skills.iter().map(|skill| (*skill).to_owned()).collect(),
         tools: vec![],
@@ -54,13 +56,23 @@ async fn included(client: &mut Client, playbook: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn skill_list_of_a_new_daemon_is_the_three_starters_each_in_its_starter_playbook() {
+async fn skill_list_of_a_new_daemon_holds_the_first_starters_each_in_its_starter_playbook() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
     let skills = client.skills().await.unwrap().skills;
-    let listed: Vec<&str> = skills.iter().map(|info| info.skill.name.as_str()).collect();
-    assert_eq!(listed, ["Phishing triage", "Plain language", "Source checking"]);
+    let listed: Vec<(&str, &str)> = skills
+        .iter()
+        .map(|info| (info.skill.name.as_str(), info.skill.category.as_str()))
+        .filter(|(name, _)| ["Phishing triage", "Plain language", "Source checking"].contains(name))
+        .collect();
+    let expected = [
+        ("Phishing triage", "Defense"),
+        ("Plain language", "Writing"),
+        ("Source checking", "Research"),
+    ];
+    assert_eq!(listed, expected);
     assert!(skills.iter().all(|info| info.updated_at > 0 && !info.skill.text.is_empty()));
+    assert!(skills.iter().all(|info| !info.skill.category.is_empty()), "{skills:?}");
     assert_eq!(included(&mut client, "Writer").await, ["Plain language"]);
     assert_eq!(included(&mut client, "Researcher").await, ["Source checking"]);
     assert_eq!(included(&mut client, "Blue team").await, ["Phishing triage"]);
@@ -70,26 +82,47 @@ async fn skill_list_of_a_new_daemon_is_the_three_starters_each_in_its_starter_pl
 async fn skill_save_keeps_the_skill_trimmed_and_lists_it() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    let before = names(&mut client).await;
     let spec = SkillSpec {
         name: " Log reading ".into(),
         description: " Reads auth logs ".into(),
+        category: " Defense ".into(),
         text: "\nRead the newest lines first.\n".into(),
     };
     let saved = client.save_skill(&new(spec)).await.unwrap();
     assert_eq!(saved.skill, logs());
-    let expected = ["Log reading", "Phishing triage", "Plain language", "Source checking"];
+    let mut expected = before;
+    expected.push("Log reading".into());
+    expected.sort();
     assert_eq!(names(&mut client).await, expected);
+    let listed = client.skills().await.unwrap().skills;
+    let logs = listed.iter().find(|info| info.skill.name == "Log reading").unwrap();
+    assert_eq!(logs.skill.category, "Defense");
+}
+
+#[tokio::test]
+async fn skill_save_with_no_category_keeps_it_uncategorized() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut client = daemon.client().await.unwrap();
+    let params = new(SkillSpec { category: String::new(), ..logs() });
+    let saved = client.save_skill(&params).await.unwrap();
+    assert_eq!(saved.skill.category, "");
 }
 
 #[tokio::test]
 async fn skill_save_refuses_each_wrong_field_at_its_pointer_and_saves_nothing() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    let before = names(&mut client).await;
     let cases = [
         (SkillSpec { name: " ".into(), ..logs() }, at(ErrorCode::INVALID_PARAMS, "/name")),
         (
             SkillSpec { description: "Two\nlines".into(), ..logs() },
             at(ErrorCode::INVALID_PARAMS, "/description"),
+        ),
+        (
+            SkillSpec { category: "Defense\tand more".into(), ..logs() },
+            at(ErrorCode::INVALID_PARAMS, "/category"),
         ),
         (SkillSpec { text: " ".into(), ..logs() }, at(ErrorCode::INVALID_PARAMS, "/text")),
         (
@@ -103,18 +136,23 @@ async fn skill_save_refuses_each_wrong_field_at_its_pointer_and_saves_nothing() 
     let renaming = SaveSkillParams { skill: logs(), replaces: Some("  ".into()) };
     let renamed = client.save_skill(&renaming).await;
     assert_eq!(refusal(renamed), at(ErrorCode::INVALID_PARAMS, "/replaces"));
-    assert_eq!(names(&mut client).await, ["Phishing triage", "Plain language", "Source checking"]);
+    assert_eq!(names(&mut client).await, before);
 }
 
 #[tokio::test]
 async fn skill_save_replacing_renames_it_and_every_playbook_that_includes_it_follows() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    let before = names(&mut client).await;
     client.save_playbook(&analyst(&["Plain language"])).await.unwrap();
     let clear = SkillSpec { name: "Clear writing".into(), ..logs() };
     let renaming = SaveSkillParams { skill: clear, replaces: Some("Plain language".into()) };
     client.save_skill(&renaming).await.unwrap();
-    assert_eq!(names(&mut client).await, ["Clear writing", "Phishing triage", "Source checking"]);
+    let mut expected: Vec<String> =
+        before.into_iter().filter(|name| name != "Plain language").collect();
+    expected.push("Clear writing".into());
+    expected.sort();
+    assert_eq!(names(&mut client).await, expected);
     assert_eq!(included(&mut client, "Writer").await, ["Clear writing"]);
     assert_eq!(included(&mut client, "Analyst").await, ["Clear writing"]);
 }
@@ -123,9 +161,10 @@ async fn skill_save_replacing_renames_it_and_every_playbook_that_includes_it_fol
 async fn skill_remove_deletes_it_and_an_unknown_name_is_not_found_at_the_name() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    let before = names(&mut client).await;
     client.save_skill(&new(logs())).await.unwrap();
     client.remove_skill("Log reading").await.unwrap();
-    assert_eq!(names(&mut client).await, ["Phishing triage", "Plain language", "Source checking"]);
+    assert_eq!(names(&mut client).await, before);
     let again = client.remove_skill("Log reading").await;
     assert_eq!(refusal(again), at(ErrorCode::SKILL_NOT_FOUND, "/name"));
 }
@@ -134,14 +173,14 @@ async fn skill_remove_deletes_it_and_an_unknown_name_is_not_found_at_the_name() 
 async fn skill_remove_of_one_a_playbook_includes_is_in_use_and_names_the_playbooks() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
-    client.save_playbook(&analyst(&["Plain language"])).await.unwrap();
-    let error = client.remove_skill("Plain language").await.unwrap_err();
+    client.save_playbook(&analyst(&["Phishing triage"])).await.unwrap();
+    let error = client.remove_skill("Phishing triage").await.unwrap_err();
     let error = error.rpc().unwrap();
     assert_eq!((error.code, error.field()), (ErrorCode::SKILL_IN_USE, Some("/name")));
-    assert!(error.message.contains("Analyst, Writer"), "{error}");
+    assert!(error.message.contains("Analyst, Blue team"), "{error}");
     client.remove_playbook("Analyst").await.unwrap();
-    client.remove_playbook("Writer").await.unwrap();
-    client.remove_skill("Plain language").await.unwrap();
+    client.remove_playbook("Blue team").await.unwrap();
+    client.remove_skill("Phishing triage").await.unwrap();
 }
 
 #[tokio::test]

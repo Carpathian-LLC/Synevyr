@@ -6,8 +6,8 @@
 use synevyr_protocol::methods::{ChatMessage, MemoryState, Role as Speaker};
 use synevyr_protocol::{ErrorCode, RpcError};
 
-use super::Halt;
 use super::briefing::briefing;
+use super::{Halt, goal};
 use crate::context::Shared;
 use crate::providers::ToolSpec;
 use crate::tools::{Builtin, Preauthorized, Registry, Tool};
@@ -90,9 +90,23 @@ impl Role {
         named.map(|tool| tool.name().to_owned()).collect()
     }
 
-    /// `PLAYBOOK_NEEDS_TOOLS` at `/model` when the role is a playbook that lists tools, which
-    /// `model` can't call.
-    pub(super) fn refuses(&self, model: &str) -> Option<RpcError> {
+    /// Offers the model the goal report as well, in place of any tool of the same name.
+    pub(super) fn aim(&mut self) {
+        self.tools.retain(|spec| spec.name != goal::CALLED);
+        self.tools.push(goal::spec());
+    }
+
+    /// Why `model`, which can't call tools, can't answer in this role: `INVALID_PARAMS` at
+    /// `/max_turns` when it works toward a goal, which it reports met with a call, or
+    /// `PLAYBOOK_NEEDS_TOOLS` at `/model` when the role is a playbook that lists tools.
+    pub(super) fn refuses(&self, model: &str, goal: bool) -> Option<RpcError> {
+        if goal {
+            let why = format!(
+                "{model} can't call tools, so it can't report a goal met. Pick a model that can \
+                 call tools, or run without a turn limit."
+            );
+            return Some(RpcError::invalid_field("/max_turns", why));
+        }
         let name = self.name.as_deref().filter(|_| !self.tools.is_empty())?;
         let why = format!(
             "{model} can't call tools, and the {name} playbook works with tools. Pick a model \

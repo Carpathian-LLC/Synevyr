@@ -43,6 +43,7 @@ fn gates_order_and_commands_match_the_testing_standard_section_5() {
     assert_eq!(
         gates,
         [
+            ("python", "in process".to_owned()),
             ("console", "in process".to_owned()),
             ("format", "cargo fmt --all --check".to_owned()),
             ("lints", "cargo clippy --workspace --all-targets -- --deny warnings".to_owned()),

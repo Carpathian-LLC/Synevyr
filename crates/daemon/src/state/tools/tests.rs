@@ -1,6 +1,6 @@
 use serde_json::json;
 use synevyr_protocol::methods::{
-    CallStatus, Grade, RunStatus, StepKind, StepStatus, ToolCallInfo, Wire,
+    CallGrant, CallStatus, Grade, RunStatus, StepKind, StepStatus, ToolCallInfo, Wire,
 };
 
 use super::{CallAt, StoredCall, StoredRound};
@@ -25,6 +25,7 @@ fn call(at: CallAt, tool: &str, arguments: serde_json::Value) -> StoredCall {
         arguments,
         status: CallStatus::Pending,
         result: None,
+        grant: None,
     };
     StoredCall { provider_id: format!("call_{}", at.seq), called: tool.replace('.', "_"), info }
 }
@@ -125,14 +126,14 @@ async fn update_call_waiting_rests_the_step_and_run_and_any_other_status_resumes
     let (store, run) = running().await;
     recorded(&store, run).await;
     let at = CallAt { run, position: 0, round: 0, seq: 0 };
-    store.update_call(at, CallStatus::Waiting, None).await.unwrap();
+    store.update_call(at, CallStatus::Waiting, None, None).await.unwrap();
     let info = store.run_info(run).await.unwrap().unwrap();
     assert_eq!(
         (info.summary.status, info.steps[0].status),
         (RunStatus::Waiting, StepStatus::Waiting)
     );
     assert_eq!(store.waiting_runs().await.unwrap()[0].input, "six sevens");
-    store.update_call(at, CallStatus::Done, Some("page".into())).await.unwrap();
+    store.update_call(at, CallStatus::Done, Some("page".into()), None).await.unwrap();
     let info = store.run_info(run).await.unwrap().unwrap();
     assert_eq!(
         (info.summary.status, info.steps[0].status),
@@ -146,9 +147,26 @@ async fn finish_run_stops_every_call_that_never_finished() {
     let (store, run) = running().await;
     recorded(&store, run).await;
     let at = CallAt { run, position: 0, round: 0, seq: 0 };
-    store.update_call(at, CallStatus::Done, Some("page".into())).await.unwrap();
+    store.update_call(at, CallStatus::Done, Some("page".into()), None).await.unwrap();
     store.finish_run(run, RunStatus::Cancelled, None).await.unwrap();
     let calls = store.run_info(run).await.unwrap().unwrap().steps[0].calls.clone();
     let statuses: Vec<_> = calls.iter().map(|call| call.status).collect();
     assert_eq!(statuses, [CallStatus::Done, CallStatus::Stopped]);
+}
+
+/// The record says which grant let each call run unasked, on the run and after a restart.
+#[tokio::test]
+async fn update_call_grant_reads_back_on_the_run_and_in_the_steps_rounds() {
+    let (store, run) = running().await;
+    recorded(&store, run).await;
+    let at = |seq| CallAt { run, position: 0, round: 0, seq };
+    let standing = CallGrant::Standing { call: "r1-0-0-0".into() };
+    let playbook = CallGrant::Playbook { playbook: "Counter".into() };
+    store.update_call(at(0), CallStatus::Running, None, Some(standing.clone())).await.unwrap();
+    store.update_call(at(1), CallStatus::Running, None, Some(playbook.clone())).await.unwrap();
+    let calls = store.run_info(run).await.unwrap().unwrap().steps[0].calls.clone();
+    let grants: Vec<_> = calls.into_iter().map(|call| call.grant).collect();
+    assert_eq!(grants, [Some(standing.clone()), Some(playbook)]);
+    let rounds = store.step_rounds(run, 0).await.unwrap();
+    assert_eq!(rounds[0].calls[0].info.grant, Some(standing));
 }

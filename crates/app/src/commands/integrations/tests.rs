@@ -9,7 +9,8 @@ use synevyr_daemon::{MemoryStore, SecretStore};
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{IntegrationInfo, IntegrationStage, not_a_variable};
 use synevyr_testkit::{
-    FakeMcpHttp, HttpEra, TestDaemon, fake_server_command, not_unicode, serve_fake_mcp_if_asked,
+    FakeMcpHttp, HttpEra, TestDaemon, fake_server_command, fetched_python, not_unicode,
+    serve_fake_mcp_if_asked,
 };
 use tauri::WebviewWindow;
 use tauri::async_runtime::block_on;
@@ -56,9 +57,9 @@ fn console(daemon: &TestDaemon) -> (WebviewWindow<MockRuntime>, Receiver<Integra
         ("TOKEN".to_owned(), TOKEN.into()),
         ("NOT_TEXT".to_owned(), not_unicode()),
     ]));
-    let backend =
-        block_on(Backend::start(daemon.home().clone(), Arc::new(MemoryStore::default()))).unwrap();
-    let builder = builder.manage(backend).manage(shell);
+    let secrets = Arc::new(MemoryStore::default());
+    let backend = block_on(Backend::start(daemon.home().clone(), secrets, fetched_python()));
+    let builder = builder.manage(backend.unwrap()).manage(shell);
     (main_window(builder.invoke_handler(crate::commands::handler())), received)
 }
 

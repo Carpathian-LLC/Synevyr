@@ -15,7 +15,7 @@ use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, result};
 use crate::engine;
-use crate::state::WorkflowSave;
+use crate::state::{RunPlan, WorkflowSave};
 
 /// The longest name a workflow or step can have.
 const MAX_NAME: usize = 64;
@@ -78,15 +78,24 @@ pub async fn remove(call: &Call, params: RemoveWorkflowParams) -> Result<Value, 
 ///
 /// Fails with `WORKFLOW_NOT_FOUND` when there's no workflow by that name, or with
 /// `INVALID_PARAMS` pointing at `/input` when the input is blank, leaving the first step
-/// nothing to work on.
+/// nothing to work on, or at `/max_turns` when the turn limit is 0 or above
+/// [`methods::MAX_TURNS`].
 pub async fn run(call: &Call, params: RunWorkflowParams) -> Result<Value, RpcError> {
     if params.input.trim().is_empty() {
         let why = "The run needs an input for the first step to work on.";
         return Err(RpcError::invalid_field("/input", why));
     }
-    let started = call.shared.store.start_run_of(&params.workflow, &call.client, &params.input);
+    let max_turns = params.max_turns;
+    if max_turns.is_some_and(|turns| turns == 0 || turns > methods::MAX_TURNS) {
+        let why = format!("A run takes 1 to {} turns a step.", methods::MAX_TURNS);
+        return Err(RpcError::invalid_field("/max_turns", why));
+    }
+    let started =
+        call.shared.store.start_run_of(&params.workflow, &call.client, &params.input, max_turns);
     let (run, steps) = started.await?.ok_or_else(|| not_found(&params.workflow))?;
-    engine::start(&Arc::clone(&call.shared), run.id, &run.controller, steps, params.input);
+    let controller = run.controller.clone();
+    let plan = RunPlan { id: run.id, controller, steps, from: 0, input: params.input, max_turns };
+    engine::start(&Arc::clone(&call.shared), plan);
     result(methods::WORKFLOW_RUN, &run)
 }
 

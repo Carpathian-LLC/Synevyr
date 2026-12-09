@@ -12,7 +12,9 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{Call, cancelled, result};
+use crate::state::CallAt;
 use crate::tools::{Decision, Registry, Tool};
+use crate::{runs, standing};
 
 /// Every tool models can call, with the grade each runs at.
 ///
@@ -73,15 +75,22 @@ pub fn no_tool(name: &str, field: &str) -> RpcError {
 }
 
 /// Approves or declines a call waiting for a person, and answers with it once it's running or
-/// declined.
+/// declined. With `standing`, the approval also lets the later G2 calls of the same tool in
+/// the same chat answer or run go without asking, as [`standing::approve`] does.
 ///
 /// # Errors
 ///
 /// Fails with `CALL_NOT_WAITING` at `/call` when no call with that id waits, or `CANCELLED`.
+/// With `standing`, fails with `INVALID_PARAMS` at `/standing` when it comes with a decline
+/// or the call is G3.
 pub async fn decide(call: &Call, params: DecideCallParams) -> Result<Value, RpcError> {
-    let decided = match call.shared.gate.take(&params.call) {
-        Some(decide) => deliver(&call.cancel, decide, params.approve).await?,
-        None => None,
+    let decided = if params.standing {
+        stand(call, &params).await?
+    } else {
+        match call.shared.gate.take(&params.call) {
+            Some(decide) => deliver(&call.cancel, decide, params.approve).await?,
+            None => None,
+        }
     };
     let Some(info) = decided else {
         let why = format!(
@@ -92,6 +101,24 @@ pub async fn decide(call: &Call, params: DecideCallParams) -> Result<Value, RpcE
         return Err(RpcError::with_field(ErrorCode::CALL_NOT_WAITING, "/call", why));
     };
     result(methods::TOOL_DECIDE, &info)
+}
+
+/// Approves the call `params` names with a standing approval for the chat answer or run it
+/// belongs to, and answers with it once it runs, or `None` when no call with that id waits.
+async fn stand(call: &Call, params: &DecideCallParams) -> Result<Option<ToolCallInfo>, RpcError> {
+    if !params.approve {
+        return Err(standing::only_approval());
+    }
+    let chats = &call.shared.chats;
+    if let Some((chat, waiting)) = chats.waiting(&params.call) {
+        let grant = || chats.grant(&chat, &waiting.tool, &waiting.id);
+        let revoke = || chats.revoke(&chat, &waiting.id);
+        return standing::approve(call, &waiting, grant, revoke).await;
+    }
+    match CallAt::parse(&params.call) {
+        Some(at) => runs::stand_call(call, at.run, &params.call).await,
+        None => Ok(None),
+    }
 }
 
 /// Sends a decision through `decide`, taken out of the gate, and returns the call once it's

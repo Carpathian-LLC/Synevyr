@@ -9,28 +9,37 @@
 //!
 //! An answer may take on a playbook: its instructions go first, then its skills and the
 //! memories a person kept for it, the model is offered only its tools, and the tools it
-//! pre-authorizes run without asking a person, never at G3.
+//! pre-authorizes run without asking a person, never at G3. A run's person may also give a
+//! call standing approval, which lets the run's later G2 calls of that tool run unasked.
+//!
+//! A workflow step may work toward a goal over several turns, and a person may send a running
+//! step an instruction, which the model reads on its next turn. The `goal` module has both.
 
 mod briefing;
+mod goal;
+mod host;
 mod role;
+mod route;
 mod settle;
 #[cfg(test)]
 mod tests;
 
-use std::future::Future;
+use std::collections::HashMap;
 
-use synevyr_protocol::methods::{CallStatus, ChatMessage, CompleteResult, Grade, ToolCallInfo};
+use synevyr_protocol::methods::{ChatMessage, CompleteResult};
 use synevyr_protocol::{ErrorCode, RpcError};
 use tokio_util::sync::CancellationToken;
 
-use crate::context::{Shared, failed, internal};
+use crate::context::{Shared, failed};
 use crate::model_log::{Caller, Recording};
-use crate::providers::{self, Completion, Endpoint, ProviderError, Turn};
-use crate::state::{StateError, StoredCall, StoredRound};
+use crate::providers::{self, Completion, ProviderError, Turn};
+use crate::state::{StateError, StoredRound};
 use crate::tools::{MAX_ROUNDS, Waiting};
-use crate::{catalog, router};
+use goal::Goal;
 use role::Role;
+use route::{Route, route};
 
+pub use host::{Host, Place};
 pub(crate) use settle::finished;
 
 /// What goes back to the model for a call a person declined.
@@ -39,54 +48,6 @@ pub const DECLINED: &str =
 
 /// What goes between two rounds' text in the answer.
 const SEPARATOR: &str = "\n\n";
-
-/// Where one call sits in an answer: its round, and its place in that round, both counting
-/// from 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Place {
-    /// The round.
-    pub round: usize,
-    /// The call's place in the round.
-    pub seq: usize,
-}
-
-/// Where the loop reports as it goes. A chat sends each change to its client; a workflow run
-/// records it in the store, where watchers read it.
-pub trait Host: Send {
-    /// Passes on a piece of the answer as it streams.
-    fn text(&mut self, text: &str);
-
-    /// The id of the call at `place`, unique on this machine.
-    fn call_id(&self, place: Place) -> String;
-
-    /// The run the calls belong to, or `None` for a chat.
-    fn run(&self) -> Option<u64>;
-
-    /// Records `tools`, by the names clients use, as the tools the answer offers in every
-    /// round, before its first round's calls are recorded. Only an answer that can be picked
-    /// back up after a restart keeps them.
-    fn fixed_tools(
-        &mut self,
-        tools: Vec<String>,
-    ) -> impl Future<Output = Result<(), StateError>> + Send {
-        drop(tools);
-        std::future::ready(Ok(()))
-    }
-
-    /// Records round `round`'s calls as the model made them, before any of them runs.
-    fn round(
-        &mut self,
-        round: usize,
-        stored: &StoredRound,
-    ) -> impl Future<Output = Result<(), StateError>> + Send;
-
-    /// Passes on the call at `place` each time it changes.
-    fn changed(
-        &mut self,
-        place: Place,
-        call: &ToolCallInfo,
-    ) -> impl Future<Output = Result<(), StateError>> + Send;
-}
 
 /// What the loop is asked to answer.
 pub struct Ask<'a> {
@@ -100,6 +61,9 @@ pub struct Ask<'a> {
     pub cancel: &'a CancellationToken,
     /// The name of the playbook the model takes on, or `None` for none.
     pub playbook: Option<&'a str>,
+    /// How many turns the model may take toward the goal its instructions set, or `None` to
+    /// answer once, as a chat does.
+    pub max_turns: Option<usize>,
 }
 
 /// Why the loop stopped before the model answered.
@@ -140,15 +104,8 @@ pub struct Resumed {
     pub tools: Vec<String>,
     /// The waiting call's place in the gate.
     pub waiting: Waiting,
-}
-
-/// The provider and model an answer goes to.
-struct Route {
-    provider: String,
-    model: String,
-    /// The platform's name, which a provider's errors start with.
-    label: &'static str,
-    endpoint: Endpoint,
+    /// The instructions a person sent the step, by the round the model read them in.
+    pub steers: HashMap<usize, Vec<String>>,
 }
 
 /// One answer being worked out.
@@ -165,20 +122,26 @@ struct Conversation<'a, H> {
     turns: Vec<Turn>,
     /// The answer so far: each round's text, a blank line between two.
     written: String,
+    /// The goal the step works toward, or `None` to answer once.
+    goal: Option<Goal>,
+    /// The messages added since the model was last asked, which the next model-log line says
+    /// were sent.
+    told: Vec<ChatMessage>,
 }
 
 /// Answers `ask`, offering the model every tool, or only its playbook's, unless it refused
 /// tools before, and reporting to `host` as it goes. The tools offered stay the same in every
-/// round. `resumed` picks back up a model step whose call waited when the daemon stopped, on
-/// the model and with the tools the step started with. Dropping the future drops the provider
-/// connection or the running tool.
+/// round. With a turn limit the model is also offered [`synevyr_protocol::methods::GOAL_TOOL`]
+/// and goes on until it reports the goal met. `resumed` picks back up a model step whose call
+/// waited when the daemon stopped, on the model and with the tools the step started with.
+/// Dropping the future drops the provider connection or the running tool.
 ///
 /// # Errors
 ///
 /// Halts when the playbook isn't saved, routing or the provider fails, the provider a resumed
-/// step started on is gone, the model can't call the tools its playbook lists or refuses
-/// tools after its first round, the model keeps calling past [`MAX_ROUNDS`], the chat or run
-/// stops, or the store fails.
+/// step started on is gone, the model can't call the tools its playbook or goal needs or
+/// refuses tools after its first round, the model keeps calling past [`MAX_ROUNDS`] or doesn't
+/// report its goal met within its turns, the chat or run stops, or the store fails.
 pub async fn converse<H: Host>(
     shared: &Shared,
     ask: Ask<'_>,
@@ -187,6 +150,10 @@ pub async fn converse<H: Host>(
 ) -> Result<CompleteResult, Halt> {
     let recorded = resumed.as_ref().map(|resumed| resumed.tools.as_slice()).unwrap_or_default();
     let mut role = Role::of(shared, ask.playbook, recorded).await?;
+    let goal = ask.max_turns.map(|turns| Goal { turns, met: None });
+    if goal.is_some() {
+        role.aim();
+    }
     // A step picked back up goes on with the model that began it, the one model that takes
     // back what it sent.
     let began = resumed.as_ref().and_then(|resumed| resumed.rounds.last());
@@ -198,50 +165,71 @@ pub async fn converse<H: Host>(
         !refused.contains(&(route.provider.clone(), route.model.clone()))
     };
     if !takes_tools {
-        if let Some(error) = role.refuses(&route.model) {
+        if let Some(error) = role.refuses(&route.model, goal.is_some()) {
             return Err(Halt::Failed(error));
         }
         role.tools.clear();
     }
-    let opening = role.opening(ask.messages).into_iter();
-    let turns = opening.filter_map(|said| providers::turn_of(said, &route.provider, &route.model));
-    let turns = turns.collect();
-    let written = String::new();
-    let mut answer = Conversation { shared, ask, host, route, role, takes_tools, turns, written };
+    let opening = match &goal {
+        Some(goal) => goal::with_brief(role.opening(ask.messages), goal.turns),
+        None => role.opening(ask.messages),
+    };
+    let turns = opening.into_iter();
+    let turns = turns.filter_map(|said| providers::turn_of(said, &route.provider, &route.model));
+    let (turns, written, told) = (turns.collect(), String::new(), Vec::new());
+    let mut answer =
+        Conversation { shared, ask, host, route, role, takes_tools, turns, written, goal, told };
     let first = match resumed {
-        Some(Resumed { rounds, waiting, .. }) => answer.rebuild(rounds, waiting).await?,
+        Some(Resumed { rounds, waiting, steers, .. }) => {
+            answer.rebuild(rounds, steers, waiting).await?
+        }
         None => 0,
     };
-    for round in first..MAX_ROUNDS {
+    if answer.met() {
+        return Ok(answer.answered(&Completion::default()));
+    }
+    for round in first..answer.limit() {
+        answer.steer(round).await?;
         if let Some(last) = answer.round(round).await? {
             return Ok(answer.answered(&last));
         }
     }
-    Err(Halt::Failed(round_limit()))
+    Err(Halt::Failed(answer.out_of_rounds()))
 }
 
 impl<H: Host> Conversation<'_, H> {
     /// Asks the model once and settles the calls it made. The model's last reply once it
-    /// answered without calling a tool.
+    /// answered without calling a tool, or once it reported its goal met.
     async fn round(&mut self, round: usize) -> Result<Option<Completion>, Halt> {
         let (completion, mut recording) = self.ask_model(round).await?;
         if completion.calls.is_empty() {
-            return Ok(Some(completion));
+            drop(recording);
+            return self.replied(round, completion).await;
         }
-        if round.saturating_add(1) >= MAX_ROUNDS {
-            return Err(Halt::Failed(round_limit()));
+        if round.saturating_add(1) >= self.limit() && !self.reports(&completion) {
+            return Err(Halt::Failed(self.out_of_rounds()));
         }
         let stored = self.stored(round, &completion).await?;
-        if round == 0 {
-            self.host.fixed_tools(self.role.names(&self.shared.tools)).await?;
-        }
-        self.host.round(round, &stored).await?;
+        self.record(round, &stored).await?;
         let results = self.settle(round, stored.calls, None, Some(&mut recording)).await?;
         // The line goes out with the round's calls as they ended.
         drop(recording);
+        if self.met() {
+            return Ok(Some(completion));
+        }
         self.turns.extend(completion.into_turn());
         self.turns.push(Turn::Results(results));
         Ok(None)
+    }
+
+    /// Records round `round` as `stored` holds it, after the tools the answer offers when it's
+    /// the first.
+    async fn record(&mut self, round: usize, stored: &StoredRound) -> Result<(), Halt> {
+        if round == 0 {
+            self.host.fixed_tools(self.role.names(&self.shared.tools)).await?;
+        }
+        self.host.round(round, stored).await?;
+        Ok(())
     }
 
     /// Asks the model for round `round`, recording the call. A model that refuses the tools
@@ -249,9 +237,11 @@ impl<H: Host> Conversation<'_, H> {
     /// its playbook lists tools; a later round sends back what the tools returned, so the
     /// answer fails rather than go on with fewer tools than it started with.
     async fn ask_model(&mut self, round: usize) -> Result<(Completion, Recording), Halt> {
+        let told = std::mem::take(&mut self.told);
         loop {
-            // Later rounds send the conversation again, which the first round's line holds.
-            let sent: Vec<ChatMessage> = if round == 0 { self.opened_with() } else { Vec::new() };
+            // Later rounds send the conversation again, which the first round's line holds,
+            // with any message added since the last round.
+            let sent: Vec<ChatMessage> = if round == 0 { self.opened_with() } else { told.clone() };
             let Route { provider, model, .. } = &self.route;
             let caller = self.ask.caller.clone();
             let mut recording =
@@ -269,7 +259,7 @@ impl<H: Host> Conversation<'_, H> {
             drop(recording);
             self.shared.store.mark_without_tools(&self.route.provider, &self.route.model).await?;
             self.takes_tools = false;
-            if let Some(error) = self.role.refuses(&self.route.model) {
+            if let Some(error) = self.role.refuses(&self.route.model, self.goal.is_some()) {
                 return Err(Halt::Failed(error));
             }
             if round > 0 {
@@ -310,41 +300,18 @@ impl<H: Host> Conversation<'_, H> {
         }
     }
 
-    /// Round `round`'s calls as the store keeps them, each pending, at the grade its tool runs
-    /// at now.
-    async fn stored(&self, round: usize, completion: &Completion) -> Result<StoredRound, Halt> {
-        let raised = self.shared.store.tool_grades().await?;
-        let calls = (0..).zip(&completion.calls).map(|(seq, call)| {
-            let tool = self.role.offered(&self.shared.tools, &call.name);
-            let info = ToolCallInfo {
-                id: self.host.call_id(Place { round, seq }),
-                tool: tool
-                    .as_ref()
-                    .map_or_else(|| call.name.clone(), |tool| tool.name().to_owned()),
-                // A tool that doesn't exist, or wasn't offered, never runs, so no grade holds it
-                // back.
-                grade: tool.map_or(Grade::G0, |tool| tool.graded(&raised)),
-                arguments: call.arguments.clone(),
-                status: CallStatus::Pending,
-                result: None,
-            };
-            StoredCall { provider_id: call.id.clone(), called: call.name.clone(), info }
-        });
-        Ok(StoredRound {
-            provider: self.route.provider.clone(),
-            model: self.route.model.clone(),
-            text: completion.text.clone(),
-            calls: calls.collect(),
-            echo: completion.echo().cloned(),
-        })
-    }
-
     /// The answer, once the model gave it in `last`, with what a later chat turn sends back.
+    /// A step that reported its goal met without writing anything answers with the summary
+    /// it gave.
     fn answered(self, last: &Completion) -> CompleteResult {
         let no_tools = !self.takes_tools;
         let Route { provider, model, .. } = self.route;
         let echo = providers::carried(&self.turns, last, &provider, &model);
-        CompleteResult { provider, model, text: self.written, no_tools, echo }
+        let text = match self.goal.and_then(|goal| goal.met) {
+            Some(summary) if self.written.trim().is_empty() => summary,
+            Some(_) | None => self.written,
+        };
+        CompleteResult { provider, model, text, no_tools, echo }
     }
 }
 
@@ -359,24 +326,7 @@ fn pass_on<H: Host + ?Sized>(host: &mut H, written: &mut String, piece: &str, st
     written.push_str(piece);
 }
 
-/// The provider and model `model` names, or the only model when `None`, with its endpoint.
-/// The provider and model of `began`, a round a resumed step recorded, when there is one.
-async fn route(
-    shared: &Shared,
-    model: Option<&str>,
-    began: Option<&StoredRound>,
-) -> Result<Route, RpcError> {
-    let providers = shared.store.providers().await?;
-    let route = match began {
-        Some(round) => router::pinned(&round.provider, &round.model, &providers)?,
-        None => router::resolve(model, &providers)?,
-    };
-    let preset = catalog::find(&route.provider.catalog)
-        .ok_or_else(|| internal(format!("{} has an unknown catalog entry", route.provider.name)))?;
-    let endpoint = shared.endpoint(&route.provider).await?;
-    Ok(Route { provider: route.provider.name, model: route.model, label: preset.label, endpoint })
-}
-
+/// Why an answer stopped when its model kept calling tools for [`MAX_ROUNDS`] rounds.
 fn round_limit() -> RpcError {
     RpcError::new(
         ErrorCode::ROUND_LIMIT,

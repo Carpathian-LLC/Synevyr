@@ -3,6 +3,8 @@
 mod holds;
 mod listing;
 mod quirks;
+#[cfg(test)]
+mod tests;
 
 use std::collections::HashMap;
 use std::io;
@@ -16,6 +18,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
 use crate::http::{self, Incoming};
+use crate::wait::wait_for;
 
 /// The version a modern fake speaks.
 const MODERN_VERSION: &str = "2026-07-28";
@@ -167,8 +170,15 @@ impl FakeMcpHttp {
     }
 
     /// Waits until a `tools/list` is being held open.
+    ///
+    /// # Panics
+    ///
+    /// When no listing arrives in time, as when the daemon never asked the fake for its
+    /// tools, so the test fails instead of hanging.
     pub async fn listing_held(&self) {
-        self.state.listing_held.notified().await;
+        let missing = "the fake MCP server held no tool listing";
+        let why = "the daemon never asked it for its tools";
+        wait_for(&self.state.listing_held, missing, why).await;
     }
 
     /// Answers the `tools/list` held open, and holds no more, as a slow server that answers

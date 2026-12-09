@@ -10,6 +10,7 @@ use tokio_util::task::TaskTracker;
 use crate::context::Shared;
 use crate::engine::Engine;
 use crate::model_log::ModelLog;
+use crate::session::Chats;
 use crate::state::Store;
 use crate::tools::{Gate, Registry};
 use crate::{DaemonError, MemoryStore};
@@ -30,6 +31,7 @@ pub(crate) fn shared_in(folder: &Path) -> Result<Arc<Shared>, DaemonError> {
         engine: Engine::default(),
         tools: Registry::default(),
         gate: Gate::default(),
+        chats: Chats::default(),
         stopping: CancellationToken::new(),
         background,
     }))

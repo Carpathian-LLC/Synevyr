@@ -1,4 +1,6 @@
-//! `run.list`, `run.get`, `run.watch`, `run.approve` and `run.cancel`.
+//! `run.list`, `run.get`, `run.watch`, `run.approve`, `run.cancel` and `run.steer`.
+
+mod steer;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
@@ -10,6 +12,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::context::{Call, cancelled, internal, result, send_notification};
 use crate::tool_admin;
+
+pub use steer::{stand_call, steer};
 
 /// The most recent runs, newest first, with every run still waiting for approval however old.
 ///
@@ -53,12 +57,17 @@ pub async fn watch(call: &Call, params: RunParams) -> Result<Value, RpcError> {
 /// on: past that step after an approval, finished after a rejection. A later approval step
 /// the run reaches doesn't hold the answer back. A model step waiting on a tool call has the
 /// call approved or declined, as `tool.decide` would, and answers once the call is running or
-/// declined.
+/// declined. With `standing`, the run's later G2 calls of the same tool run without asking.
 ///
 /// # Errors
 ///
-/// Fails with `RUN_NOT_FOUND`, or `RUN_NOT_WAITING` when nothing in the run is waiting.
+/// Fails with `RUN_NOT_FOUND`, or `RUN_NOT_WAITING` when nothing in the run is waiting. With
+/// `standing`, fails with `INVALID_PARAMS` at `/standing` when it comes with a rejection, the
+/// run waits at an approval step, or the waiting call is G3.
 pub async fn approve(call: &Call, params: ApproveRunParams) -> Result<Value, RpcError> {
+    if params.standing {
+        return steer::standing(call, &params).await;
+    }
     let mut updates = call.shared.engine.subscribe();
     load(call, params.run).await?;
     let Some(position) = call.shared.engine.decide(params.run, params.approve) else {
@@ -82,10 +91,14 @@ async fn approve_call(call: &Call, params: &ApproveRunParams) -> Result<Value, R
         None => None,
     };
     if decided.is_none() {
-        let why = format!("Run {} isn't waiting for an approval.", params.run);
-        return Err(RpcError::new(ErrorCode::RUN_NOT_WAITING, why));
+        return Err(not_waiting(params.run));
     }
     result(methods::RUN_APPROVE, &load(call, params.run).await?.summary)
+}
+
+/// `RUN_NOT_WAITING` for run `run`.
+fn not_waiting(run: u64) -> RpcError {
+    RpcError::new(ErrorCode::RUN_NOT_WAITING, format!("Run {run} isn't waiting for an approval."))
 }
 
 /// Stops run `run`, and answers once it has recorded how it ended. A finished run is left

@@ -58,7 +58,8 @@ fn dev_script_serves_on_the_fixed_port_the_app_loads_in_dev() {
     let dev = scripts()[DEV].as_str().unwrap().to_owned();
     assert!(dev.contains(&format!("--port {port}")), "{dev} doesn't serve {url}");
     assert!(dev.contains("--strictPort"), "{dev} can move off {url} when the port is taken");
-    assert_eq!(config["build"]["beforeDevCommand"], "cargo xtask console --dev");
+    let before = "cargo xtask python && cargo xtask console --dev";
+    assert_eq!(config["build"]["beforeDevCommand"], before);
 }
 
 #[test]

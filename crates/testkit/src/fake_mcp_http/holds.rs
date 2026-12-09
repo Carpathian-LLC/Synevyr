@@ -1,6 +1,9 @@
 //! A modern fake's tool calls held open, as a server running a slow tool holds them, until the
 //! client hangs up.
 
+#[cfg(test)]
+mod tests;
+
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -9,6 +12,7 @@ use tokio::sync::Notify;
 
 use super::{FakeMcpHttp, State};
 use crate::http;
+use crate::wait::wait_for;
 
 /// Whether tool calls are held, and the signals a test waits on.
 #[derive(Default)]
@@ -36,14 +40,28 @@ impl FakeMcpHttp {
     }
 
     /// Waits until a `tools/call` is being held.
+    ///
+    /// # Panics
+    ///
+    /// When no call arrives in time, as when the daemon never called the tool, so the test
+    /// fails instead of hanging.
     pub async fn call_held(&self) {
-        self.state.calls.held.notified().await;
+        let missing = "the fake MCP server held no tool call";
+        let why = "the daemon never called its tool";
+        wait_for(&self.state.calls.held, missing, why).await;
     }
 
     /// Waits until the client hangs up on a held `tools/call`: the proof that stopping the
     /// call reached the server.
+    ///
+    /// # Panics
+    ///
+    /// When no client hangs up in time, as when the daemon kept the call open after the chat
+    /// or run was cancelled, so the test fails instead of hanging.
     pub async fn call_dropped(&self) {
-        self.state.calls.dropped.notified().await;
+        let missing = "no client hung up on the fake MCP server's held call";
+        let why = "the daemon kept the call going after it was stopped";
+        wait_for(&self.state.calls.dropped, missing, why).await;
     }
 }
 

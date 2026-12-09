@@ -2,6 +2,8 @@
 
 mod events;
 mod reply;
+#[cfg(test)]
+mod tests;
 
 pub use reply::{Reply, call};
 
@@ -9,7 +11,6 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use synevyr_client::{Client, ClientError};
@@ -20,6 +21,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::http::{self, Incoming};
+use crate::wait::wait_for;
 
 /// The catalog preset [`FakeProvider::add_to`] adds a fake through. Ollama takes any base URL
 /// and needs no key.
@@ -29,10 +31,6 @@ const REJECTED_STATUS: u16 = 401;
 const REJECTED_BODY: &str = "invalid api key";
 /// What Ollama answers a request that offers tools to a model that takes none.
 const NO_TOOLS_STATUS: u16 = 400;
-/// How long [`FakeProvider::hung_up`] waits: far longer than a cancellation takes to reach the
-/// fake, and far shorter than the daemon's read timeout, which would end a call nobody
-/// cancelled.
-const HANG_UP_LIMIT: Duration = Duration::from_secs(10);
 
 /// The prompt tokens the fake reports for every finished reply, in its wire format's own
 /// field. Distinct from [`OUTPUT_TOKENS`], so a test can tell the two apart.
@@ -185,12 +183,9 @@ impl FakeProvider {
     /// When no client hangs up in time, as when the daemon never called the fake or kept its
     /// call open after a cancel, so the test fails instead of hanging.
     pub async fn hung_up(&self) {
-        let hung_up = tokio::time::timeout(HANG_UP_LIMIT, self.script.hung_up.notified()).await;
-        assert!(
-            hung_up.is_ok(),
-            "no client hung up on the fake provider within {HANG_UP_LIMIT:?}: the daemon never \
-             called it, or kept its call open after the cancel"
-        );
+        let missing = "no client hung up on the fake provider";
+        let why = "the daemon never called it, or kept its call open after the cancel";
+        wait_for(&self.script.hung_up, missing, why).await;
     }
 
     /// From now on, holds every model listing open without answering until the client hangs
@@ -200,8 +195,15 @@ impl FakeProvider {
     }
 
     /// Waits until a model listing is being held open.
+    ///
+    /// # Panics
+    ///
+    /// When no listing arrives in time, as when the daemon never asked the fake for its
+    /// models, so the test fails instead of hanging.
     pub async fn listing_held(&self) {
-        self.script.listing_held.notified().await;
+        let missing = "the fake provider held no model listing";
+        let why = "the daemon never asked it for its models";
+        wait_for(&self.script.listing_held, missing, why).await;
     }
 
     /// From now on, answers every model listing with `status` and `body`, as a provider that

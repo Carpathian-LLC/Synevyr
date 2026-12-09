@@ -10,6 +10,7 @@ fn playbook(tools: &[&str], preauthorized: &[&str]) -> PlaybookSpec {
     PlaybookSpec {
         name: "Analyst".into(),
         description: "Reads things".into(),
+        category: "Data".into(),
         instructions: "Read it closely.".into(),
         skills: vec![],
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
@@ -38,9 +39,32 @@ fn checked_trims_the_text_and_a_blank_model_means_none() {
     let mut spec = playbook(&[], &[]);
     spec.name = "  Analyst ".into();
     spec.description = " Reads things ".into();
+    spec.category = " Data ".into();
     spec.instructions = "\n Read it closely. \n".into();
     spec.model = Some("  ".into());
     assert_eq!(check(spec).unwrap(), playbook(&[], &[]));
+}
+
+#[test]
+fn checked_blank_category_leaves_the_playbook_uncategorized() {
+    let mut spec = playbook(&[], &[]);
+    spec.category = "  ".into();
+    assert_eq!(check(spec).unwrap().category, "");
+}
+
+#[test]
+fn checked_category_over_more_than_one_line_or_hiding_text_points_at_the_category() {
+    for category in ["Data\nAnalysis", "Data\tAnalysis", "Da\u{202e}ta", "Data\u{e0041}"] {
+        let mut spec = playbook(&[], &[]);
+        spec.category = category.into();
+        let why = check(spec).unwrap_err();
+        assert_eq!((why.code, why.field()), (ErrorCode::INVALID_PARAMS, Some("/category")));
+        assert_eq!(
+            why.message,
+            "The category has a line break, tab or other hidden character. Use one line of text.",
+            "{category:?}"
+        );
+    }
 }
 
 #[test]

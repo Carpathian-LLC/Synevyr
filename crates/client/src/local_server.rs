@@ -104,8 +104,8 @@ pub enum Relative {
 /// `cmd.exe` tries it with `PATHEXT`, here `extensions`: a name whose extension isn't one of
 /// them is tried as given and then with each added, a name with none only with each added, and
 /// a name ending in a period only as given.
-/// A full or relative path that no file matches is kept as given, so the daemon's refusal to
-/// start it names the path the user gave.
+/// A path that no file matches is kept as given, a relative one made full first, so the
+/// daemon's refusal to start it names the path the user meant.
 ///
 /// # Errors
 ///

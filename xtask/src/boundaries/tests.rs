@@ -8,9 +8,17 @@ fn violations_layout_as_documented_has_none() {
         ("synevyr-client", vec!["synevyr-protocol"]),
         ("synevyr-agent", vec!["synevyr-protocol", "synevyr-client"]),
         ("synevyr-cli", vec!["synevyr-protocol", "synevyr-client", "synevyr-daemon"]),
+        ("synevyr-daemon", vec!["synevyr-protocol", "synevyr-sandbox"]),
+        ("synevyr-sandbox", vec!["synevyr-protocol"]),
         ("xtask", vec!["synevyr-protocol"]),
     ];
     assert_eq!(violations(&graph), NONE);
+}
+
+#[test]
+fn violations_sandbox_depending_on_the_daemon_is_refused() {
+    let found = violations(&[("synevyr-sandbox", vec!["synevyr-protocol", "synevyr-daemon"])]);
+    assert_eq!(found, ["synevyr-sandbox may not depend on synevyr-daemon"]);
 }
 
 #[test]

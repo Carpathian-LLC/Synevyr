@@ -159,6 +159,7 @@ async fn daemon_status_reports_version_and_provider_count() {
 #[tokio::test]
 async fn playbook_methods_before_protocol_version_are_refused() {
     let daemon = TestDaemon::start().await.unwrap();
+    let before = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
     let mut raw = Raw::open(&daemon).await;
     let calls = [
         ("playbook.list", json!({})),
@@ -170,5 +171,26 @@ async fn playbook_methods_before_protocol_version_are_refused() {
         assert_eq!(code(&response), ErrorCode::NOT_NEGOTIATED, "{method}");
     }
     let listed = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
-    assert_eq!(listed.len(), 3, "a refused call changed the playbooks");
+    assert_eq!(listed, before, "a refused call changed the playbooks");
+}
+
+#[tokio::test]
+async fn workspace_methods_before_protocol_version_are_refused_and_delete_nothing() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let kept = daemon.home().workspaces().join("general/kept.txt");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "kept").unwrap();
+    let mut raw = Raw::open(&daemon).await;
+    let calls = [
+        ("workspace.list", json!({})),
+        ("workspace.files", json!({})),
+        ("workspace.read", json!({"path": "kept.txt"})),
+        ("workspace.delete", json!({"path": "kept.txt"})),
+        ("workspace.clear", json!({})),
+    ];
+    for (id, (method, params)) in (1..).zip(calls) {
+        let response = raw.exchange(&request(id, method, &params)).await;
+        assert_eq!(code(&response), ErrorCode::NOT_NEGOTIATED, "{method}");
+    }
+    assert!(kept.is_file(), "a refused call deleted a file");
 }

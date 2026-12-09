@@ -14,14 +14,16 @@ These are the brand tokens `console/src/styles/tokens.css` is built from, on top
 
 | Token | Value | Use |
 | --- | --- | --- |
-| `--primary` | `#058FCB` | Primary buttons, the border of a secondary button, the icon of the active page in the sidebar, progress fills, a switch that is on, the border of the field being typed in, the highlight behind selected text, the accent of a native control that keeps the system's look (`accent-color`) |
-| `--primary-hover` | `#12A4E2` | Hover and pressed state of primary, lighter so the dark text on it gains contrast (6.69:1) |
+| `--primary` | `#047EB3` | Primary buttons, the border of a secondary button, the icon of the active page in the sidebar, progress fills, a switch that is on, the border of the field being typed in, the highlight behind selected text, the accent of a native control that keeps the system's look (`accent-color`), a model's reply bubble in Chat and the working dots in it |
+| `--primary-hover` | `#046C9A` | Hover and pressed state of primary, darker so the white text on it gains contrast (5.81:1) |
 | `--primary-light` | `#87D6F7` | Focus rings, the text cursor in a field (`caret-color`, 11.59:1 on the field's deep ground), the text of a secondary button, such as Stop while a reply streams, and blue accent text on dark surfaces |
-| `--on-primary` | `#04121F` | Text and icons on a blue fill: 5.22:1, where white fails at 3.62:1 |
+| `--on-primary` | `#FFFFFF` | Text, icons and the working dots on a blue fill: 4.53:1 on the primary and 5.81:1 on its hover. The old dark `#04121F` holds only 4.18:1 on the darker primary |
 | `--link` | `#87D6F7` | Links, always underlined, so a link never reads as a button |
 | `--on-attention` | `#04121F` | Text on the attention pink, such as the Approvals count in the sidebar: 4.61:1, where white fails at 4.1:1 |
 
-The primary as text holds 4.90:1 on the ground and 5.17:1 on the sidebar. On a raised surface it drops to 4.44:1, so text on a card uses `--primary-light` (9.94:1), never `--primary`.
+The primary is a fill, a border or an icon, never text on a dark surface. It holds 3.92:1 on the ground, 4.14:1 on the sidebar and 3.55:1 on a card, which clears the 3:1 a border, icon or switch needs but not the 4.5:1 text needs. Blue text uses `--primary-light` (10.97:1 on the ground, 9.94:1 on a card). The one place the primary is text is selected text inside a model's reply, where the pair flips to `--primary` on white (4.53:1) so the selection stands apart from the bubble.
+
+On 2026-12-08 the primary moved from `#058FCB` to `#047EB3`, the nearest darker shade of the same hue (198 degrees) where white text passes 4.5:1, at the user's request for white text on primary buttons. White on `#058FCB` held only 3.62:1. The hover moved from the lighter `#12A4E2` to the darker `#046C9A` for the same reason, and the focus ring, links and `--primary-light` didn't change.
 
 The known risks from the comparison:
 
@@ -76,7 +78,7 @@ Never used, in any option: purple in any shade, glassmorphism, gradients, emojis
 | B. Routing Teal | `#14B8A6` | `#4DB6F7` for links | Synevyr's own primary, the way Carpathian themes STOP |
 | C. Carpathian Security | `#1B8FF2` | `#3DDC84` | Reuses Carpathian's security theme green |
 | D. Relay Ember | `#1B8FF2` | `#FFB224` | Reuses the amber from Carpathian's STOP theme |
-| E. Lake Blue | `#058FCB` | `#87D6F7` for links, always underlined | The lake in the new Synevyr logo, with `#04121F` text on the fill, a lighter `#12A4E2` hover and `#87D6F7` for focus rings. Proposed 2026-12-07 and in use since; compared with B in [Synevyr Lake Blue](https://claude.ai/artifact/QW5Sbq5hnaWstL1po32w9m) |
+| E. Lake Blue | `#058FCB` | `#87D6F7` for links, always underlined | The lake in the new Synevyr logo, with `#04121F` text on the fill, a lighter `#12A4E2` hover and `#87D6F7` for focus rings. Proposed 2026-12-07 and in use since; compared with B in [Synevyr Lake Blue](https://claude.ai/artifact/QW5Sbq5hnaWstL1po32w9m). Darkened on 2026-12-08 to `#047EB3` with white text and a `#046C9A` hover, as the palette in use records |
 
 ## Keywords
 

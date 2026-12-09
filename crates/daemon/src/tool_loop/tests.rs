@@ -51,6 +51,7 @@ fn call(status: CallStatus, result: Option<&str>) -> StoredCall {
         arguments: json!({"expression": "6*7"}),
         status,
         result: result.map(str::to_owned),
+        grant: None,
     };
     StoredCall { provider_id: "call_1".into(), called: "math_calculate".into(), info }
 }
@@ -88,8 +89,9 @@ fn outcome_of_a_declined_or_failed_call_is_an_error() {
 fn unknown_names_the_called_tool_and_every_tool_offered_by_its_model_name() {
     assert_eq!(
         unknown("files_delete", &Registry::default().specs()),
-        "There's no tool named files_delete. The tools are: math_calculate, memory_search, \
-         memory_suggest, runs_read_output, time_now, web_fetch."
+        "There's no tool named files_delete. The tools are: code_run, math_calculate, \
+         memory_search, memory_suggest, runs_read_output, time_now, web_fetch, workspace_list, \
+         workspace_read, workspace_write."
     );
 }
 

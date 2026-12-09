@@ -5,6 +5,7 @@ mod memories;
 mod playbooks;
 mod skills;
 mod toolkit;
+mod workspaces;
 
 use std::cell::Cell;
 use std::io::{BufRead, IsTerminal};
@@ -25,14 +26,41 @@ use synevyr_protocol::methods::{
 };
 use toolkit::Cursor;
 pub use toolkit::{decide_call, grade_tool, parse_grade, tools};
+pub use workspaces::{
+    clear_workspace, delete_workspace_file, read_workspace_file, workspace_files, workspaces,
+};
 
 use crate::output;
 
 /// How this program names itself to the daemon.
 const CLIENT: &str = concat!("synevyr-cli/", env!("CARGO_PKG_VERSION"));
 
+/// What a list or a show prints for a field left empty, such as a playbook's category.
+const NONE: &str = "none";
+
 async fn connect(home: &Home) -> anyhow::Result<Client> {
     Ok(Client::connect(home, CLIENT).await?)
+}
+
+/// `text`, or `none` when it's empty.
+fn or_none(text: String) -> String {
+    if text.is_empty() { NONE.to_owned() } else { text }
+}
+
+/// `items` as `playbook list` and `skill list` show them: only those in the category `wanted`
+/// names, when it names one, whatever its case and the spaces around it, ordered by category
+/// with the uncategorized last. `none`, which the list shows for no category, picks out the
+/// uncategorized. Within a category each keeps the order it came in.
+fn filed<T>(mut items: Vec<T>, wanted: Option<&str>, category: impl Fn(&T) -> &str) -> Vec<T> {
+    if let Some(wanted) = wanted {
+        let wanted = wanted.trim().to_lowercase();
+        items.retain(|item| {
+            let filed = category(item).to_lowercase();
+            filed == wanted || (filed.is_empty() && wanted == NONE)
+        });
+    }
+    items.sort_by_cached_key(|item| (category(item).is_empty(), category(item).to_lowercase()));
+    items
 }
 
 /// `synevyr daemon`: serves until Ctrl-C, writing what goes wrong to the daemon log.

@@ -2,6 +2,7 @@
 //! client reaches it, and started inside the app when none is running.
 
 mod integrations;
+mod runs;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -9,13 +10,13 @@ mod tests;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use synevyr_client::{Client, ClientError};
-use synevyr_daemon::{Daemon, SecretStore};
+use synevyr_daemon::{Daemon, PythonRuntime, SecretStore};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{
     AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, Grade, KeepMemoryParams,
-    ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo, RunInfo, RunSummary,
-    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
-    ToolInfo, WorkflowInfo, WriteMemoryParams,
+    ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo, SavePlaybookParams,
+    SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo, ToolInfo,
+    WorkflowInfo, WriteMemoryParams,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -36,6 +37,8 @@ struct Embedded {
 pub struct Backend {
     home: Home,
     secrets: Arc<dyn SecretStore>,
+    /// The runtime code runs on in a daemon this app starts.
+    python: PythonRuntime,
     embedded: Mutex<Option<Embedded>>,
     /// Held while a lost daemon is replaced, so two commands never start two.
     reviving: tokio::sync::Mutex<()>,
@@ -44,16 +47,23 @@ pub struct Backend {
 
 impl Backend {
     /// Uses the daemon already serving `home`, or starts one in this process with `secrets`
-    /// as its key store.
-    pub async fn start(home: Home, secrets: Arc<dyn SecretStore>) -> Result<Self, AppError> {
+    /// as its key store, running code on `python`.
+    pub async fn start(
+        home: Home,
+        secrets: Arc<dyn SecretStore>,
+        python: PythonRuntime,
+    ) -> Result<Self, AppError> {
         let embedded = match Client::connect(&home, CLIENT).await {
             Ok(_) => None,
-            Err(ClientError::NotRunning { .. }) => Some(embed(&home, Arc::clone(&secrets)).await?),
+            Err(ClientError::NotRunning { .. }) => {
+                Some(embed(&home, Arc::clone(&secrets), python.clone()).await?)
+            }
             Err(error) => return Err(error.into()),
         };
         Ok(Self {
             home,
             secrets,
+            python,
             embedded: Mutex::new(embedded),
             reviving: tokio::sync::Mutex::default(),
             streams: Mutex::default(),
@@ -90,8 +100,11 @@ impl Backend {
         if let Ok(client) = Client::connect(&self.home, CLIENT).await {
             return Ok(client);
         }
-        let embedded = embed(&self.home, Arc::clone(&self.secrets)).await.map_err(|error| {
-            CommandError { code: NOT_FROM_THE_DAEMON, message: error.to_string(), field: None }
+        let embedded = embed(&self.home, Arc::clone(&self.secrets), self.python.clone());
+        let embedded = embedded.await.map_err(|error| CommandError {
+            code: NOT_FROM_THE_DAEMON,
+            message: error.to_string(),
+            field: None,
         })?;
         *lock(&self.embedded) = Some(embedded);
         Ok(Client::connect(&self.home, CLIENT).await?)
@@ -240,42 +253,7 @@ impl Backend {
         Ok(self.client().await?.remove_memory(id).await?)
     }
 
-    /// Starts a run with this app as its controller.
-    pub async fn run_workflow(&self, name: &str, input: &str) -> Result<RunSummary, CommandError> {
-        Ok(self.client().await?.run_workflow(name, input).await?)
-    }
-
-    pub async fn runs(&self, workflow: Option<&str>) -> Result<Vec<RunSummary>, CommandError> {
-        Ok(self.client().await?.runs(workflow).await?.runs)
-    }
-
-    pub async fn run(&self, run: u64) -> Result<RunInfo, CommandError> {
-        Ok(self.client().await?.run(run).await?)
-    }
-
-    /// Passes run `run` to `on_change` now and on every change until it finishes or waits,
-    /// or until [`Self::cancel`] is called with the same `request`.
-    pub async fn watch_run(
-        &self,
-        request: String,
-        run: u64,
-        on_change: impl FnMut(&RunInfo),
-    ) -> Result<RunInfo, CommandError> {
-        let (mut client, stopped) = self.connect_stoppable(&request).await?;
-        let last = client.watch_run(run, on_change, stopped).await;
-        self.forget_stream(&request);
-        Ok(last?)
-    }
-
-    pub async fn approve_run(&self, run: u64, approve: bool) -> Result<RunSummary, CommandError> {
-        Ok(self.client().await?.approve_run(run, approve).await?)
-    }
-
-    pub async fn cancel_run(&self, run: u64) -> Result<RunSummary, CommandError> {
-        Ok(self.client().await?.cancel_run(run).await?)
-    }
-
-    /// Stops the answer, watch or integration stream for `request`. The window's Stop can reach
+    /// Stops the answer, watch, instruction or integration stream for `request`. The window's Stop can reach
     /// the app before the request it stops does, so a request with no stream yet is stopped as
     /// soon as its stream starts.
     pub fn cancel(&self, request: &str) {
@@ -315,8 +293,12 @@ impl Backend {
     }
 }
 
-async fn embed(home: &Home, secrets: Arc<dyn SecretStore>) -> Result<Embedded, AppError> {
-    let daemon = Daemon::bind(home, secrets).await?;
+async fn embed(
+    home: &Home,
+    secrets: Arc<dyn SecretStore>,
+    python: PythonRuntime,
+) -> Result<Embedded, AppError> {
+    let daemon = Daemon::bind_with(home, secrets, python).await?;
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         // It serves until `stop` sends, since a connection the system refuses never stops it.

@@ -1,8 +1,11 @@
 //! `session.complete`: answer a conversation through the tool loop, streaming the reply and
 //! every change to a tool call to the client that asked, and honoring cancellation.
 
+mod chats;
+
 use std::future::{Future, ready};
 use std::hash::{BuildHasher, RandomState};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -12,17 +15,20 @@ use synevyr_protocol::methods::{
 use synevyr_protocol::{RequestId, RpcError};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::context::{Call, cancelled, result, send_notification};
+use crate::context::{Call, Shared, cancelled, result, send_notification};
 use crate::model_log::Caller;
 use crate::state::{StateError, StoredRound};
 use crate::tool_loop::{self, Ask, Halt, Host, Place};
+
+pub use chats::Chats;
 
 /// How many chats this daemon has started, which keeps each chat's id apart.
 static CHATS: AtomicU64 = AtomicU64::new(0);
 
 /// Answers `request`, offering the model the tools, or only its playbook's, and streams the
 /// reply as `session.delta` and each change to a call as `session.tool`. A call that needs a
-/// person waits for `tool.decide`, unless the playbook pre-authorizes it below G3. Cancelling
+/// person waits for `tool.decide`, unless the playbook pre-authorizes it below G3, or a
+/// standing approval given with `tool.decide` in this answer covers its G2 tool. Cancelling
 /// the request drops the provider connection or the running tool, and takes a waiting call
 /// out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
 ///
@@ -35,14 +41,14 @@ pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, Rpc
     if request.messages.is_empty() {
         return Err(RpcError::invalid_field("/messages", "The conversation has no messages."));
     }
-    let mut host =
-        Chat { request: call.id.clone(), out: call.out.clone(), id: chat_id(), open: None };
+    let mut host = Chat::start(call);
     let ask = Ask {
         model: request.model.as_deref(),
         messages: &request.messages,
         caller: Caller { client: call.client.clone(), step: None },
         cancel: &call.cancel,
         playbook: request.playbook.as_deref(),
+        max_turns: None,
     };
     let answer = tool_loop::converse(&call.shared, ask, &mut host, None).await;
     if answer.is_err() {
@@ -56,7 +62,8 @@ pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, Rpc
     result(methods::SESSION_COMPLETE, &answer)
 }
 
-/// One chat's request, which hears the answer as it streams and every change to a call.
+/// One chat's request, which hears the answer as it streams and every change to a call. It
+/// stays in [`Shared::chats`] while it answers, so `tool.decide` finds its waiting call.
 struct Chat {
     request: RequestId,
     out: UnboundedSender<String>,
@@ -65,9 +72,18 @@ struct Chat {
     /// The call last passed on, while it hasn't finished. Calls settle one at a time, so it's
     /// the only one open.
     open: Option<ToolCallInfo>,
+    shared: Arc<Shared>,
 }
 
 impl Chat {
+    /// Starts answering request `call` as a new chat.
+    fn start(call: &Call) -> Self {
+        let id = chat_id();
+        call.shared.chats.open(&id);
+        let shared = Arc::clone(&call.shared);
+        Self { request: call.id.clone(), out: call.out.clone(), id, open: None, shared }
+    }
+
     /// Tells the client the open call stopped, since the chat ended before it finished.
     fn stop_open(&mut self) {
         if let Some(mut call) = self.open.take() {
@@ -112,8 +128,20 @@ impl Host for Chat {
         call: &ToolCallInfo,
     ) -> impl Future<Output = Result<(), StateError>> + Send {
         self.open = (!tool_loop::finished(call.status)).then(|| call.clone());
+        self.shared.chats.changed(&self.id, call);
         self.tell(call.clone());
         ready(Ok(()))
+    }
+
+    fn standing(&mut self, tool: &str) -> Option<String> {
+        self.shared.chats.standing(&self.id, tool)
+    }
+}
+
+/// The chat's answer ended, however it ended, so its standing approvals lapse.
+impl Drop for Chat {
+    fn drop(&mut self) {
+        self.shared.chats.close(&self.id);
     }
 }
 

@@ -126,10 +126,14 @@ export function Chat(props: ChatProps) {
                           }
                           text={exchange.reply}
                           writing={exchange.status === "writing"}
+                          working={
+                            exchange.status === "writing" &&
+                            !exchange.calls.some((call) => call.status === "waiting")
+                          }
                         >
                           <CallList
                             calls={exchange.calls}
-                            onDecided={(call) => chat().decided(call)}
+                            onDecided={(call) => call && chat().decided(call)}
                           />
                         </Message>
                       </Show>
@@ -144,7 +148,6 @@ export function Chat(props: ChatProps) {
               </Conversation>
               <Composer
                 value={chat().draft()}
-                placeholder={`Message ${chosen()}`}
                 busy={chat().busy()}
                 onInput={(text) => chat().setDraft(text)}
                 onSend={() => void chat().send(chosen(), chat().playbook())}

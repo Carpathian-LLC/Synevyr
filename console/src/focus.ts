@@ -43,7 +43,11 @@ export function passFocus(name?: string): () => void {
   const usable = (peer: HTMLElement | undefined) =>
     peer?.isConnected === true && !peer.matches(":disabled");
   return () => {
-    if (held.isConnected || (document.activeElement ?? document.body) !== document.body) return;
+    if ((document.activeElement ?? document.body) !== document.body) return;
+    if (held.isConnected) {
+      if (!held.matches(":disabled")) held.focus();
+      return;
+    }
     const landing = [next, previous].find(usable) ?? page.querySelector<HTMLElement>("h1");
     landing?.focus();
   };

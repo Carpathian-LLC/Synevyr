@@ -208,12 +208,7 @@ export function Memories() {
         <Card
           icon="memories"
           title="No memories yet"
-          detail="A memory is one short fact a playbook keeps, such as who reads its answers. Write one here, or keep one a model suggests in Chat or a run."
-          actions={
-            <Button kind="primary" onClick={write}>
-              Write a Memory
-            </Button>
-          }
+          detail="Write one, or keep one a model suggests in Chat or a run."
         />
       </Show>
       <Show when={memories.error}>

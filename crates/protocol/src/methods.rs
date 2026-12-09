@@ -15,6 +15,7 @@ mod sessions;
 mod skills;
 mod tools;
 mod workflows;
+mod workspaces;
 
 pub use daemon::{StatusResult, VersionParams, VersionResult};
 pub use integrations::{
@@ -41,13 +42,19 @@ pub use skills::{
     SkillsResult,
 };
 pub use tools::{
-    CallStatus, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolCallParams, ToolInfo,
-    ToolsResult,
+    CallGrant, CallStatus, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolCallParams,
+    ToolInfo, ToolsResult,
 };
 pub use workflows::{
-    ApproveRunParams, ListRunsParams, RemoveWorkflowParams, RunChangedParams, RunInfo, RunParams,
-    RunStatus, RunStepInfo, RunSummary, RunWorkflowParams, RunsResult, SaveWorkflowParams,
-    StepKind, StepSpec, StepStatus, WorkflowInfo, WorkflowSpec, WorkflowsResult,
+    ApproveRunParams, GOAL_TOOL, ListRunsParams, MAX_TURNS, RUN_STEER, RemoveWorkflowParams,
+    RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary, RunWorkflowParams,
+    RunsResult, SaveWorkflowParams, SteerRunParams, StepKind, StepSpec, StepStatus, WorkflowInfo,
+    WorkflowSpec, WorkflowsResult,
+};
+pub use workspaces::{
+    MAX_SHOWN_BYTES, WORKSPACE_CLEAR, WORKSPACE_DELETE, WORKSPACE_FILES, WORKSPACE_LIST,
+    WORKSPACE_READ, WorkspaceFile, WorkspaceFileParams, WorkspaceFilesResult, WorkspaceInfo,
+    WorkspaceParams, WorkspaceText, WorkspacesResult,
 };
 
 use crate::ErrorCode;
@@ -276,7 +283,11 @@ pub const CATALOG: &[MethodSpec] = &[
         summary: "Starts a run of a workflow and answers at once with the run.",
         params: "RunWorkflowParams",
         result: "RunSummary",
-        errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::WORKFLOW_NOT_FOUND],
+        errors: &[
+            ErrorCode::NOT_NEGOTIATED,
+            ErrorCode::INVALID_PARAMS,
+            ErrorCode::WORKFLOW_NOT_FOUND,
+        ],
     },
     MethodSpec {
         name: RUN_LIST,
@@ -305,7 +316,8 @@ pub const CATALOG: &[MethodSpec] = &[
     MethodSpec {
         name: RUN_CHANGED,
         direction: Direction::ToClient,
-        summary: "A watched run changed, sent while run.watch runs.",
+        summary: "A watched run changed, sent while run.watch runs, and once by run.steer as it \
+                  queues the instruction.",
         params: "RunChangedParams",
         result: "-",
         errors: &[],
@@ -318,6 +330,7 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "RunSummary",
         errors: &[
             ErrorCode::NOT_NEGOTIATED,
+            ErrorCode::INVALID_PARAMS,
             ErrorCode::RUN_NOT_FOUND,
             ErrorCode::RUN_NOT_WAITING,
             ErrorCode::CANCELLED,
@@ -331,34 +344,10 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "RunSummary",
         errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::RUN_NOT_FOUND, ErrorCode::CANCELLED],
     },
-    MethodSpec {
-        name: TOOL_LIST,
-        direction: Direction::Request,
-        summary: "Lists every tool models can call, with the grade each runs at.",
-        params: "none",
-        result: "ToolsResult",
-        errors: &[ErrorCode::NOT_NEGOTIATED],
-    },
-    MethodSpec {
-        name: TOOL_GRADE,
-        direction: Direction::Request,
-        summary: "Changes the grade a tool's calls run at, never below its floor.",
-        params: "GradeToolParams",
-        result: "ToolInfo",
-        errors: &[
-            ErrorCode::NOT_NEGOTIATED,
-            ErrorCode::TOOL_NOT_FOUND,
-            ErrorCode::GRADE_BELOW_FLOOR,
-        ],
-    },
-    MethodSpec {
-        name: TOOL_DECIDE,
-        direction: Direction::Request,
-        summary: "Approves or declines a tool call waiting for a person, then reports it.",
-        params: "DecideCallParams",
-        result: "ToolCallInfo",
-        errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::CALL_NOT_WAITING, ErrorCode::CANCELLED],
-    },
+    workflows::STEER,
+    tools::LIST,
+    tools::GRADE,
+    tools::DECIDE,
     playbooks::LIST,
     playbooks::SAVE,
     playbooks::REMOVE,
@@ -374,4 +363,9 @@ pub const CATALOG: &[MethodSpec] = &[
     memories::KEEP,
     memories::WRITE,
     memories::REMOVE,
+    workspaces::LIST,
+    workspaces::FILES,
+    workspaces::READ,
+    workspaces::DELETE,
+    workspaces::CLEAR,
 ];

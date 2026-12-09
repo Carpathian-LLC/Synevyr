@@ -16,13 +16,32 @@ covers:
 
 A playbook is a role a model takes on. It holds what the model is told first, the skills it follows, the only tools it's offered, which of those tools run without waiting for you, and, if you like, the model to ask. Ask the Researcher `What does the page at https://example.com say?` and the model is told to answer from sources and cite them, it follows the Source checking skill, it's offered only `web.fetch`, `time.now` and `math.calculate`, and its fetch runs without stopping to ask you.
 
-Synevyr comes with three starters:
+Synevyr comes with 28 starter playbooks, each filed under a category, the group it's listed under:
+
+| Category | Starters |
+| --- | --- |
+| Research | Researcher, Fact checker, Comparison analyst |
+| Writing | Writer, Summarizer, Technical writer |
+| Data | Data analyst, Query writer, Spreadsheet helper |
+| Defense | Blue team, Detection engineer, Incident responder |
+| Reconnaissance | Passive recon, Surface mapper |
+| Network Assessment | Scan planner, Network assessor, Vulnerability researcher |
+| Web Application Testing | Web app tester, Header reviewer, Scanner triage |
+| API Testing | API tester, API spec reviewer |
+| Configuration Review | Cloud config reviewer, Server hardening reviewer, Infrastructure code reviewer |
+| Reporting | Report writer, Executive summary writer, Remediation planner |
+
+This tutorial uses three of them:
 
 - **Writer** drafts, edits and tightens writing for the reader you name. It includes the Plain language skill and offers no tools.
 - **Researcher** answers from pages it reads and cites each one. It includes the Source checking skill. It offers `web.fetch`, `time.now` and `math.calculate`, and pre-authorizes `web.fetch`, so its fetches run without asking you.
 - **Blue team** triages alerts, reads logs and recommends defenses. It includes the Phishing triage skill. It offers `web.fetch`, `time.now`, `math.calculate` and `runs.read_output`, and pre-authorizes none of them, so every fetch waits for you. It does defensive work only: it won't write exploits or help anyone into systems they don't own or defend.
 
-Synevyr adds the starters the first time it starts. Edit or delete one and it stays that way, since Synevyr never puts a starter back.
+Every starter includes at least one skill and offers only the tools its job needs. Five read only public sources, so they pre-authorize `web.fetch`: Researcher, Fact checker, Comparison analyst, Passive recon and Vulnerability researcher. Every other starter's fetch waits for you.
+
+The starters under Reconnaissance, Network Assessment, Web Application Testing, API Testing, Configuration Review and Reporting are for authorized security testing. Each one's instructions keep it to systems you own or have written permission to test. The seven that include the Scope check skill, such as Passive recon, Scan planner and Web app tester, have the model confirm the scope before it starts. They plan, read and report: they write the commands and requests for you to run, read results you paste or a workflow run's output, and fetch pages with plain GET requests that carry no cookies or credentials. The Defense starters work only on systems you own or defend.
+
+Synevyr adds the starters the first time it starts. Edit or delete one and it stays that way, since Synevyr never puts a starter back. A playbook you saved before a starter came along keeps its name and what it says: Synevyr skips the starter that would share its name.
 
 By the end of this tutorial you'll have asked with a playbook, saved one of your own, edited it and removed it, and you'll know how a workflow step takes one on.
 
@@ -37,19 +56,24 @@ Each step shows the Synevyr app first, then the same thing with the `synevyr` co
 
 See every playbook, so you know which roles you can ask with.
 
-In the app, choose **Playbooks** under Library in the sidebar. Each playbook is a card with its description, how many tools it offers, and its model, or Any model when it doesn't set one.
+In the app, choose **Playbooks** under Library in the sidebar. The page groups playbooks under a heading for each category, such as **Research** and **Writing**, in alphabetical order whatever their case, with the ones you saved with no category last under **No Category**. When no playbook has a category, it lists them with no headings. Each playbook is a card with its description, how many tools it offers, and its model, or Any model when it doesn't set one.
 
-From a terminal:
+From a terminal, `synevyr playbook list` lists every playbook by category, the categories in alphabetical order and the playbooks you saved with no category last, under `none`. Add `--category` to see one category, or `--category none` for the ones with no category. Its case doesn't matter:
 
 ```console
-$ synevyr playbook list
-NAME        TOOLS  DESCRIPTION
-Blue team   4      Triages alerts, reads logs and recommends defenses.
-Researcher  3      Answers from sources it reads, and cites each one.
-Writer      0      Drafts, edits and tightens writing for the reader you name.
+$ synevyr playbook list --category research
+CATEGORY  NAME                TOOLS  DESCRIPTION
+Research  Comparison analyst  3      Compares options against the criteria that matter to the person.
+Research  Fact checker        2      Checks a claim against sources and gives a verdict with the evidence.
+Research  Researcher          3      Answers from sources it reads, and cites each one.
 ```
 
-This calls `playbook.list`. TOOLS counts the tools each playbook offers.
+This calls `playbook.list`, and the CLI picks out the category. TOOLS counts the tools each playbook offers. A category no playbook is in says so, and points you to the full list:
+
+```console
+$ synevyr playbook list --category Poetry
+No playbooks in the category Poetry. Run `synevyr playbook list` to see every playbook.
+```
 
 ## 2. Look at one in full
 
@@ -63,6 +87,7 @@ From a terminal:
 $ synevyr playbook show Researcher
 Name            Researcher
 Description     Answers from sources it reads, and cites each one.
+Category        Research
 Skills          Source checking
 Tools           web.fetch, time.now, math.calculate
 Pre-authorized  web.fetch
@@ -71,6 +96,7 @@ Model           not set
 You're a researcher. Answer from sources you read, not from memory: fetch the pages that hold the answer before you give it. Cite each source by its address next to the claim it supports. When sources disagree, say so and show both sides. When you couldn't confirm something, say so plainly instead of guessing, and say what would confirm it. Check the current date when the answer depends on it, and use the calculator for arithmetic. Keep the answer short, and list the sources at the end.
 ```
 
+- **Category** is the group it's listed under, or `none`.
 - **Skills** are the know-how the playbook includes. The model reads each one after the instructions, in this order. [Skills](skills.md) shows how to write your own.
 - **Tools** are the only tools the model is offered. The model can't call a tool the playbook leaves out.
 - **Pre-authorized** tools run without waiting for you, even at G2, up to 16 calls of each in one answer. A call at G3 always waits, whatever the playbook says.
@@ -110,7 +136,7 @@ Run `synevyr playbook list` to see every playbook.
 
 In [Tools models call](tools.md), a `web.fetch` call stops and asks you first, because it runs at G2. The Researcher pre-authorizes it, so the same question runs straight through.
 
-In the app, choose **Researcher** in **Playbook** and send `What does the page at https://example.com say?` The fetch shows in the reply as a call that ran, and no Approve or Decline buttons wait for you.
+In the app, choose **Researcher** in **Playbook** and send `What does the page at https://example.com say?` The fetch shows in the reply as a call that ran, and no Approve or Decline buttons wait for you. Its card reads **Ran without asking, pre-authorized by the Researcher playbook.**, here and on a workflow run's page, so you can always tell which playbook let a call through.
 
 From a terminal:
 
@@ -146,16 +172,17 @@ Say you often ask for sums worked through step by step. Save a role for it.
 In the app, choose **New Playbook** on the Playbooks page, then:
 
 1. Type `Analyst` in **Name** and `Works through numbers step by step.` in **What it's for (optional)**.
-2. Type `You're an analyst. Show your working, then give the answer on a line of its own.` in **Instructions**.
-3. Leave **Model** at Any model, or choose the model to ask when no one names one.
-4. Under **Skills**, turn on any know-how the role should follow, or leave them all off. A skill you turn on moves up with the others that are on, in the order the model reads them, and once two are on, **Move up** and **Move down** change that order.
-5. Under **Tools**, turn on `math.calculate` and `time.now`. A tool that's on shows **Pre-authorize** under it; turn that on for a tool whose calls should run without waiting for you. Its hint reads `While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.` A tool at G3 shows `Runs at G3, so every call waits for you. A playbook can't pre-authorize it.` instead.
-6. Choose **Save**. You're back on Playbooks, with Analyst's card in the list.
+2. Type `Data` in **Category (optional)**, the heading the Playbooks page lists it under. The categories your playbooks already use show as buttons under the field, so choosing **Data** fills it in spelled the way the others are. Leave it blank and the playbook goes under **No Category**.
+3. Type `You're an analyst. Show your working, then give the answer on a line of its own.` in **Instructions**.
+4. Leave **Model** at Any model, or choose the model to ask when no one names one.
+5. Under **Skills**, turn on any know-how the role should follow, or leave them all off. A skill you turn on moves up with the others that are on, in the order the model reads them, and once two are on, **Move up** and **Move down** change that order.
+6. Under **Tools**, turn on `math.calculate` and `time.now`. A tool that's on shows **Pre-authorize** under it; turn that on for a tool whose calls should run without waiting for you. Its hint reads `While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.` A tool at G3 shows `Runs at G3, so every call waits for you. A playbook can't pre-authorize it.` instead.
+7. Choose **Save**. You're back on Playbooks, with Analyst's card under **Data**.
 
 From a terminal:
 
 ```console
-$ synevyr playbook save --name Analyst --description "Works through numbers step by step." --instructions "You're an analyst. Show your working, then give the answer on a line of its own." --tool math.calculate --tool time.now
+$ synevyr playbook save --name Analyst --description "Works through numbers step by step." --category Data --instructions "You're an analyst. Show your working, then give the answer on a line of its own." --tool math.calculate --tool time.now
 Saved Analyst.
 ```
 
@@ -163,6 +190,7 @@ This calls `playbook.save`. The flags:
 
 - `--name` and `--instructions` are required.
 - `--description` is one line on what it's for.
+- `--category` is the group it's listed under, such as `Data` or one of your own. Leave it out and it's listed under `none`. A category runs to one line, so one with a line break or tab stops the save with `error: The category has a line break, tab or other hidden character. Use one line of text.`
 - `--skill` includes a skill from `synevyr skill list`. Repeat it for each skill, in the order the model reads them. A name no skill has stops the save with `error: No skill is called` and the name.
 - `--tool` adds a tool the model is offered, from `synevyr tool list`. Repeat it for each tool. Leave it out and the model is offered no tools.
 - `--preauthorize` names one of those tools whose calls run without waiting for you. Repeat it for each tool.
@@ -203,7 +231,7 @@ If the playbook was renamed or deleted somewhere else, such as from a terminal, 
 From a terminal, save it again with `--replaces` and the name it's saved under. Give every field each time, skills and tools included, since the save replaces the whole playbook:
 
 ```console
-$ synevyr playbook save --replaces Analyst --name "Numbers analyst" --description "Works through numbers step by step." --instructions "You're an analyst. Show your working, then give the answer on a line of its own." --tool math.calculate --tool time.now
+$ synevyr playbook save --replaces Analyst --name "Numbers analyst" --description "Works through numbers step by step." --category Data --instructions "You're an analyst. Show your working, then give the answer on a line of its own." --tool math.calculate --tool time.now
 Saved Numbers analyst.
 ```
 
@@ -211,11 +239,11 @@ When the name changes, the save renames the playbook, and every workflow step th
 
 ## 7. Give a workflow step a playbook
 
-A workflow's model step can take on a playbook too. The model reads the playbook's instructions first, then the step's instruction, then the step's input, and it's offered only the playbook's tools. When the step names a model of its own, that model comes before the playbook's.
+A workflow's model step can take on a playbook too. The model reads the playbook's instructions first, then the step's goal, then the step's input, and it's offered only the playbook's tools. When the step names a model of its own, that model comes before the playbook's.
 
-In the app, open a workflow from **Workflows**, or choose **New Workflow**. Each model step has **Who does it**, set to No playbook. Choose **Researcher** on the first step, then **Save**. When the chosen playbook sets a model, the step's **Model** offers it first, as `The playbook's model` and its name. Switch a step to **Approval** and its playbook goes with it, since an approval step is yours, not a model's.
+In the app, open a workflow from **Workflows**, or choose **New Workflow**. Each model step has **Who does it**, set to No playbook. Choose **Researcher** on the first step, then **Save**. When the chosen playbook sets a model, the step's **Model** offers it first, as `The playbook's model` and its name. An approval has no **Who does it**, since an approval step is yours, not a model's.
 
-A program connected to Synevyr names the playbook on the step when it calls `workflow.save`:
+A program connected to Synevyr names the playbook on the step when it calls `workflow.save`. The step's goal, **Goal** in the app, goes as `instruction`:
 
 ```json
 {
@@ -255,12 +283,12 @@ Change those workflows in the Synevyr app. The CLI has no workflow commands.
 
 ## From your own client
 
-Playbooks came in protocol 1.5. These are the methods, and the param each one adds:
+Playbooks came in protocol 1.5, and `category` in 1.6. These are the methods, and the param each one adds:
 
 | Method | Params | Answers with |
 | --- | --- | --- |
-| `playbook.list` | none | `playbooks`: each with `name`, `description`, `instructions`, `skills`, `tools`, `preauthorized`, `model` and `updated_at` |
-| `playbook.save` | `name`, `description`, `instructions`, `skills`, `tools`, `preauthorized` and `model`, plus `replaces` to edit a saved one | the playbook as saved, with each skill and tool once, each tool by the name clients use |
+| `playbook.list` | none | `playbooks`: each with `name`, `description`, `category`, `instructions`, `skills`, `tools`, `preauthorized`, `model` and `updated_at` |
+| `playbook.save` | `name`, `description`, `category`, `instructions`, `skills`, `tools`, `preauthorized` and `model`, plus `replaces` to edit a saved one | the playbook as saved, with each skill and tool once, each tool by the name clients use |
 | `playbook.remove` | `name` | `null` |
 | `session.complete` | `playbook`, next to `messages` and `model` | the answer, as before |
 | `workflow.save` | `playbook` on a model step | the workflow, as before |
@@ -276,7 +304,9 @@ Each refusal names the param it's about in its `data.field`:
 | 1300 | `TOOL_NOT_FOUND` | `playbook.save` names a tool no one can call, at its place, such as `/tools/2` |
 | 1600 | `SKILL_NOT_FOUND` | `playbook.save` names a skill no one saved, at its place, such as `/skills/1` |
 
-`playbook.save` refuses anything else wrong with `INVALID_PARAMS` at the field, such as `/instructions` when they're blank, `/skills/1` when that skill's name is blank, `/tools/2` when that tool's name is blank, or `/preauthorized/0` for a tool it doesn't offer.
+`category` came in protocol 1.6 and is optional on the wire. A client that sends none saves the playbook with an empty one, which means uncategorized, so a client that edits a playbook sends back the category it read. `playbook.list` answers with the playbooks by name, and a client groups them by category itself.
+
+`playbook.save` refuses anything else wrong with `INVALID_PARAMS` at the field, such as `/instructions` when they're blank, `/category` when it has a line break or tab, `/skills/1` when that skill's name is blank, `/tools/2` when that tool's name is blank, or `/preauthorized/0` for a tool it doesn't offer.
 
 ## What to try next
 
@@ -288,4 +318,4 @@ Each refusal names the param it's about in its `data.field`:
 
 ## Keywords
 
-tutorial, playbooks, playbook, role, roles, Synevyr app, Playbooks page, Library, New Playbook, playbook editor, Playbook picker, Chat, Who does it, Delete Playbook, double click on Delete Playbook, double click on Delete, starters, Writer, Researcher, Blue team, defensive security, instructions, system message, skills, skill switches, skill order, Move up, Move down, missing skill, Plain language, Source checking, Phishing triage, --skill, memories, tools a playbook offers, pre-authorize, pre-authorized, preauthorized, pre-authorization limit, 16 calls, kept pre-authorization, blank tool name, default model, no tools, G2, G3, approvals, synevyr playbook list, synevyr playbook show, synevyr playbook save, synevyr playbook remove, synevyr ask --playbook, --tool, --preauthorize, --replaces, rename a playbook, rename follows in Chat, Missing tool, model not connected, couldn't be found, edit a starter, workflow step playbook, playbook.list, playbook.save, playbook.remove, session.complete, workflow.save, PLAYBOOK_NOT_FOUND, PLAYBOOK_EXISTS, PLAYBOOK_IN_USE, PLAYBOOK_NEEDS_TOOLS, TOOL_NOT_FOUND, Cancel in place, protocol 1.5
+tutorial, playbooks, playbook, role, roles, Synevyr app, Playbooks page, Library, New Playbook, playbook editor, Playbook picker, Chat, Who does it, Delete Playbook, double click on Delete Playbook, double click on Delete, starters, starter categories, category, categories, --category, uncategorized, Research, Writing, Data, Defense, Reconnaissance, Network Assessment, Web Application Testing, API Testing, Configuration Review, Reporting, authorized security testing, written permission to test, scope, Writer, Researcher, Blue team, Fact checker, Comparison analyst, Summarizer, Technical writer, Data analyst, Query writer, Spreadsheet helper, Detection engineer, Incident responder, Passive recon, Surface mapper, Scan planner, Network assessor, Vulnerability researcher, Web app tester, Header reviewer, Scanner triage, API tester, API spec reviewer, Cloud config reviewer, Server hardening reviewer, Infrastructure code reviewer, Report writer, Executive summary writer, Remediation planner, defensive security, instructions, system message, skills, skill switches, skill order, Move up, Move down, missing skill, Plain language, Source checking, Phishing triage, --skill, memories, tools a playbook offers, pre-authorize, pre-authorized, preauthorized, pre-authorization limit, 16 calls, kept pre-authorization, blank tool name, default model, no tools, G2, G3, approvals, synevyr playbook list, synevyr playbook show, synevyr playbook save, synevyr playbook remove, synevyr ask --playbook, --tool, --preauthorize, --replaces, rename a playbook, rename follows in Chat, Missing tool, model not connected, couldn't be found, edit a starter, workflow step playbook, step goal, instruction, playbook.list, playbook.save, playbook.remove, session.complete, workflow.save, PLAYBOOK_NOT_FOUND, PLAYBOOK_EXISTS, PLAYBOOK_IN_USE, PLAYBOOK_NEEDS_TOOLS, TOOL_NOT_FOUND, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, ran without asking, pre-authorized by the playbook

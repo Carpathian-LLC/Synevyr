@@ -7,6 +7,7 @@ fn skill() -> SkillSpec {
     SkillSpec {
         name: "Log reading".into(),
         description: "Reads auth logs".into(),
+        category: "Defense".into(),
         text: "Read the newest lines first.".into(),
     }
 }
@@ -23,9 +24,22 @@ fn checked_trims_the_name_description_and_text() {
     let spec = SkillSpec {
         name: "  Log reading ".into(),
         description: " Reads auth logs ".into(),
+        category: " Defense ".into(),
         text: "\n Read the newest lines first. \n".into(),
     };
     assert_eq!(checked(&spec).unwrap(), skill());
+}
+
+#[test]
+fn checked_blank_category_leaves_the_skill_uncategorized() {
+    let spec = SkillSpec { category: " ".into(), ..skill() };
+    assert_eq!(checked(&spec).unwrap().category, "");
+}
+
+#[test]
+fn checked_category_over_more_than_one_line_points_at_the_category() {
+    let spec = SkillSpec { category: "Defense\nand more".into(), ..skill() };
+    assert_eq!(refused_field(&spec).as_deref(), Some("/category"));
 }
 
 #[test]

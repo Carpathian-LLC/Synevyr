@@ -11,7 +11,7 @@ use synevyr_protocol::methods::{
     CallStatus, CompleteResult, Grade, MAX_MEMORY_CHARS, MemoryInfo, MemoryState, PlaybookInfo,
     SkillInfo, StepSpec, ToolCallInfo, ToolInfo, Wire, WorkflowInfo,
 };
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, fetched_python};
 use tauri::async_runtime::block_on;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
 use tauri::test::{
@@ -108,15 +108,15 @@ pub(super) fn main_window(builder: Builder<MockRuntime>) -> WebviewWindow<MockRu
 
 /// A mock main window whose commands reach `daemon`. Everything async runs on Tauri's
 /// runtime, which keeps going while [`invoke`] blocks the test's thread on the answer.
-fn console(daemon: &TestDaemon) -> WebviewWindow<MockRuntime> {
+pub(super) fn console(daemon: &TestDaemon) -> WebviewWindow<MockRuntime> {
     console_on(daemon, mock_builder())
 }
 
 /// [`console`], built from `builder`, with the app's own registration of every command.
 fn console_on(daemon: &TestDaemon, builder: Builder<MockRuntime>) -> WebviewWindow<MockRuntime> {
     let secrets = Arc::new(MemoryStore::default());
-    let backend = block_on(Backend::start(daemon.home().clone(), secrets)).unwrap();
-    main_window(builder.manage(backend).invoke_handler(super::handler()))
+    let backend = block_on(Backend::start(daemon.home().clone(), secrets, fetched_python()));
+    main_window(builder.manage(backend.unwrap()).invoke_handler(super::handler()))
 }
 
 /// Calls `command` with `args` the way the console's `invoke` does, from the page `window`
@@ -139,7 +139,7 @@ pub(super) fn invoke(
 }
 
 /// The workflow the console's editor sends, with one model step named `step`.
-fn workflow(name: &str, step: &str) -> Value {
+pub(super) fn workflow(name: &str, step: &str) -> Value {
     json!({
         "name": name,
         "description": "",
@@ -156,7 +156,7 @@ fn replacing(mut spec: Value, replaces: Option<&str>) -> Value {
 }
 
 /// The console's save of `spec`: `replaces` names the saved workflow it edits, if any.
-fn save(window: &WebviewWindow<MockRuntime>, spec: Value, replaces: Option<&str>) {
+pub(super) fn save(window: &WebviewWindow<MockRuntime>, spec: Value, replaces: Option<&str>) {
     invoke(window, "save_workflow", json!({ "spec": replacing(spec, replaces) })).unwrap();
 }
 
@@ -244,9 +244,9 @@ const ON_CALL: u32 = 8;
 /// Longer than any answer here takes; reached only when a message the test waits for is lost.
 pub(super) const MESSAGE_LIMIT: Duration = Duration::from_secs(10);
 
-/// A console asking a model that calls `time.now` once, which waits for a person because the
-/// window raised it to G2. Each channel message arrives on the receiver with its channel's id.
-fn console_with_a_waiting_call(
+/// A console connected to `fake` with `time.now` raised to G2, so each call of it waits for a
+/// person. Each channel message arrives on the receiver with its channel's id.
+pub(super) fn console_with_a_waiting_call(
     daemon: &TestDaemon,
     fake: &FakeProvider,
 ) -> (WebviewWindow<MockRuntime>, Receiver<(u32, Value)>) {
@@ -270,11 +270,16 @@ fn connect(window: &WebviewWindow<MockRuntime>, fake: &FakeProvider) {
     invoke(window, "add_provider", provider).unwrap();
 }
 
-/// A provider whose model reads the clock once, then answers.
-fn clock_reader() -> FakeProvider {
-    let calls = vec![call("time_now", json!({}))];
+/// A provider whose model reads the clock `times` times in one reply, then answers.
+pub(super) fn clock_reader_of(times: usize) -> FakeProvider {
+    let calls = vec![call("time_now", json!({})); times];
     let reply = Reply::calls_then_answers(calls, "It's noon.");
     block_on(FakeProvider::start(Wire::OpenAi, &["m"], reply)).unwrap()
+}
+
+/// A provider whose model reads the clock once, then answers.
+fn clock_reader() -> FakeProvider {
+    clock_reader_of(1)
 }
 
 /// Asks from another thread, as the window does while it goes on taking clicks.
@@ -404,7 +409,8 @@ fn playbooks_lists_the_starters_with_their_tools() {
     let window = console(&daemon);
     let listed = playbooks(&window);
     let names: Vec<&str> = listed.iter().map(|info| info.playbook.name.as_str()).collect();
-    assert_eq!(names, ["Blue team", "Researcher", "Writer"]);
+    assert!(names.is_sorted(), "{names:?}");
+    assert!(["Blue team", "Researcher", "Writer"].iter().all(|name| names.contains(name)));
     let researcher = listed.iter().find(|info| info.playbook.name == "Researcher").unwrap();
     assert_eq!(researcher.playbook.preauthorized, ["web.fetch"]);
 }
@@ -509,8 +515,10 @@ fn save_playbook_preauthorizing_a_tool_at_g3_fails_on_that_preauthorized_field()
 fn remove_playbook_takes_it_off_the_list() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
+    let before = playbook_names(&window);
     invoke(&window, "remove_playbook", json!({ "name": "Writer" })).unwrap();
-    assert_eq!(playbook_names(&window), ["Blue team", "Researcher"]);
+    let kept: Vec<String> = before.into_iter().filter(|name| name != "Writer").collect();
+    assert_eq!(playbook_names(&window), kept);
 }
 
 #[test]
@@ -646,7 +654,10 @@ fn skills_of(window: &WebviewWindow<MockRuntime>, name: &str) -> Vec<String> {
 fn skills_lists_the_starters_by_name() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    assert_eq!(skill_names(&window), ["Phishing triage", "Plain language", "Source checking"]);
+    let names = skill_names(&window);
+    assert!(names.is_sorted(), "{names:?}");
+    let first = ["Phishing triage", "Plain language", "Source checking"];
+    assert!(first.iter().all(|name| names.contains(&(*name).to_owned())), "{names:?}");
 }
 
 #[test]

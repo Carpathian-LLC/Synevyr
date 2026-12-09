@@ -280,3 +280,10 @@ fn hint_for_each_skill_and_memory_refusal_goes_by_its_code_not_the_param() {
         assert!(hint.is_some_and(|hint| hint.contains(says)), "{code:?} at {field}: {hint:?}");
     }
 }
+
+#[test]
+fn hint_for_a_workspace_file_not_found_names_the_files_command() {
+    let refusal = RpcError::with_field(ErrorCode::WORKSPACE_FILE_NOT_FOUND, "/path", "Wrong.");
+    let hint = hint(&ClientError::Rpc(refusal).into());
+    assert!(hint.is_some_and(|hint| hint.contains("synevyr workspace files")), "{hint:?}");
+}

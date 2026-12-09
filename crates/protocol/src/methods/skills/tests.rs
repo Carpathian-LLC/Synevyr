@@ -11,6 +11,23 @@ fn skill_spec_description_and_text_are_optional_on_the_wire() {
     assert_eq!((spec.description.as_str(), spec.text.as_str()), ("", ""));
 }
 
+/// A client from before categories sends none, and the skill is saved uncategorized.
+#[test]
+fn skill_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
+    let spec: SkillSpec = decode(SKILL_SAVE, json!({"name": "Phishing triage"})).unwrap();
+    assert_eq!(spec.category, "");
+}
+
+#[test]
+fn skill_info_carries_the_category_at_the_top_level() {
+    let wire = json!({"name": "Scope check", "category": "Reconnaissance", "text": "Ask."});
+    let skill: SkillSpec = decode(SKILL_SAVE, wire).unwrap();
+    let info = SkillInfo { skill, updated_at: 10 };
+    let value = serde_json::to_value(&info).unwrap();
+    assert_eq!(value["category"], json!("Reconnaissance"));
+    assert_eq!(serde_json::from_value::<SkillInfo>(value).unwrap(), info);
+}
+
 #[test]
 fn save_skill_params_carry_replaces_beside_the_skill_fields() {
     let skill: SkillSpec = decode(SKILL_SAVE, json!({"name": "Triage", "text": "Read."})).unwrap();

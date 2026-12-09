@@ -3,14 +3,16 @@
 //! A model calls a tool by name while it answers, and the daemon runs it. Each tool has a
 //! grade from G0 to G3 that says how much a call can change. A call at G2 or G3 waits for a
 //! person to approve it, unless the call is at G2 and the chat's or step's playbook
-//! pre-authorizes that tool. A call at G3 always waits.
+//! pre-authorizes that tool, or a person gave the chat's answer or the run standing approval
+//! for it. A call at G3 always waits.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::RequestId;
+use super::{Direction, MethodSpec, TOOL_DECIDE, TOOL_GRADE, TOOL_LIST};
+use crate::{ErrorCode, RequestId};
 
 /// How much a tool call can change, as `action-classification.md` section 1 defines it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -129,6 +131,27 @@ pub struct ToolCallInfo {
     /// What went back to the model: the tool's output, or why it failed or didn't run. `None`
     /// until it finishes.
     pub result: Option<String>,
+    /// What let a G2 call run without asking a person, or `None` when it asked or didn't need
+    /// to (protocol 1.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<CallGrant>,
+}
+
+/// What let a G2 call run without asking a person (protocol 1.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CallGrant {
+    /// The playbook the chat or step takes on pre-authorizes the tool.
+    Playbook {
+        /// The playbook's name when the call ran.
+        playbook: String,
+    },
+    /// A person approved an earlier call of the same tool in the chat answer or run with
+    /// `standing` set.
+    Standing {
+        /// The approved call's id.
+        call: String,
+    },
 }
 
 /// Parameters of `session.tool`.
@@ -147,4 +170,45 @@ pub struct DecideCallParams {
     pub call: String,
     /// `true` runs it; `false` declines it, and the model is told a person declined.
     pub approve: bool,
+    /// `true` with `approve` also lets the later G2 calls of the same tool in the same chat
+    /// answer or run go without asking, up to the same bound as a playbook's
+    /// pre-authorization (protocol 1.6). Each call it lets run names the approved call in its
+    /// `grant`. It lapses when the chat's answer or the run ends, or the daemon stops. A G3
+    /// tool asks every time, so it can't be approved this way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standing: bool,
 }
+
+pub(super) const LIST: MethodSpec = MethodSpec {
+    name: TOOL_LIST,
+    direction: Direction::Request,
+    summary: "Lists every tool models can call, with the grade each runs at.",
+    params: "none",
+    result: "ToolsResult",
+    errors: &[ErrorCode::NOT_NEGOTIATED],
+};
+
+pub(super) const GRADE: MethodSpec = MethodSpec {
+    name: TOOL_GRADE,
+    direction: Direction::Request,
+    summary: "Changes the grade a tool's calls run at, never below its floor.",
+    params: "GradeToolParams",
+    result: "ToolInfo",
+    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::TOOL_NOT_FOUND, ErrorCode::GRADE_BELOW_FLOOR],
+};
+
+pub(super) const DECIDE: MethodSpec = MethodSpec {
+    name: TOOL_DECIDE,
+    direction: Direction::Request,
+    summary: "Approves or declines a tool call waiting for a person, then reports it. With \
+              standing, the approval also lets the same tool's later G2 calls in that chat \
+              answer or run go without asking.",
+    params: "DecideCallParams",
+    result: "ToolCallInfo",
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::INVALID_PARAMS,
+        ErrorCode::CALL_NOT_WAITING,
+        ErrorCode::CANCELLED,
+    ],
+};

@@ -1,7 +1,27 @@
 //! Workflows and their runs. A workflow is a saved list of steps; a run is one pass through
 //! them, started by a controller (the app or an agent) and watched by anyone.
 
+#[cfg(test)]
+mod tests;
+
 use serde::{Deserialize, Serialize};
+
+use super::{Direction, MethodSpec};
+use crate::ErrorCode;
+
+/// Sends a running run's model an instruction, which it reads before its next turn (protocol
+/// 1.6).
+pub const RUN_STEER: &str = "run.steer";
+
+/// The tool a model step that works toward a goal calls to report the goal met (protocol 1.6).
+/// Its call shows in the step's calls like any other, with the model's summary in its
+/// arguments, so a client can show that the step ended on the model's report.
+pub const GOAL_TOOL: &str = "run.goal_met";
+
+/// The most turns a `workflow.run` can let each model step take. It leaves room for several
+/// rounds of tool calls and answers, while a model that never reports its goal met still
+/// stops.
+pub const MAX_TURNS: u32 = 64;
 
 /// What a step does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +113,12 @@ pub struct RunWorkflowParams {
     pub workflow: String,
     /// What the first step works on.
     pub input: String,
+    /// How many turns each model step may take to reach its goal, from 1 to [`MAX_TURNS`]
+    /// (protocol 1.6). With a limit, each model step treats its instruction as a goal: it's
+    /// offered [`GOAL_TOOL`], works until it calls it, and fails when it uses up its turns.
+    /// `None`, the default, answers each step once, as before 1.6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<u32>,
 }
 
 /// Where a run stands.
@@ -237,13 +263,45 @@ pub struct ApproveRunParams {
     /// fails. For a waiting tool call, `true` runs it and `false` declines it, and the model
     /// goes on without it.
     pub approve: bool,
+    /// For a waiting tool call, `true` with `approve` also lets the run's later G2 calls of the
+    /// same tool run without asking, up to the same bound as a playbook's pre-authorization
+    /// (protocol 1.6). Each call it lets run names the approved call in its `grant`. It lapses
+    /// when the run ends or the daemon stops. A G3 tool asks every time, so it can't be
+    /// approved this way, nor can an approval step.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standing: bool,
+}
+
+/// Parameters of `run.steer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SteerRunParams {
+    /// The running run.
+    pub run: u64,
+    /// What the model should know or do next, such as `Check the second file too.`
+    pub instruction: String,
 }
 
 /// Parameters of `run.changed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunChangedParams {
-    /// The `run.watch` request this belongs to.
+    /// The `run.watch` or `run.steer` request this belongs to.
     pub request: crate::RequestId,
     /// The run as it stands now.
     pub run: RunInfo,
 }
+
+pub(super) const STEER: MethodSpec = MethodSpec {
+    name: RUN_STEER,
+    direction: Direction::Request,
+    summary: "Sends a running run's model an instruction. Sends run.changed once it's queued, \
+              and answers once the model takes it.",
+    params: "SteerRunParams",
+    result: "RunSummary",
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::INVALID_PARAMS,
+        ErrorCode::RUN_NOT_FOUND,
+        ErrorCode::RUN_FINISHED,
+        ErrorCode::CANCELLED,
+    ],
+};

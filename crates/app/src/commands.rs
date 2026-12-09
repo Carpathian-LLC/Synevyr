@@ -3,6 +3,7 @@
 
 pub mod integrations;
 pub mod logs;
+pub mod runs;
 #[macro_use]
 mod registry;
 #[cfg(test)]
@@ -10,9 +11,9 @@ mod tests;
 
 use synevyr_protocol::methods::{
     AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, Grade, KeepMemoryParams,
-    ListMemoriesParams, MemoryInfo, MemoryState, ModelsResult, PlaybookInfo, ProviderInfo, RunInfo,
-    RunSummary, SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult,
-    ToolCallInfo, ToolInfo, WorkflowInfo, WriteMemoryParams,
+    ListMemoriesParams, MemoryInfo, MemoryState, ModelsResult, PlaybookInfo, ProviderInfo,
+    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
+    ToolInfo, WorkflowInfo, WriteMemoryParams,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, State};
@@ -273,57 +274,8 @@ pub async fn remove_memory(backend: State<'_, Backend>, id: u64) -> Result<(), C
     backend.remove_memory(id).await
 }
 
-#[tauri::command]
-pub async fn run_workflow(
-    backend: State<'_, Backend>,
-    workflow: String,
-    input: String,
-) -> Result<RunSummary, CommandError> {
-    backend.run_workflow(&workflow, &input).await
-}
-
-#[tauri::command]
-pub async fn runs(
-    backend: State<'_, Backend>,
-    workflow: Option<String>,
-) -> Result<Vec<RunSummary>, CommandError> {
-    backend.runs(workflow.as_deref()).await
-}
-
-#[tauri::command]
-pub async fn run(backend: State<'_, Backend>, run: u64) -> Result<RunInfo, CommandError> {
-    backend.run(run).await
-}
-
-#[tauri::command]
-pub async fn watch_run(
-    backend: State<'_, Backend>,
-    request: String,
-    run: u64,
-    on_change: Channel<RunInfo>,
-) -> Result<RunInfo, CommandError> {
-    backend
-        .watch_run(request, run, |info| {
-            // A window that closed mid-watch can't receive the rest; the run carries on.
-            let _ = on_change.send(info.clone());
-        })
-        .await
-}
-
-#[tauri::command]
-pub async fn approve_run(
-    backend: State<'_, Backend>,
-    run: u64,
-    approve: bool,
-) -> Result<RunSummary, CommandError> {
-    backend.approve_run(run, approve).await
-}
-
-#[tauri::command]
-pub async fn cancel_run(backend: State<'_, Backend>, run: u64) -> Result<RunSummary, CommandError> {
-    backend.cancel_run(run).await
-}
-
+/// Stops the answer, watch, instruction or integration stream the window started as
+/// `request`.
 #[tauri::command]
 #[expect(clippy::needless_pass_by_value, reason = "Tauri hands command arguments over owned")]
 pub fn cancel(backend: State<'_, Backend>, request: String) {
@@ -365,11 +317,12 @@ commands![
     integrations::refresh_integration,
     integrations::remove_integration,
     integrations::pick_program,
-    run_workflow,
-    runs,
-    run,
-    watch_run,
-    approve_run,
-    cancel_run,
+    runs::run_workflow,
+    runs::runs,
+    runs::run,
+    runs::watch_run,
+    runs::approve_run,
+    runs::steer_run,
+    runs::cancel_run,
     cancel,
 ];

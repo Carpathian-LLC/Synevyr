@@ -12,6 +12,7 @@ pub mod methods;
 #[cfg(windows)]
 #[expect(unsafe_code, reason = "Win32 calls with no safe wrapper; each block states its SAFETY")]
 pub mod pipe;
+pub mod python;
 pub mod version;
 
 pub use error::ProtocolError;

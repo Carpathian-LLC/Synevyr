@@ -5,21 +5,26 @@ import type * as api from "../api";
 import { App } from "../App";
 import {
   answer,
+  cardOf,
   groupOf,
   noteOf,
   playbook,
   press,
+  refusing,
   resetDaemon,
   save,
   settle,
   skill,
   specsSent,
+  type,
 } from "../test-support";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
 const PLAIN = "Plain language";
 const SOURCES = "Source checking";
+const CATEGORY = "Category (optional)";
+const IN_USE = "Categories in use";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -49,13 +54,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const openEditor = async (saved: api.Playbook | null) => {
-  answer("playbooks", () => (saved ? [saved] : []));
+const openEditor = async (saved: api.Playbook | null, others: api.Playbook[] = []) => {
+  answer("playbooks", () => (saved ? [saved, ...others] : others));
   render(() => <App />);
   await settle();
   await press("Playbooks");
   const opener = saved
-    ? screen.getByRole("button", { name: "Edit" })
+    ? cardOf(saved.name).getByRole("button", { name: "Edit" })
     : screen.getAllByRole("button", { name: "New Playbook" })[0];
   if (!opener) throw new Error("Nothing opens the editor");
   fireEvent.click(opener);
@@ -224,6 +229,64 @@ describe("PlaybookEditor skills", () => {
     expect(noteOf(offer)).toBe(
       "G1 · Runs at once, makes a change on your machine you can undo. Suggests a fact for this playbook to remember. It waits in Memories until you keep it.",
     );
+  });
+});
+
+describe("PlaybookEditor category", () => {
+  it("playbook_editor_saving_an_edit_keeps_its_category", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({ category: "Writing" }));
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ category: "Writing" })]);
+  });
+
+  it("playbook_editor_category_typed_is_saved", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({}));
+    type(CATEGORY, "Research");
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ category: "Research" })]);
+  });
+
+  it("playbook_editor_category_suggests_each_category_in_use_once_in_order", async () => {
+    await openEditor(playbook({}), [
+      playbook({ name: "Drafter", category: "Writing" }),
+      playbook({ name: "Researcher", category: "Research" }),
+      playbook({ name: "Editor", category: "writing" }),
+    ]);
+    const picks = groupOf(IN_USE).getAllByRole("button");
+    expect(picks.map((pick) => pick.textContent)).toEqual(["Research", "Writing"]);
+  });
+
+  it("playbook_editor_category_suggestion_pressed_fills_the_field_and_is_saved", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(playbook({}), [playbook({ name: "Researcher", category: "Research" })]);
+    fireEvent.click(groupOf(IN_USE).getByRole("button", { name: "Research" }));
+    expect(screen.getByLabelText<HTMLInputElement>(CATEGORY).value).toBe("Research");
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ category: "Research" })]);
+  });
+
+  it("playbook_editor_none_in_a_category_suggests_none", async () => {
+    await openEditor(playbook({}));
+    expect(screen.queryByRole("group", { name: IN_USE })).toBeNull();
+  });
+
+  it("playbook_editor_save_refused_at_category_marks_the_category_field", async () => {
+    refusing("save_playbook", "/category", "Use one line of text.");
+    await openEditor(playbook({}));
+    await save();
+    expect(screen.getByLabelText(CATEGORY).getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(screen.getByLabelText(CATEGORY))).toBe("Use one line of text.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("playbook_editor_suggestion_pressed_clears_the_category_mark", async () => {
+    refusing("save_playbook", "/category", "Use one line of text.");
+    await openEditor(playbook({}), [playbook({ name: "Researcher", category: "Research" })]);
+    await save();
+    fireEvent.click(groupOf(IN_USE).getByRole("button", { name: "Research" }));
+    expect(screen.getByLabelText(CATEGORY).getAttribute("aria-invalid")).toBeNull();
   });
 });
 

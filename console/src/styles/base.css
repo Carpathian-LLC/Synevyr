@@ -286,6 +286,24 @@ a {
   gap: var(--space-3);
 }
 
+.category {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.category-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  margin: 0;
+}
+
+.category-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(var(--card-min-width), 1fr));
@@ -358,6 +376,14 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.setting-detail {
+  white-space: normal;
+}
+
+.setting-name {
+  cursor: pointer;
 }
 
 .row-trail {
@@ -829,13 +855,19 @@ a {
   gap: var(--space-2);
 }
 
-.call {
+.call,
+.goal {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3);
   border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-md);
+}
+
+.goal-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .decision {
@@ -854,6 +886,7 @@ a {
 
 .decision-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-6);
 }
 
@@ -931,6 +964,71 @@ a {
 .message-you .message-text {
   background: var(--surface-hover);
   border-color: var(--border);
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+.message-model .message-text,
+.message-working {
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--primary);
+  border-radius: var(--radius-lg);
+  border-bottom-left-radius: var(--radius-sm);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.message-model .hidden-char {
+  background: var(--ground-deep);
+}
+
+.message-model .message-text::selection,
+.message-model .message-text *::selection {
+  background: var(--on-primary);
+  color: var(--primary);
+}
+
+.message-working {
+  width: fit-content;
+}
+
+.working {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--working-gap);
+  height: var(--working-height);
+}
+
+.working span {
+  width: var(--working-dot);
+  height: var(--working-dot);
+  border-radius: var(--radius-pill);
+  background: var(--on-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .working span {
+    animation: working-bob var(--working-period) ease-in-out infinite;
+  }
+
+  .working span:nth-child(2) {
+    animation-delay: var(--working-step);
+  }
+
+  .working span:nth-child(3) {
+    animation-delay: calc(var(--working-step) * 2);
+  }
+}
+
+@keyframes working-bob {
+  0%,
+  60%,
+  100% {
+    opacity: var(--working-dim);
+  }
+
+  30% {
+    opacity: 1;
+  }
 }
 
 .composer {

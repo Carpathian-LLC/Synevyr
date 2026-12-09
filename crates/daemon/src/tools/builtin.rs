@@ -1,13 +1,14 @@
 //! The tools built into the daemon: what each is called, what it takes, the grade it starts
 //! at, and how it runs. Each one's result is JSON or plain text the model reads.
 
+mod schema;
 #[cfg(test)]
 mod tests;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{Grade, MAX_MEMORY_CHARS, RunInfo};
+use synevyr_protocol::methods::{Grade, RunInfo};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -16,13 +17,15 @@ use super::web_fetch::{self, FetchRequest, MAX_TEXT_CHARS, WebClient};
 use crate::cut::cap_chars;
 use crate::state::Store;
 
-/// The most characters of output `runs.read_output` returns, the same as a fetched page's
-/// text, so neither can fill a model's context.
+/// The most characters of output a built-in tool returns, the same as a fetched page's text,
+/// so none can fill a model's context.
 pub(super) const MAX_OUTPUT_CHARS: usize = MAX_TEXT_CHARS;
 
 /// A tool built into the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// `code.run`.
+    CodeRun,
     /// `math.calculate`.
     MathCalculate,
     /// `memory.search`.
@@ -35,41 +38,59 @@ pub enum Builtin {
     TimeNow,
     /// `web.fetch`.
     WebFetch,
+    /// `workspace.list`.
+    WorkspaceList,
+    /// `workspace.read`.
+    WorkspaceRead,
+    /// `workspace.write`.
+    WorkspaceWrite,
 }
 
 impl Builtin {
     /// Every tool, by name.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
+        Self::CodeRun,
         Self::MathCalculate,
         Self::MemorySearch,
         Self::MemorySuggest,
         Self::RunsReadOutput,
         Self::TimeNow,
         Self::WebFetch,
+        Self::WorkspaceList,
+        Self::WorkspaceRead,
+        Self::WorkspaceWrite,
     ];
 
     /// The name clients and the protocol use.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::CodeRun => "code.run",
             Self::MathCalculate => "math.calculate",
             Self::MemorySearch => "memory.search",
             Self::MemorySuggest => "memory.suggest",
             Self::RunsReadOutput => "runs.read_output",
             Self::TimeNow => "time.now",
             Self::WebFetch => "web.fetch",
+            Self::WorkspaceList => "workspace.list",
+            Self::WorkspaceRead => "workspace.read",
+            Self::WorkspaceWrite => "workspace.write",
         }
     }
 
-    /// The grade it starts at, the lowest it can be set to. A suggestion is G1 because it
-    /// writes only to this machine and a person discards it in one step. A fetch is G2 because
-    /// the site sees it, as `action-classification.md` section 1.1 grades anything seen outside
-    /// this machine.
+    /// The grade it starts at, the lowest it can be set to. A suggestion, a write to the
+    /// workspace and a run of code are G1 because each changes only files on this machine,
+    /// which a person discards in one step, and code runs with no network. A fetch is G2
+    /// because the site sees it, as `action-classification.md` section 1.1 grades anything
+    /// seen outside this machine.
     pub const fn floor(self) -> Grade {
         match self {
-            Self::MathCalculate | Self::MemorySearch | Self::RunsReadOutput | Self::TimeNow => {
-                Grade::G0
-            }
-            Self::MemorySuggest => Grade::G1,
+            Self::MathCalculate
+            | Self::MemorySearch
+            | Self::RunsReadOutput
+            | Self::TimeNow
+            | Self::WorkspaceList
+            | Self::WorkspaceRead => Grade::G0,
+            Self::CodeRun | Self::MemorySuggest | Self::WorkspaceWrite => Grade::G1,
             Self::WebFetch => Grade::G2,
         }
     }
@@ -83,6 +104,15 @@ impl Builtin {
     /// What it does, in the words a model reads to decide when to call it.
     pub const fn description(self) -> &'static str {
         match self {
+            Self::CodeRun => {
+                "Runs Python 3.15 in the workspace, a folder of files kept between answers, and \
+                 returns how it ended, its exit code and what it printed. Give `code` to run \
+                 source text, or `path` to run a .py file in the workspace. The code sees the \
+                 workspace as /, where relative paths start too. It has the standard library \
+                 and nothing else: no network and no way to install packages. A run stops \
+                 after `timeout_seconds`, 30 unless given and at most 120, and can't grow past \
+                 512 MiB of memory."
+            }
             Self::MathCalculate => {
                 "Works out an arithmetic expression and returns the number. Use it rather than \
                  working sums out yourself. Supports + - * / % ^ and parentheses, the functions \
@@ -112,6 +142,19 @@ impl Builtin {
                  title, the address it ended at after redirects, and its content type. Addresses \
                  on this machine or a private network are refused."
             }
+            Self::WorkspaceList => {
+                "Lists the files in the workspace, a folder of files kept between answers, with \
+                 each one's path, size in bytes and when it last changed. Takes no arguments."
+            }
+            Self::WorkspaceRead => {
+                "Reads a text file in the workspace by its path, such as notes/plan.md. Text \
+                 past 100,000 characters is cut short."
+            }
+            Self::WorkspaceWrite => {
+                "Writes text to a file in the workspace by its path, such as notes/plan.md, \
+                 making the folders the path names and replacing what the file held. A file \
+                 holds at most 1 MiB, and the workspace at most 1,000 files and 100 MiB."
+            }
         }
     }
 
@@ -130,59 +173,7 @@ impl Builtin {
 
     /// The JSON Schema its arguments follow.
     pub fn input_schema(self) -> Value {
-        let (properties, required) = match self {
-            Self::MathCalculate => (
-                json!({ "expression": {
-                    "type": "string",
-                    "description": "The expression, such as (2 + 3) * 4."
-                }}),
-                json!(["expression"]),
-            ),
-            Self::MemorySearch => (
-                json!({ "query": {
-                    "type": "string",
-                    "description": "The words to look for, such as reader audience."
-                }}),
-                json!(["query"]),
-            ),
-            Self::MemorySuggest => (
-                json!({ "text": {
-                    "type": "string",
-                    "maxLength": MAX_MEMORY_CHARS,
-                    "description": "The fact, in one or two sentences."
-                }}),
-                json!(["text"]),
-            ),
-            Self::RunsReadOutput => (
-                json!({
-                    "run": { "type": "integer", "minimum": 1, "description": "The run's number." },
-                    "step": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "One step's position, counting from 0. Leave it out for every step."
-                    }
-                }),
-                json!(["run"]),
-            ),
-            Self::TimeNow => (json!({}), json!([])),
-            Self::WebFetch => (
-                json!({
-                    "url": { "type": "string", "description": "An absolute http or https address." },
-                    "max_bytes": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "Read at most this many bytes of the page, when only its start is needed."
-                    }
-                }),
-                json!(["url"]),
-            ),
-        };
-        json!({
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            "additionalProperties": false
-        })
+        schema::input_schema(self)
     }
 }
 

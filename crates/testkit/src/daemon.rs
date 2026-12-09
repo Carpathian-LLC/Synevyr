@@ -1,10 +1,11 @@
 //! The shipped daemon, run in-process on a temp home.
 
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use synevyr_client::{Client, ClientError};
-use synevyr_daemon::{Daemon, MemoryStore, SecretStore};
+use synevyr_daemon::{Daemon, MemoryStore, PythonRuntime, SecretStore};
 use synevyr_protocol::Home;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -37,7 +38,8 @@ impl TestDaemon {
         secrets: Arc<MemoryStore>,
     ) -> io::Result<Self> {
         let store: Arc<dyn SecretStore> = Arc::<MemoryStore>::clone(&secrets);
-        let daemon = Daemon::bind(&home, store).await.map_err(io::Error::other)?;
+        let daemon = Daemon::bind_with(&home, store, fetched_python()).await;
+        let daemon = daemon.map_err(io::Error::other)?;
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(daemon.run(async {
             // A dropped sender means the fixture is gone, which is also a reason to stop.
@@ -108,4 +110,11 @@ impl TestDaemon {
             None => Ok(()),
         }
     }
+}
+
+/// The Python runtime `cargo xtask python` fetched into this repository's build folder, which
+/// every test daemon runs code on.
+#[must_use]
+pub fn fetched_python() -> PythonRuntime {
+    PythonRuntime::fetched_into(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }

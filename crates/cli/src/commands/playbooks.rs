@@ -5,20 +5,29 @@ use anyhow::bail;
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::SavePlaybookParams;
 
-use super::connect;
+use super::{connect, filed, or_none};
 use crate::output;
 
-/// `synevyr playbook list`.
-pub async fn playbooks(home: &Home) -> anyhow::Result<()> {
+/// `synevyr playbook list`: every playbook, or only those in `category`, filed by category.
+pub async fn playbooks(home: &Home, category: Option<&str>) -> anyhow::Result<()> {
     let playbooks = connect(home).await?.playbooks().await?.playbooks;
     if playbooks.is_empty() {
         output::line("No playbooks saved. Save one with `synevyr playbook save`.");
         return Ok(());
     }
-    let mut rows = vec![vec!["NAME".into(), "TOOLS".into(), "DESCRIPTION".into()]];
+    let playbooks = filed(playbooks, category, |info| &info.playbook.category);
+    if let Some(category) = category.filter(|_| playbooks.is_empty()) {
+        output::line(&format!(
+            "No playbooks in the category {}. Run `synevyr playbook list` to see every playbook.",
+            category.trim()
+        ));
+        return Ok(());
+    }
+    let mut rows = vec![["CATEGORY", "NAME", "TOOLS", "DESCRIPTION"].map(str::to_owned).to_vec()];
     rows.extend(playbooks.into_iter().map(|info| {
         let playbook = info.playbook;
-        vec![playbook.name, playbook.tools.len().to_string(), playbook.description]
+        let tools = playbook.tools.len().to_string();
+        vec![or_none(playbook.category), playbook.name, tools, playbook.description]
     }));
     output::columns(&rows);
     Ok(())
@@ -32,11 +41,10 @@ pub async fn show_playbook(home: &Home, name: &str) -> anyhow::Result<()> {
         bail!("No playbook is called {name}. Run `synevyr playbook list` to see every playbook.");
     };
     let playbook = found.playbook;
-    let description =
-        if playbook.description.is_empty() { "none".to_owned() } else { playbook.description };
     let rows = [
         ("Name", playbook.name),
-        ("Description", description),
+        ("Description", or_none(playbook.description)),
+        ("Category", or_none(playbook.category)),
         ("Skills", names_or_none(&playbook.skills)),
         ("Tools", names_or_none(&playbook.tools)),
         ("Pre-authorized", names_or_none(&playbook.preauthorized)),
@@ -65,5 +73,5 @@ pub async fn remove_playbook(home: &Home, name: &str) -> anyhow::Result<()> {
 
 /// The skills or tools `names` lists, comma separated, or `none`.
 fn names_or_none(names: &[String]) -> String {
-    if names.is_empty() { "none".to_owned() } else { names.join(", ") }
+    or_none(names.join(", "))
 }

@@ -1,10 +1,10 @@
-import { For, Match, Show, Switch, createSignal } from "solid-js";
+import { For, Match, Show, Switch, createSignal, createUniqueId } from "solid-js";
 
 import * as api from "../api";
 import { passFocus } from "../focus";
 import { useNav, useRecount } from "../nav";
 import { revealedText } from "../text";
-import { argumentsOf, gradeLabel, resultText } from "../tools";
+import { argumentsOf, goalSummary, gradeLabel, isGoalReport, resultText } from "../tools";
 import { Button } from "./Button";
 import { Notice } from "./Notice";
 import { Revealed } from "./Revealed";
@@ -12,7 +12,8 @@ import { CallStatusBadge } from "./Status";
 
 export interface CallCardProps {
   call: api.ToolCall;
-  onDecided?: (call: api.ToolCall) => unknown;
+  run?: number | undefined;
+  onDecided?: (call?: api.ToolCall) => unknown;
 }
 
 export function CallCard(props: CallCardProps) {
@@ -23,22 +24,29 @@ export function CallCard(props: CallCardProps) {
   const recount = useRecount();
   const given = () => argumentsOf(props.call.arguments);
   const suggests = () => props.call.tool === "memory.suggest";
+  const standingRun = () => (props.call.grade === "G2" ? props.run : undefined);
 
-  const decide = async (approve: boolean) => {
+  const settle = async (what: string, decision: () => Promise<api.ToolCall | undefined>) => {
     const pass = passFocus();
     setBusy(true);
     setFailure();
     try {
-      const decided = await api.decideCall(props.call.id, approve);
+      const decided = await decision();
       recount();
       await props.onDecided?.(decided);
     } catch (error) {
-      setFailure({ what: approve ? "approve" : "decline", why: api.failureOf(error).message });
+      setFailure({ what, why: api.failureOf(error).message });
     } finally {
       setBusy(false);
     }
     pass();
   };
+  const decide = (approve: boolean) => {
+    const id = props.call.id;
+    return settle(approve ? "approve" : "decline", () => api.decideCall(id, approve));
+  };
+  const letItRun = (run: number) =>
+    settle("approve", () => api.approveRun(run, true, true).then(() => undefined));
 
   return (
     <div
@@ -72,10 +80,13 @@ export function CallCard(props: CallCardProps) {
           </For>
         </dl>
       </Show>
+      <Show when={props.call.grant}>{(grant) => <GrantLine grant={grant()} />}</Show>
       <Switch>
         <Match when={props.call.status === "waiting"}>
           <div class="step-meta">
-            Approve runs it with the details above. Decline tells the model it didn't run.
+            {standingRun() === undefined
+              ? "Approve runs it with the details above. Decline tells the model it didn't run."
+              : `Approve runs it with the details above. Approve and Let It Run does the same, then lets this run make up to ${api.MAX_PREAUTHORIZED_CALLS} more calls of the tool without asking. Decline tells the model it didn't run.`}
           </div>
           <div class="decision-buttons">
             <Button
@@ -87,6 +98,19 @@ export function CallCard(props: CallCardProps) {
             >
               Approve
             </Button>
+            <Show when={standingRun()}>
+              {(run) => (
+                <Button
+                  kind="secondary"
+                  icon="play"
+                  large
+                  disabled={busy()}
+                  onClick={() => void letItRun(run())}
+                >
+                  Approve and Let It Run
+                </Button>
+              )}
+            </Show>
             <Button
               kind="danger"
               icon="cross"
@@ -142,9 +166,44 @@ export function CallCard(props: CallCardProps) {
   );
 }
 
+export function GoalReport(props: { call: api.ToolCall }) {
+  const title = createUniqueId();
+  return (
+    <div class="goal" role="group" aria-labelledby={title}>
+      <div id={title} class="step-name">
+        The model reports the goal met
+      </div>
+      <Show when={goalSummary(props.call)}>
+        {(summary) => (
+          <div class="goal-summary">
+            <Revealed text={summary()} />
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}
+
+function GrantLine(props: { grant: api.CallGrant }) {
+  const playbook = () => (props.grant.kind === "playbook" ? props.grant.playbook : undefined);
+  return (
+    <div class="step-meta">
+      Ran without asking,{" "}
+      <Show when={playbook()} fallback="on your standing approval.">
+        {(name) => (
+          <>
+            pre-authorized by the <Revealed text={name()} /> playbook.
+          </>
+        )}
+      </Show>
+    </div>
+  );
+}
+
 export interface CallListProps {
   calls: api.ToolCall[];
-  onDecided?: (call: api.ToolCall) => unknown;
+  run?: number | undefined;
+  onDecided?: (call?: api.ToolCall) => unknown;
 }
 
 export function CallList(props: CallListProps) {
@@ -156,7 +215,18 @@ export function CallList(props: CallListProps) {
           {(id) => (
             <Show when={callWith(id)}>
               {(call) => (
-                <CallCard call={call()} onDecided={(decided) => props.onDecided?.(decided)} />
+                <Show
+                  when={isGoalReport(call())}
+                  fallback={
+                    <CallCard
+                      call={call()}
+                      run={props.run}
+                      onDecided={(decided) => props.onDecided?.(decided)}
+                    />
+                  }
+                >
+                  <GoalReport call={call()} />
+                </Show>
               )}
             </Show>
           )}

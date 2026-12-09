@@ -134,23 +134,49 @@ export interface SwitchFieldProps extends InputFieldBase {
   onChange: (checked: boolean) => void;
 }
 
+export interface SwitchInputProps {
+  id?: string | undefined;
+  checked: boolean | undefined;
+  disabled?: boolean | undefined;
+  invalid?: boolean | undefined;
+  labelledBy?: string | undefined;
+  describedBy?: string | undefined;
+  ref?: (element: HTMLInputElement) => void;
+  onChange: (checked: boolean) => void;
+}
+
+export function SwitchInput(props: SwitchInputProps) {
+  return (
+    <input
+      ref={(element) => props.ref?.(element)}
+      id={props.id}
+      class="switch"
+      classList={{ "switch-unknown": props.checked === undefined }}
+      type="checkbox"
+      role="switch"
+      checked={props.checked ?? false}
+      disabled={props.disabled === true || props.checked === undefined}
+      aria-invalid={props.invalid === true ? "true" : undefined}
+      aria-labelledby={props.labelledBy}
+      aria-describedby={props.describedBy}
+      onChange={(event) => props.onChange(event.currentTarget.checked)}
+    />
+  );
+}
+
 export function SwitchField(props: SwitchFieldProps) {
   const control = createControl(props);
   return (
     <div class="field">
       <div class="field-head">
         <label class="switch-field">
-          <input
+          <SwitchInput
             ref={control.bind}
-            class="switch"
-            classList={{ "switch-unknown": props.checked === undefined }}
-            type="checkbox"
-            role="switch"
-            checked={props.checked ?? false}
-            disabled={props.disabled === true || props.checked === undefined}
-            aria-invalid={control.invalid()}
-            aria-describedby={control.describedBy()}
-            onChange={(event) => props.onChange(event.currentTarget.checked)}
+            checked={props.checked}
+            disabled={props.disabled}
+            invalid={control.invalid() === "true"}
+            describedBy={control.describedBy()}
+            onChange={(checked) => props.onChange(checked)}
           />
           <span>{props.label}</span>
         </label>

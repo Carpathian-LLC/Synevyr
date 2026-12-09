@@ -2,12 +2,12 @@
 //!
 //! - [`TestDaemon`]: a daemon in this process on a temp home, with keys kept in memory.
 //! - [`FakeProvider`]: an HTTP server that streams any supported wire format the way its
-//!   provider does, records what it was sent, and can hold a reply open to test cancellation.
-//!   [`FakeProvider::hung_up`] fails the test when no client hangs up on it in time, instead
-//!   of hanging. [`FakeProvider::add_to`] adds
-//!   it to a daemon through the `ollama` preset, and [`FakeProvider::add_through`] through any
-//!   preset, name and key. [`Reply::calls_then_answers`] scripts a model that calls tools and
-//!   then answers.
+//!   provider does, records what it was sent, and can hold a reply or a model listing open to
+//!   test cancellation. [`FakeProvider::hung_up`] fails the test when no client hangs up on it
+//!   in time, and [`FakeProvider::listing_held`] when no client asks it for its models,
+//!   instead of hanging. [`FakeProvider::add_to`] adds it to a daemon through the `ollama`
+//!   preset, and [`FakeProvider::add_through`] through any preset, name and key.
+//!   [`Reply::calls_then_answers`] scripts a model that calls tools and then answers.
 //! - [`connected_daemon`]: a daemon, a client of it and a fake provider added to it, where a
 //!   test of a chat or a run starts. [`connected_daemon_through`] adds a fake on another wire
 //!   format, through another preset, name or key.
@@ -15,7 +15,11 @@
 //!   the network.
 //! - [`ScriptedPeer`] and the fake stdio server: MCP servers over stdin and stdout, scripted
 //!   message by message or run as a copy of the test binary.
-//! - [`FakeMcpHttp`]: an MCP server over HTTP, in the modern or the older era.
+//! - [`FakeMcpHttp`]: an MCP server over HTTP, in the modern or the older era. It can hold a
+//!   tool listing or a tool call open. [`FakeMcpHttp::listing_held`] and
+//!   [`FakeMcpHttp::call_held`] fail the test when none arrives in time, and
+//!   [`FakeMcpHttp::call_dropped`] when no client hangs up on a held call, with the same limit
+//!   as [`FakeProvider::hung_up`], instead of hanging.
 //! - Readers of an outcome: [`refusal`], [`at`] and [`code`] for an error the daemon
 //!   refused with, and [`refusal_with_message`] for its message too, [`watched`] for a run
 //!   once it rests, [`conversed`] for each call a chat made, [`instructions_of`] for the
@@ -27,7 +31,8 @@
 //!
 //! Fixtures that start something return `Result` and leave unwrapping to the test. The
 //! connected daemon is the exception: it panics when its setup fails, so the files that use
-//! it share no error type. Readers of an outcome panic when it isn't the kind they read,
+//! it share no error type. Readers of an outcome panic when it isn't the kind they read, and
+//! every wait on a fake panics when what it waits for doesn't come within ten seconds,
 //! because a panic is how a test fails (coding.md section 2).
 
 mod connected;
@@ -39,9 +44,10 @@ mod fake_site;
 mod http;
 mod os_text;
 mod outcome;
+mod wait;
 
 pub use connected::{connected_daemon, connected_daemon_through};
-pub use daemon::TestDaemon;
+pub use daemon::{TestDaemon, fetched_python};
 pub use fake_mcp::{
     CRASH_CODE, CRASH_LINE, EXTRA_TOOLS, FakeServerCommand, LISTING_FAILS, ScriptedPeer,
     fake_server_command, serve_fake_mcp_if_asked,

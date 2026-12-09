@@ -28,6 +28,7 @@ Root files allowed: `README.md`, `CLAUDE.md`, `LICENSE.md`, `Cargo.toml`, `Cargo
 | `synevyr-client` | `crates/client` | Connecting to the daemon: socket discovery, auth, streaming, cancellation |
 | `synevyr-daemon` | `crates/daemon` | Router, policy, credentials, audit, plugin supervision |
 | `synevyr-plugin-host` | `crates/plugin-host` | The sandboxed WASM runner the daemon spawns |
+| `synevyr-sandbox` | `crates/sandbox` | Running code a model wrote as WebAssembly under wasmtime, the Python runtime it runs on, and the confined folders it may touch |
 | `synevyr-plugin-sdk` | `crates/plugin-sdk` | What tool authors build against |
 | `synevyr-cli` | `crates/cli` | The `synevyr` binary: runs the daemon and the CLI commands, and starts the agent as its own process for `synevyr agent` |
 | `synevyr-agent` | `crates/agent` | The `synevyr-agent` binary: the Synevyr agent, shipped and released with the core |
@@ -39,9 +40,10 @@ Root files allowed: `README.md`, `CLAUDE.md`, `LICENSE.md`, `Cargo.toml`, `Cargo
 ```text
 protocol      depends on nothing in the workspace
 client        protocol
-daemon        protocol, plugin-sdk
-plugin-host   protocol, plugin-sdk
+daemon        protocol, plugin-sdk, sandbox
+plugin-host   protocol, plugin-sdk, sandbox
 plugin-sdk    protocol
+sandbox       protocol
 cli           protocol, client, daemon
 app           protocol, client, daemon       daemon only to start one when none runs
 agent         protocol, client               never daemon, never plugin-host
@@ -76,4 +78,4 @@ The security pack lives in its own private repository and builds against the pub
 
 ## Keywords
 
-repository layout, folders, top level, root files, crates, workspace, dependency rules, crate boundaries, harness boundary, protocol, client, daemon, plugin host, plugin sdk, cli, app, desktop app, Tauri, agent, testkit, module layout, tests.rs, fuzz, security pack, private repo
+repository layout, folders, top level, root files, crates, workspace, dependency rules, crate boundaries, harness boundary, protocol, client, daemon, plugin host, plugin sdk, sandbox, cli, app, desktop app, Tauri, agent, testkit, module layout, tests.rs, fuzz, security pack, private repo

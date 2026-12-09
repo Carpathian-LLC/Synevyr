@@ -11,7 +11,6 @@ import {
   markedIn,
   noteOf,
   press,
-  pressFirst,
   pressFocused,
   refusing,
   resetDaemon,
@@ -137,7 +136,7 @@ describe("Integrations", () => {
 describe("New Integration", () => {
   const openForm = async () => {
     await openIntegrations([]);
-    await pressFirst("Add Integration");
+    await press("Add Integration");
   };
 
   function adding() {
@@ -494,20 +493,25 @@ describe("Integration page", () => {
     expect(within(toolsTab()).queryByText("1")).not.toBeNull();
   });
 
-  it("integration_refresh_turns_into_cancel_and_back_keeping_focus_on_the_button", async () => {
+  it("integration_refresh_turns_into_cancel_and_back_keeping_focus_on_the_control", async () => {
     const answered = held<api.Integration>();
     answer("refresh_integration", () => answered.promise);
     await openServerTab(integration({}));
-    const button = screen.getByRole("button", { name: "Refresh" });
-    button.focus();
-    fireEvent.click(button);
-    await settle();
-    expect(document.activeElement).toBe(button);
-    expect(button.textContent).toBe("Cancel");
+    await pressFocused(screen.getByRole("button", { name: "Refresh" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
     answered.release(integration({}));
     await settle();
-    expect(document.activeElement).toBe(button);
-    expect(button.textContent).toBe("Refresh");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refresh" }));
+  });
+
+  it("integration_second_click_of_a_double_click_on_refresh_does_not_cancel_it", async () => {
+    answer("refresh_integration", () => held<api.Integration>().promise);
+    await openServerTab(integration({}));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }), { detail: 1 });
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }), { detail: 2 });
+    await settle();
+    expect(callsTo("cancel")).toBe(0);
   });
 
   it("integration_refresh_running_hides_the_last_failure", async () => {

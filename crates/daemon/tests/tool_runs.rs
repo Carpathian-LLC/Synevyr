@@ -137,6 +137,7 @@ fn counter(model: &str, replaces: Option<&str>) -> SavePlaybookParams {
     let playbook = PlaybookSpec {
         name: "Counter".into(),
         description: String::new(),
+        category: String::new(),
         instructions: "Count.".into(),
         skills: vec![],
         tools: vec!["math.calculate".into()],

@@ -78,7 +78,7 @@ impl Client {
                 }
                 Event::Decided(approve) => {
                     if let Some(Deciding { call, .. }) = talk.deciding.take() {
-                        let decide = DecideCallParams { call, approve };
+                        let decide = DecideCallParams { call, approve, standing: false };
                         self.send(methods::TOOL_DECIDE, &decide).await?;
                     }
                 }

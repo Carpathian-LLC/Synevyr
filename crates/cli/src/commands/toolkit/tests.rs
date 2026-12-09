@@ -21,6 +21,7 @@ fn fetch(status: CallStatus) -> ToolCallInfo {
         arguments: json!({ "url": "https://example.com/" }),
         status,
         result: None,
+        grant: None,
     }
 }
 

@@ -23,9 +23,9 @@ This reframing matters because it makes the system's job concrete. Instead of as
 
 ### 1.1 Grades
 
-**G0, no effect.** Reads, queries, dry runs, plan generation. Executes freely, logged at debug level.
+**G0, no effect.** Reads, queries, dry runs, plan generation. Executes freely, logged at debug level. Synevyr's `workspace.list` and `workspace.read` are two: they read the files in the answer's own workspace and change nothing.
 
-**G1, reversible and local.** Writes inside the agent's own workspace, creating a branch, drafting a file. Executes freely, logged and undoable. Synevyr's `memory.suggest` is one: it saves a draft memory that waits for a person, who keeps it or discards it in one step, and no model reads it until it's kept.
+**G1, reversible and local.** Writes inside the agent's own workspace, creating a branch, drafting a file. Executes freely, logged and undoable. Synevyr's `memory.suggest` is one: it saves a draft memory that waits for a person, who keeps it or discards it in one step, and no model reads it until it's kept. `workspace.write` and `code.run` are G1 too, each with a floor of G1. Both touch only the answer's workspace, a folder under the home that the person can see, delete from or clear in the app, and `code.run` runs in a WebAssembly sandbox with no network and no other folder. The workspace keeps no earlier version of a file, so a write over an existing file can't be undone, only deleted. They stay at G1 because nothing they do leaves that folder; a person who wants each call to ask first raises either one to G2.
 
 **G2, externally visible or costly.** Sending a message, opening a PR, calling a paid API above a threshold, writing to shared storage, deploying to staging. Requires approval unless the role pre-authorizes the specific class.
 
@@ -135,6 +135,7 @@ Once graded, three outcomes:
 Most Synevyr deployments run without a human present, so "ask a human" cannot be the only answer.
 
 - **Pre-authorization.** A role may pre-approve specific action classes with bounds: "deploy to staging, up to 5 times per day, weekdays only." Bounded and specific, never a blanket grade grant.
+- **Standing approval, as built.** A person approving a waiting G2 call in a workflow run or a chat may let the later calls of that one tool in the same run, or the same chat answer, run without asking (`run.approve` or `tool.decide` with `standing`). It's bounded the way a playbook's pre-authorization is: at most 16 calls (`MAX_PREAUTHORIZED_CALLS`) for each approval, one tool, one run or chat answer, and it lapses when that ends or the daemon stops. It never covers G3, so a G3 call asks every time. Each call it lets run records the approved call it ran on, so the record shows which approval let it run. A model's report that its goal is met ends only its own work and never adds to what it may do.
 - **Queue and wait.** The action holds until an approver responds, with a timeout that defaults to refuse. Long-running unattended work is designed to reach approval points and stop cleanly rather than fail mid-operation.
 - **Explicit unattended mode**, per agent, requiring a written justification that is stored and shown in the roster. It exists because some workloads genuinely need it. It should be visibly uncomfortable to enable, and it is never the default.
 
@@ -219,4 +220,4 @@ This is what makes "why was this allowed" answerable months later, which is the 
 
 ## Keywords
 
-action classification, consequence grades, approval gates, deterministic rules, classifier, escalation, refuse, measurement, reviewer, agent actions, harness pre-check, plugin rules, jurisdiction, memory.suggest, draft memory
+action classification, consequence grades, approval gates, deterministic rules, classifier, escalation, refuse, measurement, reviewer, agent actions, harness pre-check, plugin rules, jurisdiction, memory.suggest, draft memory, workspace.list, workspace.read, workspace.write, code.run, workspace

@@ -2,8 +2,8 @@ import { Show, createResource, createSignal } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { Card, CardList } from "../components/Card";
-import { SwitchField } from "../components/Field";
+import { Card, CardList, RowList, SettingRow } from "../components/Card";
+import { SwitchInput } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
@@ -46,13 +46,22 @@ function DesktopApp() {
       detail="Closing the window leaves Synevyr running in the menu bar or tray, so your agents can still reach it."
       actions={<Button onClick={() => void quit()}>Quit Synevyr</Button>}
     >
-      <SwitchField
-        label="Open at login"
-        hint="Starts Synevyr in the background when you sign in to this computer."
-        checked={login.error === undefined ? api.loaded(login) : false}
-        disabled={saving() || login.error !== undefined}
-        onChange={(open) => void changeLogin(open)}
-      />
+      <RowList>
+        <SettingRow
+          name="Open at login"
+          detail="Starts Synevyr in the background when you sign in to this computer."
+          control={(ids) => (
+            <SwitchInput
+              id={ids.control}
+              labelledBy={ids.name}
+              describedBy={ids.detail}
+              checked={login.error === undefined ? api.loaded(login) : false}
+              disabled={saving() || login.error !== undefined}
+              onChange={(open) => void changeLogin(open)}
+            />
+          )}
+        />
+      </RowList>
       <Show when={login.error}>
         {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
       </Show>
@@ -80,12 +89,13 @@ function Logs() {
       detail="Two files on this computer, in the same folder. They never leave it."
       actions={<Button onClick={() => void openFolder()}>Open Folder</Button>}
     >
-      <dl class="facts">
-        <dt>Model log</dt>
-        <dd>What each model was sent and what it replied, in model-calls.jsonl.</dd>
-        <dt>Daemon log</dt>
-        <dd>What went wrong inside Synevyr, in daemon.log.</dd>
-      </dl>
+      <RowList>
+        <SettingRow
+          name="Model log"
+          detail="What each model was sent and what it replied, in model-calls.jsonl."
+        />
+        <SettingRow name="Daemon log" detail="What went wrong inside Synevyr, in daemon.log." />
+      </RowList>
       <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
     </Card>
   );
@@ -111,24 +121,24 @@ export function Settings() {
               title="Synevyr Service"
               actions={<Pill kind="success">Running</Pill>}
             >
-              <dl class="facts">
-                <dt>Runs</dt>
-                <dd>
-                  {api.loaded(inside)
-                    ? "Inside this app. It keeps running after you close the window, until you quit Synevyr."
-                    : "On its own. It keeps running after you quit Synevyr."}
-                </dd>
-                <dt>Version</dt>
-                <dd>{found().daemon}</dd>
-                <dt>Protocol</dt>
-                <dd>
-                  {found().protocol.major}.{found().protocol.minor}
-                </dd>
-                <dt>Up for</dt>
-                <dd>{duration(found().uptime_seconds)}</dd>
-                <dt>Providers</dt>
-                <dd>{found().providers}</dd>
-              </dl>
+              <RowList>
+                <SettingRow
+                  name="Runs"
+                  detail={
+                    api.loaded(inside)
+                      ? "It keeps running after you close the window, until you quit Synevyr."
+                      : "It keeps running after you quit Synevyr."
+                  }
+                >
+                  {api.loaded(inside) ? "Inside this app" : "On its own"}
+                </SettingRow>
+                <SettingRow name="Version">{found().daemon}</SettingRow>
+                <SettingRow name="Protocol">
+                  {`${found().protocol.major}.${found().protocol.minor}`}
+                </SettingRow>
+                <SettingRow name="Up for">{duration(found().uptime_seconds)}</SettingRow>
+                <SettingRow name="Providers">{String(found().providers)}</SettingRow>
+              </RowList>
             </Card>
           )}
         </Show>

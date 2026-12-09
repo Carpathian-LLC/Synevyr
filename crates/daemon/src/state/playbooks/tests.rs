@@ -27,6 +27,7 @@ pub(crate) fn playbook(name: &str, tools: &[&str], preauthorized: &[&str]) -> Pl
     PlaybookSpec {
         name: name.into(),
         description: format!("{name} things"),
+        category: "Testing".into(),
         instructions: format!("Be a {name}."),
         skills: vec![],
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
@@ -40,12 +41,24 @@ fn names(playbooks: &[PlaybookInfo]) -> Vec<&str> {
 }
 
 #[tokio::test]
-async fn playbooks_of_a_new_store_are_the_three_starters() {
+async fn playbooks_of_a_new_store_are_the_starters_by_name_with_no_model() {
     let store = Store::in_memory().unwrap();
     let playbooks = store.playbooks().await.unwrap();
-    assert_eq!(names(&playbooks), ["Blue team", "Researcher", "Writer"]);
+    let listed = names(&playbooks);
+    assert!(listed.is_sorted(), "{listed:?}");
+    assert!(["Blue team", "Researcher", "Writer"].iter().all(|name| listed.contains(name)));
     assert!(playbooks.iter().all(|info| info.playbook.model.is_none()));
     assert!(playbooks.iter().all(|info| !info.playbook.instructions.is_empty()));
+}
+
+#[tokio::test]
+async fn playbooks_of_a_new_store_file_the_first_starters_under_their_categories() {
+    let store = Store::in_memory().unwrap();
+    let first = [("Writer", "Writing"), ("Researcher", "Research"), ("Blue team", "Defense")];
+    for (name, category) in first {
+        let saved = store.playbook(name).await.unwrap().unwrap().playbook;
+        assert_eq!(saved.category, category, "{name}");
+    }
 }
 
 #[tokio::test]
@@ -74,13 +87,15 @@ async fn open_seeds_the_starters_once_so_an_edit_and_a_delete_survive_a_reopen()
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("state.sqlite3");
     let store = Store::open(&path).unwrap();
+    let starters = store.playbooks().await.unwrap();
     assert_eq!(store.remove_playbook("Writer").await.unwrap(), Removal::Removed);
     let edited = playbook("Researcher", &["time.now"], &[]);
     store.save_playbook(edited.clone(), Some("Researcher")).await.unwrap();
     drop(store);
     let reopened = Store::open(&path).unwrap();
     let playbooks = reopened.playbooks().await.unwrap();
-    assert_eq!(names(&playbooks), ["Blue team", "Researcher"]);
+    let kept: Vec<&str> = names(&starters).into_iter().filter(|name| *name != "Writer").collect();
+    assert_eq!(names(&playbooks), kept);
     assert_eq!(reopened.playbook("Researcher").await.unwrap().unwrap().playbook, edited);
 }
 
