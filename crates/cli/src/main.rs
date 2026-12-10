@@ -11,7 +11,7 @@ mod workspace;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{ArgGroup, Args, Parser, Subcommand};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{Grade, PlaybookSpec, SavePlaybookParams};
 
@@ -106,15 +106,25 @@ enum ProviderCommand {
 
 #[derive(Subcommand)]
 enum ToolCommand {
-    /// List every tool models can call, with the grade it runs at and its floor.
+    /// List every tool models can call, with the grade it runs at, its floor and whether it's
+    /// on Auto.
     List,
-    /// Set the grade a tool runs at. Calls at G2 and G3 wait for you to approve them.
+    /// Set the grade a tool runs at. Calls at G2 and G3 wait for you to approve them, unless
+    /// the tool is on Auto.
     Grade {
         /// The tool's name, from `synevyr tool list`.
         tool: String,
         /// G0, G1, G2 or G3, no lower than the tool's floor.
         #[arg(value_parser = commands::parse_grade)]
         grade: Grade,
+    },
+    /// Put a tool on Auto, so its calls run without asking at any grade, or take it off.
+    Auto {
+        /// The tool's name, from `synevyr tool list`.
+        tool: String,
+        /// `on` or `off`.
+        #[arg(value_parser = commands::parse_auto, action = ArgAction::Set)]
+        auto: bool,
     },
     /// Approve or decline a tool call that waits for you, by its id.
     #[command(group(ArgGroup::new("decision").required(true).args(["approve", "decline"])))]
@@ -134,7 +144,7 @@ enum ToolCommand {
 enum PlaybookCommand {
     /// List every playbook by category, with how many tools each offers.
     List {
-        /// Only the playbooks in this category, such as Reconnaissance, in any case. `none`
+        /// Only the playbooks in this category, such as Defense, in any case. `none`
         /// lists the ones with no category.
         #[arg(long)]
         category: Option<String>,
@@ -226,7 +236,7 @@ struct SavePlaybook {
     /// One line on what it's for.
     #[arg(long, default_value = "")]
     description: String,
-    /// The category it's listed under, such as Reconnaissance. Leave it out to list it with
+    /// The category it's listed under, such as Defense. Leave it out to list it with
     /// no category.
     #[arg(long, default_value = "")]
     category: String,
@@ -321,6 +331,7 @@ async fn tool_command(home: &Home, command: ToolCommand) -> anyhow::Result<()> {
     match command {
         ToolCommand::List => commands::tools(home).await,
         ToolCommand::Grade { tool, grade } => commands::grade_tool(home, &tool, grade).await,
+        ToolCommand::Auto { tool, auto } => commands::auto_tool(home, &tool, auto).await,
         ToolCommand::Decide { call, approve, .. } => {
             commands::decide_call(home, &call, approve).await
         }

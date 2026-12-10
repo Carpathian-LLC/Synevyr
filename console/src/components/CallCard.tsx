@@ -24,7 +24,8 @@ export function CallCard(props: CallCardProps) {
   const recount = useRecount();
   const given = () => argumentsOf(props.call.arguments);
   const suggests = () => props.call.tool === "memory.suggest";
-  const standingRun = () => (props.call.grade === "G2" ? props.run : undefined);
+  const stands = () => props.call.grade === "G2";
+  const lasts = () => (props.run === undefined ? "this chat" : "this run");
 
   const settle = async (what: string, decision: () => Promise<api.ToolCall | undefined>) => {
     const pass = passFocus();
@@ -45,8 +46,15 @@ export function CallCard(props: CallCardProps) {
     const id = props.call.id;
     return settle(approve ? "approve" : "decline", () => api.decideCall(id, approve));
   };
-  const letItRun = (run: number) =>
-    settle("approve", () => api.approveRun(run, true, true).then(() => undefined));
+  const letItRun = () => {
+    const { id } = props.call;
+    const run = props.run;
+    return settle("approve", () =>
+      run === undefined
+        ? api.decideCall(id, true, true)
+        : api.approveRun(run, true, true).then(() => undefined),
+    );
+  };
 
   return (
     <div
@@ -84,9 +92,9 @@ export function CallCard(props: CallCardProps) {
       <Switch>
         <Match when={props.call.status === "waiting"}>
           <div class="step-meta">
-            {standingRun() === undefined
-              ? "Approve runs it with the details above. Decline tells the model it didn't run."
-              : `Approve runs it with the details above. Approve and Let It Run does the same, then lets this run make up to ${api.MAX_PREAUTHORIZED_CALLS} more calls of the tool without asking. Decline tells the model it didn't run.`}
+            {stands()
+              ? `Approve runs it with the details above. Approve and Let It Run does the same, then lets ${lasts()} make up to ${api.MAX_PREAUTHORIZED_CALLS} more calls of the tool without asking. Decline tells the model it didn't run.`
+              : "Approve runs it with the details above. Decline tells the model it didn't run."}
           </div>
           <div class="decision-buttons">
             <Button
@@ -98,18 +106,16 @@ export function CallCard(props: CallCardProps) {
             >
               Approve
             </Button>
-            <Show when={standingRun()}>
-              {(run) => (
-                <Button
-                  kind="secondary"
-                  icon="play"
-                  large
-                  disabled={busy()}
-                  onClick={() => void letItRun(run())}
-                >
-                  Approve and Let It Run
-                </Button>
-              )}
+            <Show when={stands()}>
+              <Button
+                kind="secondary"
+                icon="play"
+                large
+                disabled={busy()}
+                onClick={() => void letItRun()}
+              >
+                Approve and Let It Run
+              </Button>
             </Show>
             <Button
               kind="danger"
@@ -187,16 +193,21 @@ export function GoalReport(props: { call: api.ToolCall }) {
 function GrantLine(props: { grant: api.CallGrant }) {
   const playbook = () => (props.grant.kind === "playbook" ? props.grant.playbook : undefined);
   return (
-    <div class="step-meta">
-      Ran without asking,{" "}
-      <Show when={playbook()} fallback="on your standing approval.">
-        {(name) => (
-          <>
-            pre-authorized by the <Revealed text={name()} /> playbook.
-          </>
-        )}
-      </Show>
-    </div>
+    <Show
+      when={props.grant.kind !== "auto"}
+      fallback={<div class="step-meta">Ran without asking (Auto).</div>}
+    >
+      <div class="step-meta">
+        Ran without asking,{" "}
+        <Show when={playbook()} fallback="on your standing approval.">
+          {(name) => (
+            <>
+              pre-authorized by the <Revealed text={name()} /> playbook.
+            </>
+          )}
+        </Show>
+      </div>
+    </Show>
   );
 }
 

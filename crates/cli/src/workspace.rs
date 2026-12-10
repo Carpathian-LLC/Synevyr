@@ -34,11 +34,14 @@ pub enum WorkspaceCommand {
         #[arg(long)]
         playbook: Option<String>,
     },
-    /// Delete every file and folder in a workspace.
+    /// Delete every file and folder in a workspace. It asks first.
     Clear {
         /// The playbook whose workspace it is. Leave it out for the general workspace.
         #[arg(long)]
         playbook: Option<String>,
+        /// Clear without asking first.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -55,8 +58,8 @@ pub async fn workspace_command(home: &Home, command: WorkspaceCommand) -> anyhow
         WorkspaceCommand::Delete { path, playbook } => {
             commands::delete_workspace_file(home, &WorkspaceFileParams { playbook, path }).await
         }
-        WorkspaceCommand::Clear { playbook } => {
-            commands::clear_workspace(home, &WorkspaceParams { playbook }).await
+        WorkspaceCommand::Clear { playbook, yes } => {
+            commands::clear_workspace(home, &WorkspaceParams { playbook }, yes).await
         }
     }
 }

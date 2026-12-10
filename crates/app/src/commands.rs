@@ -1,19 +1,22 @@
 //! The commands the console window calls, one per thing it shows or changes. Each hands the
 //! work to [`Backend`], which reaches the daemon over the same protocol as every client.
 
+pub mod accounts;
+pub mod improvements;
 pub mod integrations;
 pub mod logs;
 pub mod runs;
+pub mod workspaces;
 #[macro_use]
 mod registry;
 #[cfg(test)]
 mod tests;
 
 use synevyr_protocol::methods::{
-    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, Grade, KeepMemoryParams,
-    ListMemoriesParams, MemoryInfo, MemoryState, ModelsResult, PlaybookInfo, ProviderInfo,
-    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
-    ToolInfo, WorkflowInfo, WriteMemoryParams,
+    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, DecideCallParams, Grade,
+    KeepMemoryParams, ListMemoriesParams, MemoryInfo, MemoryState, ModelsResult, PlaybookInfo,
+    ProviderInfo, SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult,
+    ToolCallInfo, ToolInfo, WorkflowInfo, WriteMemoryParams,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, State};
@@ -73,9 +76,19 @@ pub async fn open_synevyr_page<R: Runtime>(
     app: AppHandle<R>,
     browser: State<'_, Browser<R>>,
 ) -> Result<(), CommandError> {
+    open_page(app, &browser, SYNEVYR_PAGE).await
+}
+
+/// Opens `address`, one of the pages the app names itself, in the user's browser, off the main
+/// thread.
+async fn open_page<R: Runtime>(
+    app: AppHandle<R>,
+    browser: &Browser<R>,
+    address: &'static str,
+) -> Result<(), CommandError> {
     let open = browser.0;
-    let opened = off_the_main_thread(move || open(&app, SYNEVYR_PAGE)).await;
-    Ok(opened.map_err(|source| BrowserError { address: SYNEVYR_PAGE, source })?)
+    let opened = off_the_main_thread(move || open(&app, address)).await;
+    Ok(opened.map_err(|source| BrowserError { address, source })?)
 }
 
 /// Runs `open`, an opener plugin call, on one of Tauri's blocking threads. The call waits on
@@ -155,14 +168,28 @@ pub async fn grade_tool(
     backend.grade_tool(&tool, grade).await
 }
 
-/// Runs or declines a tool call waiting in a chat or a run.
+/// Puts `tool` on Auto, so its calls run without asking at any grade, or takes it off.
+#[tauri::command]
+pub async fn auto_tool(
+    backend: State<'_, Backend>,
+    tool: String,
+    auto: bool,
+) -> Result<ToolInfo, CommandError> {
+    backend.auto_tool(&tool, auto).await
+}
+
+/// Runs or declines a tool call waiting in a chat or a run. `standing`, which the window may
+/// leave out, also lets the later G2 calls of the same tool in that chat or run go without
+/// asking.
 #[tauri::command]
 pub async fn decide_call(
     backend: State<'_, Backend>,
     call: String,
     approve: bool,
+    standing: Option<bool>,
 ) -> Result<ToolCallInfo, CommandError> {
-    backend.decide_call(&call, approve).await
+    let standing = standing.unwrap_or_default();
+    backend.decide_call(&DecideCallParams { call, approve, standing }).await
 }
 
 #[tauri::command]
@@ -298,6 +325,7 @@ commands![
     ask,
     tools,
     grade_tool,
+    auto_tool,
     decide_call,
     workflows,
     save_workflow,
@@ -324,5 +352,24 @@ commands![
     runs::approve_run,
     runs::steer_run,
     runs::cancel_run,
+    workspaces::workspaces,
+    workspaces::workspace_files,
+    workspaces::read_workspace_file,
+    workspaces::delete_workspace_file,
+    workspaces::clear_workspace,
+    workspaces::open_workspace_folder,
+    improvements::suggest_playbook,
+    improvements::suggestions,
+    improvements::keep_suggestion,
+    improvements::discard_suggestion,
+    improvements::hooks,
+    improvements::save_hook,
+    improvements::remove_hook,
+    accounts::account_status,
+    accounts::sign_in,
+    accounts::sign_out,
+    accounts::access,
+    accounts::apply_for_level,
+    accounts::open_acceptable_use_policy,
     cancel,
 ];

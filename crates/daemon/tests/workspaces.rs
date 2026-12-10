@@ -233,7 +233,12 @@ async fn workspace_of_a_renamed_playbook_keeps_its_files() {
 
 fn ask(playbook: Option<&str>) -> CompleteParams {
     let message = ChatMessage { role: Role::User, content: "Count the rows.".into(), echo: None };
-    CompleteParams { model: None, messages: vec![message], playbook: playbook.map(str::to_owned) }
+    CompleteParams {
+        model: None,
+        messages: vec![message],
+        playbook: playbook.map(str::to_owned),
+        conversation: None,
+    }
 }
 
 /// What a tool result sent back to the model says, as JSON.

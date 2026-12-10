@@ -4,6 +4,9 @@
 #[cfg(test)]
 mod tests;
 
+use std::io::BufRead;
+
+use anyhow::{Context, bail};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{WorkspaceFileParams, WorkspaceInfo, WorkspaceParams};
 use time::OffsetDateTime;
@@ -77,11 +80,32 @@ pub async fn delete_workspace_file(
     Ok(())
 }
 
-/// `synevyr workspace clear`.
-pub async fn clear_workspace(home: &Home, params: &WorkspaceParams) -> anyhow::Result<()> {
+/// `synevyr workspace clear`, which asks first unless `yes` is set, since it deletes every file.
+///
+/// # Errors
+///
+/// Fails when the answer isn't yes, or the daemon refuses the clear.
+pub async fn clear_workspace(
+    home: &Home,
+    params: &WorkspaceParams,
+    yes: bool,
+) -> anyhow::Result<()> {
+    let named = named(params.playbook.as_deref());
+    if !yes && !answered_yes(&format!("Delete every file in {named}? [y/N] "))? {
+        bail!("Left {named} as it was. Answer y, or add --yes to clear it without asking.");
+    }
     connect(home).await?.clear_workspace(params).await?;
-    output::line(&format!("Cleared {}.", named(params.playbook.as_deref())));
+    output::line(&format!("Cleared {named}."));
     Ok(())
+}
+
+/// Asks `question` and reads the answer from standard input. Only `y` or `yes` is yes, so an
+/// empty answer, or standard input that has ended, is no.
+fn answered_yes(question: &str) -> anyhow::Result<bool> {
+    output::piece(question);
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer).context("could not read the answer")?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// One workspace as `workspace list` shows it. A count that stopped early ends in `+`.

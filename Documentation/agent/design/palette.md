@@ -46,6 +46,8 @@ Taken from Carpathian's design system, with the contrast changes noted after the
 | Error | `#ef4444` |
 | Attention | `#F11C6B`, used only for states that need someone's attention, with its text step mixed a third of the way to white and dark text on its fill |
 
+Behind an open dialog, `--scrim` dims the page with the deep ground at 80%. It adds no new hue and no blur, and the dialog itself sits on the opaque ground, so its text keeps the ground's contrast.
+
 The faintest text step, `--text-faint`, is `#868d9a` where Carpathian uses `#6b7280`. Carpathian's value held 3.14:1 to 3.88:1 on the ground, cards and sidebar, under the 4.5:1 body text needs. The new value holds 4.54:1 on a hovered card and 5.61:1 on the sidebar. The attention tint inside a card is lighter still: faint text there drops to 4.37:1, so the hint in an approval decision, which the Approvals page shows inside a card, uses `--text-muted` (5.74:1).
 
 A character that hides text, such as a bidi override in a tool call's arguments or a memory, shows as its code in `--attention-text`, outlined in the attention pink, since a person has to notice it before deciding. It holds 5.12:1 on a waiting call inside a card and 5.64:1 on a card, and `hidden_character_mark_on_a_waiting_tool_call_inside_a_card_meets_body_text_aa` in `palette.test.tsx` fails when it drops under 4.5:1.

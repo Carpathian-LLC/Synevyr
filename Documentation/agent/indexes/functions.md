@@ -2,6 +2,21 @@
 
 Every public function in `crates/`, by file. `cargo xtask index` generates this file from the source, so never edit it by hand: `cargo xtask check` fails when it doesn't match.
 
+## `crates/app/src/backend/accounts.rs`
+
+- `Backend::account_status`: Whether a Carpathian account is signed in, and whose.
+- `Backend::sign_in`: Signs in to Carpathian. `on_url` gets the page to open in the browser; the window's Stop for `request`, or `abandon` resolving, cancels the sign-in.
+- `Backend::sign_out`: Signs out, and ends the sign-in at Carpathian when it can be reached.
+- `Backend::access`: Every access level, with where the person stands on each.
+- `Backend::apply_for_level`: Applies for the level `params` names.
+
+## `crates/app/src/backend/hooks.rs`
+
+- `Backend::hooks`: The hooks on `workflow`, or on every workflow.
+- `Backend::save_hook`: Saves a hook, or edits the saved one `params.id` names.
+- `Backend::remove_hook`: Deletes hook `id`.
+- `Backend::watch_hooks`: Passes every notice a hook sends to `on_notice` for as long as the daemon serves this connection, and returns why it stopped.
+
 ## `crates/app/src/backend/integrations.rs`
 
 - `Backend::integrations`: Every integration with its tools.
@@ -19,6 +34,21 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::steer_run`: Sends run `run`'s model `instruction`. `on_queued` gets the run once the daemon has queued it, and the call answers once the model reads it. [`Self::cancel`] with the same `request` takes the instruction back, unless the model already has it.
 - `Backend::cancel_run`: Stops run `run`. A finished run is left as it is.
 
+## `crates/app/src/backend/suggestions.rs`
+
+- `Backend::suggest`: Asks a model to review the playbook, with the run `params` names, and returns the suggestion it recorded, or stops asking when [`Self::cancel`] gets the same `request`.
+- `Backend::suggestions`: The suggestions waiting for a person, newest first, for `playbook` or every one.
+- `Backend::keep_suggestion`: Applies suggestion `id` and returns its playbook as saved.
+- `Backend::discard_suggestion`: Discards suggestion `id`.
+
+## `crates/app/src/backend/workspaces.rs`
+
+- `Backend::workspaces`: Every workspace, the general one first, with how much each holds.
+- `Backend::workspace_files`: The files in the workspace `params` names.
+- `Backend::read_workspace_file`: The text of the workspace file `params` names.
+- `Backend::delete_workspace_file`: Deletes the workspace file `params` names.
+- `Backend::clear_workspace`: Deletes every file in the workspace `params` names.
+
 ## `crates/app/src/backend.rs`
 
 - `Backend::start`: Uses the daemon already serving `home`, or starts one in this process with `secrets` as its key store, running code on `python`.
@@ -33,7 +63,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::ask`: Streams the answer to `params` through `on_piece` until it ends or [`Self::cancel`] is called with the same `request`. Each tool call the model makes goes to `on_call` every time it changes. A call that waits stays waiting until [`Self::decide_call`] decides it from any connection; cancelling the answer takes it out of the wait unrun.
 - `Backend::tools`: Every tool models can call, with the grade each runs at.
 - `Backend::grade_tool`: Sets the grade `tool` runs at, from its floor up to G3.
-- `Backend::decide_call`: Runs or declines a waiting tool call, from a chat or a run.
+- `Backend::auto_tool`: Puts `tool` on Auto, so its calls run without asking at any grade, or takes it off.
+- `Backend::decide_call`: Runs or declines a waiting tool call, from a chat or a run, as `params` asks.
 - `Backend::workflows`: Every workflow with its most recent run.
 - `Backend::save_workflow`: Saves a workflow, or edits the saved one `params.replaces` names.
 - `Backend::remove_workflow`: (no doc comment)
@@ -48,6 +79,25 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::write_memory`: Saves a kept memory the user wrote for a playbook.
 - `Backend::remove_memory`: Discards a suggested memory or forgets a kept one.
 - `Backend::cancel`: Stops the answer, watch, instruction or integration stream for `request`. The window's Stop can reach the app before the request it stops does, so a request with no stream yet is stopped as soon as its stream starts.
+
+## `crates/app/src/commands/accounts.rs`
+
+- `account_status`: (no doc comment)
+- `sign_in`: Signs in to Carpathian: opens its sign-in page in the user's browser, off the main thread, and waits until the browser sends them back. The window's Stop for `request` cancels it, and so does a browser that won't open, which the error then names.
+- `sign_out`: (no doc comment)
+- `access`: Every access level, with where the person stands on each, for the Access page.
+- `apply_for_level`: (no doc comment)
+- `open_acceptable_use_policy`: Opens Carpathian's acceptable-use policy, which the application form links to, in the user's browser. The window can't name the address, so it can't have this open any other.
+
+## `crates/app/src/commands/improvements.rs`
+
+- `suggest_playbook`: Asks a model to review `playbook`, and the finished `run` that used it when the window names one, and returns what it suggests. Cancelling `request` stops the model's answer.
+- `suggestions`: The suggestions waiting on `playbook`, or on every playbook, newest first.
+- `keep_suggestion`: Applies suggestion `id`, which a person pressed Keep on, and returns its playbook.
+- `discard_suggestion`: Discards suggestion `id`.
+- `hooks`: The hooks on `workflow`, for its editor's Hooks tab.
+- `save_hook`: Saves `hook`, over the saved hook `id` names, or as a new one when the window sends none.
+- `remove_hook`: Deletes hook `id`.
 
 ## `crates/app/src/commands/integrations.rs`
 
@@ -71,6 +121,15 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `steer_run`: Sends run `run`'s model `instruction`, which it reads as its next turn starts. The run goes to `on_queued` once the daemon has queued the instruction, and the command answers once the model reads it. Cancelling `request` takes the instruction back, unless the model has it.
 - `cancel_run`: Stops run `run`. A finished run is left as it is.
 
+## `crates/app/src/commands/workspaces.rs`
+
+- `workspaces`: (no doc comment)
+- `workspace_files`: (no doc comment)
+- `read_workspace_file`: (no doc comment)
+- `delete_workspace_file`: (no doc comment)
+- `clear_workspace`: (no doc comment)
+- `open_workspace_folder`: Opens the folder of `playbook`'s workspace, or the general one when the window leaves it out, in the system's file manager. The window names a workspace, never a folder, so it can open no folder the daemon doesn't list. The call waits on the system, so it runs off the main thread and the window keeps responding meanwhile.
+
 ## `crates/app/src/commands.rs`
 
 - `status`: (no doc comment)
@@ -87,7 +146,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `ask`: Answers `question`, the chat so far, taking on the playbook it names, if any. The text streams to `on_delta` and each tool call change to `on_call`; the window decides a waiting call with [`decide_call`].
 - `tools`: Every tool a model can call, with its grade and floor, for the Toolkit.
 - `grade_tool`: Sets the grade `tool` runs at, from its floor up to G3.
-- `decide_call`: Runs or declines a tool call waiting in a chat or a run.
+- `auto_tool`: Puts `tool` on Auto, so its calls run without asking at any grade, or takes it off.
+- `decide_call`: Runs or declines a tool call waiting in a chat or a run. `standing`, which the window may leave out, also lets the later G2 calls of the same tool in that chat or run go without asking.
 - `workflows`: (no doc comment)
 - `save_workflow`: Saves the workflow the editor holds. The console sends it as `spec`, with `replaces` naming the saved workflow it edits, so an edit or a rename never saves a second workflow.
 - `remove_workflow`: (no doc comment)
@@ -114,6 +174,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `Console::of_this_build`: The console this build of the app shows, chosen the way Tauri chooses the window's address.
 - `guard`: The plugin that keeps the app's windows on `console`. Tauri asks it before each navigation: a page of the console loads, a web page opens in the user's browser instead, and anything else is refused.
+
+## `crates/app/src/notices.rs`
+
+- `follow_hooks`: Watches hook notices for as long as the app runs and shows each one.
 
 ## `crates/app/src/picker.rs`
 
@@ -178,8 +242,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `tools`: `synevyr tool list`.
 - `grade_tool`: `synevyr tool grade`.
+- `auto_tool`: `synevyr tool auto`.
 - `decide_call`: `synevyr tool decide`.
 - `parse_grade`: Reads `G0` to `G3`, in either case, for `synevyr tool grade`.
+- `parse_auto`: Reads `on` or `off`, in either case, for `synevyr tool auto`.
 - `terminal_lines`: The lines typed at the terminal from now on, or `None` when standard input is no terminal, so there's nobody to ask.
 - `decision`: How `synevyr ask` decides `call`, or `None` when it isn't waiting. The question or notice starts a line of its own, and `cursor` follows it. At a terminal it asks, and the first line typed after the question decides: `y` or `yes` runs the call, anything else declines it. Without one it declines the call and says why.
 - `answer_piece`: Prints a piece of the answer from where `cursor` stands, and moves it to where the piece ends.
@@ -191,7 +257,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `workspace_files`: `synevyr workspace files`: each file by path, with its size and when it last changed.
 - `read_workspace_file`: `synevyr workspace read`: the file's text, or why it can't be shown.
 - `delete_workspace_file`: `synevyr workspace delete`.
-- `clear_workspace`: `synevyr workspace clear`.
+- `clear_workspace`: `synevyr workspace clear`, which asks first unless `yes` is set, since it deletes every file.
 
 ## `crates/cli/src/commands.rs`
 
@@ -222,10 +288,25 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `workspace_command`: Runs `synevyr workspace`.
 
+## `crates/client/src/client/accounts.rs`
+
+- `Client::account_status`: Who's signed in to Carpathian.
+- `Client::sign_in`: Signs in to Carpathian, handing the address the system browser opens to `on_url`, then waiting for the person to finish there. When `cancel` resolves first, the daemon is told to stop waiting.
+- `Client::sign_out`: Signs out of Carpathian.
+- `Client::access`: Every access level, lowest rank first, with where the person stands in each.
+- `Client::apply_for_level`: Sends the application `params` to Carpathian and returns the level, now pending.
+
 ## `crates/client/src/client/chat.rs`
 
 - `Client::complete`: Sends a conversation to be routed and answered. Each piece of the reply goes to `on_delta` as it arrives. Every tool call that waits for a person is declined, so the model goes on without it; use [`Client::converse`] to decide them. When `cancel` resolves first, the daemon is told to stop, and the call ends with its `CANCELLED` error.
 - `Client::converse`: Sends a conversation to be routed and answered, the way [`Client::complete`] does, and shows each tool call the model makes. `on_call` gets every call each time its status changes. For a call that is [`CallStatus::Waiting`], the future it returns is the person's decision: `true` runs the call and `false` declines it. The decision goes to the daemon with `tool.decide` on this connection while the conversation stays open. A decision still pending when its call stops waiting, or when `cancel` resolves, is dropped unsent. A future returned for any other status is dropped too.
+
+## `crates/client/src/client/hooks.rs`
+
+- `Client::hooks`: The hooks on one workflow, or on every workflow.
+- `Client::save_hook`: Saves a hook: a new one when `params.id` is `None`, otherwise an edit of that hook.
+- `Client::remove_hook`: Deletes hook `id`.
+- `Client::watch_hooks`: Calls `on_notice` with every notice a hook sends until `cancel` completes, then returns once the daemon confirms the stream ended.
 
 ## `crates/client/src/client/integrations.rs`
 
@@ -265,10 +346,18 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::save_skill`: Saves a skill: a new one when `params.replaces` is `None`, otherwise an edit of the saved skill it names, renamed when the names differ, along with every playbook that includes it.
 - `Client::remove_skill`: Deletes a skill no playbook includes.
 
+## `crates/client/src/client/suggestions.rs`
+
+- `Client::suggest`: Asks a model to review a playbook, with a finished run that used it when `params.run` names one, and returns the suggestion it recorded. When `cancel` resolves first, the daemon is told to stop asking.
+- `Client::suggestions`: The suggestions waiting for a person, newest first, for one playbook or every one.
+- `Client::keep_suggestion`: Applies suggestion `id` to its playbook and returns the playbook as saved.
+- `Client::discard_suggestion`: Discards suggestion `id`.
+
 ## `crates/client/src/client/tools.rs`
 
 - `Client::tools`: Every tool models can call, with its grade.
 - `Client::grade_tool`: Sets the grade of `tool`, which decides whether its calls wait for a person.
+- `Client::auto_tool`: Sets `tool` to Auto, so its calls run without asking at any grade, or with `false` takes it off. The daemon takes it only from a client named as the app or the command line, in [`methods::PERSON_CLIENTS`].
 - `Client::decide_call`: Decides the tool call `call`, which is waiting for a person: `true` runs it and `false` declines it. Answers once the call has started or been declined.
 - `Client::decide_call_with`: Decides the waiting tool call `params.call` as `params` asks. With `params.standing`, the call runs and the later G2 calls of the same tool in its chat answer or run go without asking. Answers once the call has started or been declined.
 
@@ -311,9 +400,78 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `open`: Connects to the daemon listening at `endpoint`.
 
+## `crates/daemon/src/access.rs`
+
+- `Ladder::proposed`: The ladder Synevyr gates with until Carpathian's own arrives: [`PROPOSED`].
+- `Ladder::checked`: `levels` as a ladder, sorted by rank.
+- `Ladder::find`: The level with id `id`.
+- `Ladder::gate`: The level a playbook in `category` needs: the lowest-ranked one granting it, or `None` when no level names it or the one that does is open.
+- `Ladder::grants`: Whether `decisions` grant `level`: it's open, or Carpathian approved it or a level ranked above it.
+- `Ladder::infos`: Every level with the person's status in it at `now`, lowest rank first.
+- `fresh`: Whether entitlements fetched at `fetched` are still trusted at `now`.
+
+## `crates/daemon/src/account.rs`
+
+- `Account::new`: An account talking to `carpathian`, keeping its refresh token in `secrets`. It gates with the proposed ladder until Carpathian's own arrives.
+- `Account::sign_in`: Signs in through the browser, handing the address to open to `show`, then keeps the refresh token and fetches the levels and entitlements.
+- `Account::sign_out`: Signs out: revokes the refresh token when Carpathian lists where, as a best effort, then deletes it and drops everything the sign-in held.
+- `Account::status`: Who's signed in. With a kept sign-in and no fresh account in memory, it asks Carpathian, and answers with what it holds when Carpathian can't be reached.
+- `Account::access`: Every level with the person's status in it. Fetches what's older than the maximum age, and answers from memory, marked stale, when Carpathian can't be reached.
+- `Account::apply`: Sends `application`, already checked, and returns the level with its new status.
+- `Account::level`: The level `id` names, from the ladder in memory.
+- `Account::gate`: The gate a playbook in `category` has, from what the daemon holds, never fetching.
+- `Account::checked_gate`: Fetches the entitlements when they're older than the maximum age, then answers with the gate on `category`. A gate held only by entitlements Carpathian couldn't confirm is `Err`, so the caller refuses the run.
+
+## `crates/daemon/src/account_admin.rs`
+
+- `status`: Who's signed in.
+- `sign_in`: Signs in through the system browser. Sends `account.progress` with the address the app opens, then waits for the person to finish.
+- `sign_out`: Signs out.
+- `list`: Every level, lowest rank first, with the person's status in each.
+- `apply`: Sends an application, after checking it as Carpathian will.
+- `require`: Refuses to go on with a playbook in `category` unless the person holds the level it needs, asking Carpathian first when the entitlements held are too old to trust.
+
 ## `crates/daemon/src/addresses.rs`
 
 - `is_this_machine`: Whether `url` names this machine, where plain HTTP never leaves the computer: `localhost` or a loopback address.
+
+## `crates/daemon/src/carpathian/api.rs`
+
+- `Carpathian::levels`: The levels Carpathian offers, as a ladder.
+- `Carpathian::entitlements`: The signed-in person's account and entitlements.
+- `Carpathian::apply`: Sends `application`, exactly as given, and returns where it stands.
+
+## `crates/daemon/src/carpathian/discovery.rs`
+
+- `Carpathian::discover`: The issuer's discovery document, checked.
+
+## `crates/daemon/src/carpathian/pkce.rs`
+
+- `random_token`: A fresh random value from the OS, base64url without padding.
+- `challenge`: The S256 challenge for `verifier`: its SHA-256, base64url without padding.
+
+## `crates/daemon/src/carpathian/redirect.rs`
+
+- `Redirect::bind`: Binds a listener on `127.0.0.1` at a port the OS picks.
+- `Redirect::uri`: The redirect URI, the same string in the authorization request and the exchange.
+- `Redirect::code`: Waits for the one request whose `state` matches, then closes the listener. A request with another path or another `state` is answered with a 404 or a 400 and ignored. `issuer`, when given, must match the request's `iss` (RFC 9207).
+
+## `crates/daemon/src/carpathian/sign_in.rs`
+
+- `Carpathian::sign_in`: Signs in: hands the authorization URL to `show`, which sends it to the app, then waits up to [`SIGN_IN_LIMIT`] for the redirect and trades its code for tokens.
+
+## `crates/daemon/src/carpathian/tokens.rs`
+
+- `Carpathian::exchange`: Trades the code `granted` for tokens.
+- `Carpathian::refresh`: Trades `refresh` for new tokens. Carpathian spends `refresh` and sends a new one.
+- `Carpathian::revoke`: Revokes `refresh` and every access token it issued.
+
+## `crates/daemon/src/carpathian.rs`
+
+- `Issuer::carpathian`: Carpathian, at [`CARPATHIAN_ISSUER`].
+- `Issuer::on_this_machine`: An issuer at `http://127.0.0.1:{port}`, such as a test's fake Carpathian.
+- `Issuer::as_str`: The issuer's address, exactly as given.
+- `Carpathian::new`: A client for `issuer` over `http`.
 
 ## `crates/daemon/src/catalog.rs`
 
@@ -345,6 +503,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `DaemonLog::start`: Writes the lines waiting, and each one after. A host calls this once a daemon has made the home folder private, so the log never puts a file in a folder that binding would then refuse for holding files others can open. A handle a later [`Self::install`] returned starts nothing.
 - `DaemonLog::flush`: Waits up to [`FLUSH_WAIT`] for every line logged so far to reach the file. A host calls this as it exits, since lines still waiting are lost with the process. Before [`Self::start`] nothing writes them, so it returns at once.
 
+## `crates/daemon/src/engine/hooks.rs`
+
+- `Engine::hook_notices`: A receiver of every notice a hook sends from now on.
+
 ## `crates/daemon/src/engine.rs`
 
 - `Engine::subscribe`: A receiver of the number of every run that changes from now on.
@@ -358,6 +520,13 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `dispatch`: Handles one request after the connection has negotiated a version.
 - `negotiate`: Agrees on a protocol version, the one call allowed before negotiation. Returns the result and the name the client gave itself.
+
+## `crates/daemon/src/hooks.rs`
+
+- `list`: The hooks on one workflow, or on every workflow.
+- `save`: Saves the hook, over the saved one its id names or as a new one.
+- `remove`: Deletes the hook.
+- `watch`: Sends every notice a hook sends from now on as `hook.notified`, until the client cancels the request or the daemon stops. A watcher that falls behind loses the notices it missed.
 
 ## `crates/daemon/src/integration_admin/spec.rs`
 
@@ -377,6 +546,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `load`: The secrets the keychain holds for the integration `name`, whose server `row` describes.
 - `delete`: Deletes every secret the integration `name`, whose server `row` describes, holds.
 - `server`: The server `row` describes, with its `secrets` filled in.
+- `blocking`: Runs `work` against the keychain on a blocking thread, since every keychain call blocks. The Carpathian account keeps its refresh token through it too.
 
 ## `crates/daemon/src/integrations/mcp.rs`
 
@@ -406,8 +576,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/listener.rs`
 
-- `Daemon::bind`: [`Self::bind_with`] the Python runtime in the `python` folder beside this program, where the command-line tool's install puts it.
-- `Daemon::bind_with`: Creates the home folder, claims the socket, then opens and migrates the state store, deletes the workspaces of removed playbooks, and picks back up every run left waiting for approval. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`. Code models write runs on `runtime`, loaded the first time code runs.
+- `Daemon::bind`: [`Self::bind_with`] the Python runtime in the `python` folder beside this program, where the command-line tool's install puts it, signing in with Carpathian.
+- `Daemon::bind_with`: Creates the home folder, claims the socket, then opens and migrates the state store, deletes the workspaces of removed playbooks, and picks back up every run left waiting for approval. The socket comes first because opening the store repairs runs left going, which would fail the live runs of a daemon already serving `home`. Code models write runs on `runtime`, loaded the first time code runs. A person signs in with `issuer`, which is [`Issuer::carpathian`] everywhere but tests.
 - `Daemon::endpoint`: Where clients connect.
 - `Daemon::run`: Serves connections until `shutdown` resolves, then cancels every request and run in flight, waits for each connection and run to record how it ended, closes every integration's server, and removes the socket. A connection the system refuses, as when it runs out of file handles, is logged, and the daemon takes connections again a moment later, so nothing that happens while it serves stops it early.
 
@@ -434,7 +604,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/playbooks.rs`
 
-- `list`: Every playbook, by name.
+- `list`: Every playbook, by name, each with the access level its category needs, from what the daemon holds and never fetched.
 - `save`: Checks the playbook and saves it: as an edit of the playbook saved as `replaces`, renaming that one when the names differ, or as a new playbook when there's no `replaces`. These are the rules `workflow.save` follows. An edit keeps a pre-authorization the playbook already held of a tool since raised to G3, which no call at G3 honors, so lowering the grade again brings it back; a new pre-authorization of a tool at G3 is refused.
 - `remove`: Deletes a playbook no saved workflow uses, and forgets its memories with it.
 - `not_found`: `PLAYBOOK_NOT_FOUND` for `name`, which the param at `field` holds.
@@ -514,6 +684,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `watch`: Sends the run as `run.changed` now and on every change, and answers with it once it finishes or waits for approval.
 - `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A later approval step the run reaches doesn't hold the answer back. A model step waiting on a tool call has the call approved or declined, as `tool.decide` would, and answers once the call is running or declined. With `standing`, the run's later G2 calls of the same tool run without asking.
 - `cancel`: Stops run `run`, and answers once it has recorded how it ended. A finished run is left as it is.
+- `load`: Run `id` with every step, including what its running step has streamed so far.
 
 ## `crates/daemon/src/secrets.rs`
 
@@ -527,17 +698,17 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/session/chats.rs`
 
-- `Chats::open`: Starts keeping chat `chat`, as its answer starts.
-- `Chats::close`: Forgets chat `chat` and its standing approvals, as its answer ends.
+- `Chats::open`: Starts keeping chat `chat`, as its answer starts, in `conversation` when the client named one.
+- `Chats::close`: Forgets chat `chat` and its own standing approvals, as its answer ends. Its conversation's approvals stay for the conversation's next answer.
 - `Chats::changed`: Notes that `call`, of chat `chat`, changed, so a call that waits can be found by its id and one that stopped waiting can't.
 - `Chats::waiting`: The chat whose call `call` waits for a person, with the call, or `None` when no chat's call with that id waits.
-- `Chats::grant`: Lets chat `chat`'s later G2 calls of `tool` run without asking, on the standing approval a person gave with call `call`. `false` when the chat's answer ended, or that call already gave one.
+- `Chats::grant`: Lets chat `chat`'s later G2 calls of `tool` run without asking, on the standing approval a person gave with call `call`, and the later answers' calls too when the chat belongs to a conversation. `false` when the chat's answer ended, or that call already gave one.
 - `Chats::revoke`: Takes back the standing approval given with call `call` of chat `chat`.
 - `Chats::standing`: The call whose standing approval lets a G2 call of `tool` in chat `chat` run without asking, counting the call toward that approval's limit, or `None` when none has room.
 
 ## `crates/daemon/src/session.rs`
 
-- `complete`: Answers `request`, offering the model the tools, or only its playbook's, and streams the reply as `session.delta` and each change to a call as `session.tool`. A call that needs a person waits for `tool.decide`, unless the playbook pre-authorizes it below G3, or a standing approval given with `tool.decide` in this answer covers its G2 tool. Cancelling the request drops the provider connection or the running tool, and takes a waiting call out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
+- `complete`: Answers `request`, offering the model the tools, or only its playbook's, and streams the reply as `session.delta` and each change to a call as `session.tool`. A call that needs a person waits for `tool.decide`, unless the playbook pre-authorizes it below G3, or a standing approval given with `tool.decide` in this answer, or in an earlier answer of the conversation `request` names, covers its G2 tool. Cancelling the request drops the provider connection or the running tool, and takes a waiting call out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
 
 ## `crates/daemon/src/skills.rs`
 
@@ -554,6 +725,23 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Grants::spend`: The call whose approval lets a G2 call of `tool` run without asking, counting the call toward that approval's limit, or `None` when no approval of `tool` has room.
 - `only_approval`: `INVALID_PARAMS` at `/standing` for a standing decision that doesn't approve.
 - `approve`: Gives the standing approval `grant` gives for the waiting call `waiting`, then approves the call, and answers with it once it runs. Answers `None` when `grant` finds its chat answer or run gone, or the call no longer waits. `revoke` takes the approval back unless the call took the decision, so a decision cancelled before the call takes it, or sent after the call stopped, leaves nothing standing.
+
+## `crates/daemon/src/state/auto.rs`
+
+- `Store::auto_tools`: Every tool a person set to Auto, by name.
+- `Store::set_tool_auto`: Sets `tool` to Auto, or with `false` takes it off. Its grade stays as it was.
+
+## `crates/daemon/src/state/goal_checks.rs`
+
+- `Store::record_goal_check`: Records `check` as the last goal check on step `position` of run `run`.
+
+## `crates/daemon/src/state/hooks.rs`
+
+- `Store::hooks`: Every hook on `workflow`, or on every workflow, by workflow and then in the order they were made. Returns `None` when `workflow` names no workflow.
+- `Store::save_hook`: Saves `hook` over the hook `id` names, or as a new hook when `id` is `None`. Each workflow it names is checked in the same transaction.
+- `Store::remove_hook`: Deletes hook `id`. Returns `false` when there was none.
+- `Store::firing`: What `event` on run `run` sets off, or `None` when no hook is on it.
+- `Store::start_hooked_run`: Records a new run of the workflow saved as `workflow`, started by `start`, with `input`, and returns it with the plan to drive it. It has the controller and turns of the run that fired the hook. Returns `None` when no workflow has that name.
 
 ## `crates/daemon/src/state/integrations.rs`
 
@@ -603,6 +791,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::record_steers`: Records `texts`, the instructions a person sent, as read by step `position` of run `run` before round `round`, in order.
 - `Store::step_steers`: The instructions step `position` of run `run` read, by the round it read them before, each round's in the order they were sent.
 
+## `crates/daemon/src/state/suggestions.rs`
+
+- `Store::record_suggestion`: Records `draft` as a suggestion waiting for a person. Returns `None` when its playbook was deleted meanwhile.
+- `Store::suggestions`: The suggestions waiting for a person, newest first, for `playbook` or every playbook. Returns `None` when `playbook` names no playbook.
+- `Store::keep_suggestion`: Applies suggestion `id` to its playbook and deletes it, unless the playbook was saved since the model saw it or a skill it includes isn't saved any more. Each is checked in the same transaction as the change.
+- `Store::discard_suggestion`: Deletes suggestion `id`. Returns `false` when there was none.
+- `editable_text`: The parts of `playbook` a suggestion may change.
+
 ## `crates/daemon/src/state/tools/call_at.rs`
 
 - `CallAt::id`: The call's id, such as `r7-0-1-0`: unique on this machine, since run numbers never repeat, and the same after a restart.
@@ -641,14 +837,31 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::replace_models`: Replaces the models `provider` offers. A provider that no longer exists is left alone.
 - `Store::remove_provider`: Removes a provider and its models. Returns `false` when there was none by that name.
 
+## `crates/daemon/src/suggestions/review.rs`
+
+- `review_request`: The messages that ask a model to review `reviewed`.
+- `suggestion`: The change and the reason the model's `reply` suggests, with each part that would stay as `was` holds it left out. Fails with why when the reply isn't a suggestion the playbook can take.
+
+## `crates/daemon/src/suggestions.rs`
+
+- `suggest`: Asks a model to review the playbook, with the run when one is named, and records what it suggests for a person to keep or discard.
+- `list`: The suggestions waiting for a person, newest first.
+- `keep`: Applies the suggestion to its playbook, and answers with the playbook as saved.
+- `discard`: Discards the suggestion, leaving its playbook as it is.
+
 ## `crates/daemon/src/tool_admin.rs`
 
 - `list`: Every tool models can call, with the grade each runs at.
 - `grade`: Sets the grade a tool's calls run at from now on. A call already made keeps the grade it was made at.
+- `auto`: Sets a tool to Auto, so its calls run without asking at any grade, or takes it off. Only a person sets it, so it's taken only from the app and the command line: a model or an agent's harness never puts its own tools on Auto. A call already waiting keeps waiting.
 - `found`: The tool `name` names, or `TOOL_NOT_FOUND` pointing at `field`, the param that holds the name.
 - `no_tool`: `TOOL_NOT_FOUND` for `name`, which the param at `field` holds.
 - `decide`: Approves or declines a call waiting for a person, and answers with it once it's running or declined. With `standing`, the approval also lets the later G2 calls of the same tool in the same chat answer or run go without asking, as [`standing::approve`] does.
 - `deliver`: Sends a decision through `decide`, taken out of the gate, and returns the call once it's running or declined, or `None` when its chat or run stopped before it took the decision. Cancelling stops the wait, not the decision.
+
+## `crates/daemon/src/tool_loop/plain.rs`
+
+- `ask_plain`: Asks `model`, or the only model when `None`, once with `messages` and no tools, and returns what it wrote. `caller` is who asked, for the model log.
 
 ## `crates/daemon/src/tool_loop.rs`
 
@@ -699,7 +912,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Registry::integrated`: The integrations' tools and clients.
 - `Registry::workspaces`: The workspaces files are kept and code runs in.
 - `Registry::find`: The tool `name` names: the name a model calls it by, or the one clients use.
-- `Registry::infos`: Every tool, by name, at the grade it runs at now.
+- `Registry::infos`: Every tool, by name, at the grade it runs at now, each on Auto or not.
 - `Registry::specs`: Every tool as a model is offered it, by the name the model calls it by.
 - `Registry::run`: Runs a call of `tool` with `arguments`, in an answer given with `playbook` or with none, and returns what goes back to the model: the tool's output, or why it failed. Dropping the future stops the call.
 - `Tool::name`: The name clients and the protocol use.
@@ -708,7 +921,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Tool::needs_playbook`: Whether it works only in an answer given with a playbook, so an answer without one isn't offered it.
 - `Tool::start`: The grade it runs at until a person sets another: a built-in tool's floor, and G3 for an integration's.
 - `Tool::graded`: The grade its calls run at, given every grade a person set: the one set for it, never below its floor, or else the grade it starts at.
-- `Tool::info`: The tool as `tool.list` shows it, at `grade`.
+- `Tool::info`: The tool as `tool.list` shows it, at `grade`, and on Auto when `auto` is `true`.
 - `Tool::spec`: The tool as a model is offered it.
 
 ## `crates/daemon/src/tools/web_fetch/guard.rs`
@@ -731,6 +944,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `list`: Every workflow with its most recent run.
 - `remove`: Deletes a workflow and keeps its runs.
 - `run`: Starts a run, with the calling client as its controller, and answers at once.
+- `not_found`: `WORKFLOW_NOT_FOUND` for `name`.
 
 ## `crates/daemon/src/workspace_admin.rs`
 
@@ -797,7 +1011,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/protocol/src/methods/tools.rs`
 
-- `Grade::needs_approval`: Whether a call at this grade waits for a person's approval when nothing pre-authorizes it: G2 and G3.
+- `is_person_client`: Whether `client`, the name a connection gave in `protocol.version`, is one of [`PERSON_CLIENTS`] at any version. A client names itself, so this tells an agent's harness from the app only while the harness gives its own name.
+- `Grade::needs_approval`: Whether a call at this grade waits for a person's approval when nothing pre-authorizes it and its tool isn't on Auto: G2 and G3.
 - `Grade::as_str`: The grade as the wire and the command line write it, such as `G2`.
 
 ## `crates/protocol/src/methods/workflows.rs`
@@ -857,19 +1072,41 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/testkit/src/connected.rs`
 
+- `carpathian_daemon`: A fresh daemon that signs in at a new [`FakeCarpathian`], a client of it, and the fake. Bind the daemon to a name such as `_daemon`, not `_`, or it stops at once.
 - `connected_daemon`: A fresh daemon, a client of it, and a fake that speaks OpenAI's format, lists `models` and answers with `reply`, added as [`FakeProvider::add_to`] adds one. Bind the daemon to a name such as `_daemon`, not `_`, or it stops at once.
 - `connected_daemon_through`: A fresh daemon, a client of it, and `fake` added through the catalog preset `catalog`, under `name` and with `key`, as [`FakeProvider::add_through`] adds one.
 
 ## `crates/testkit/src/daemon.rs`
 
-- `TestDaemon::start`: Starts a daemon on a fresh temp home. It is accepting connections when this returns.
+- `TestDaemon::start`: Starts a daemon on a fresh temp home, with no Carpathian to sign in at. It is accepting connections when this returns.
+- `TestDaemon::start_with_carpathian`: Starts a daemon on a fresh temp home that signs in at `issuer`, such as a [`crate::FakeCarpathian`]'s.
 - `TestDaemon::home`: The home the daemon serves.
 - `TestDaemon::secrets`: The in-memory key store the daemon writes to.
 - `TestDaemon::client`: A fresh, negotiated connection.
+- `TestDaemon::client_named`: A fresh, negotiated connection that names itself `client`, such as `synevyr-app/test` for a method only a person's client may send.
 - `TestDaemon::restart`: Stops the daemon and starts a new one on the same home and keys, as a reboot would.
 - `TestDaemon::stop`: Stops the daemon and waits for it to finish.
 - `TestDaemon::model_log`: Stops the daemon, so every pending line of its model log is written, and returns the log's text, read before the temp home goes.
 - `fetched_python`: The Python runtime `cargo xtask python` fetched into this repository's build folder, which every test daemon runs code on.
+
+## `crates/testkit/src/fake_carpathian.rs`
+
+- `FakeCarpathian::start`: Starts the fake with the default [`CarpathianSettings`]: the three-level ladder, an account named Ada Lovelace, and no applications.
+- `FakeCarpathian::issuer`: The issuer a daemon signs in at, for [`crate::TestDaemon::start_with_carpathian`].
+- `FakeCarpathian::configure`: Changes how the fake behaves from the next request on.
+- `FakeCarpathian::approve`: Plays the browser when the person allows the sign-in: checks the authorization URL the daemon sent, issues a code, and sends the redirect to the daemon. Returns the status the daemon answered the redirect with.
+- `FakeCarpathian::decline`: Plays the browser when the person declines: sends the redirect with `error=access_denied`. Returns the status the daemon answered with.
+- `FakeCarpathian::approve_level`: Approves the person's application for `level`, as Carpathian's staff would.
+- `FakeCarpathian::approve_level_until`: Approves the person's application for `level` until `expires_at`, written as Carpathian writes it, such as `2027-01-01T00:00:00.000000Z`.
+- `FakeCarpathian::deny_level`: Denies the person's application for `level` with `reason`.
+- `FakeCarpathian::sign_in`: Signs `client`'s daemon in, playing the browser when the person allows it.
+- `FakeCarpathian::expire_access_tokens`: Ends every access token issued so far, as Carpathian does when one expires before the daemon's clock says so. The next authenticated request gets a 401.
+- `FakeCarpathian::end_sign_ins`: Ends every sign-in, as Carpathian does when the person or its staff revoke them. The next refresh gets `invalid_grant`.
+- `FakeCarpathian::applications`: Every application body received, oldest first.
+- `FakeCarpathian::visits`: Every request received, oldest first.
+- `FakeCarpathian::issued`: Every code, access token and refresh token issued, for a test that proves none reaches a reply or a log.
+- `FakeCarpathian::assert_no_token`: Fails the test when `shown`, as debug text, holds a code or token this fake issued.
+- `FakeCarpathian::revoked`: Every token revoked, oldest first.
 
 ## `crates/testkit/src/fake_mcp.rs`
 
@@ -901,7 +1138,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `FakeMcpHttp::visits`: Every request received so far, oldest first.
 - `FakeMcpHttp::hold_tool_listings`: From now on, a modern fake holds every `tools/list` open without answering, as a server that stops responding does, until [`Self::release_tool_listings`].
 - `FakeMcpHttp::listing_held`: Waits until a `tools/list` is being held open.
-- `FakeMcpHttp::release_tool_listings`: Answers the `tools/list` held open, and holds no more, as a slow server that answers at last does.
+- `FakeMcpHttp::release_tool_listings`: Answers one `tools/list` held open, as a slow server that answers at last does, and holds none that comes after. A second listing held open at the same time stays held, so a test that holds one listing at a time is the one this releases.
 - `FakeMcpHttp::end_session`: Ends a legacy fake's session, as a server that restarted does. From now on a request naming it gets `404 Not Found`, until an `initialize` starts a new one.
 
 ## `crates/testkit/src/fake_provider/reply.rs`
@@ -919,12 +1156,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `FakeProvider::completions`: The body of every completion received so far, oldest first. Model listings are left out, since a completion is the only request sent with `POST`.
 - `FakeProvider::add_to`: Adds this fake as a provider to the daemon `client` talks to, through the `ollama` preset, with no name and no key.
 - `FakeProvider::add_through`: Adds this fake as a provider to the daemon `client` talks to, through the catalog preset `catalog`, under `name` and with `key`. The preset's own name stands in when `name` is `None`.
-- `FakeProvider::hung_up`: Waits until a client hangs up on a held reply: the proof a cancellation reached the provider.
+- `FakeProvider::hung_up`: Waits until a client hangs up on a held reply or model listing: the proof a cancellation reached the provider.
+- `FakeProvider::reply_held`: Waits until a [`Reply::Hold`] reply has streamed its pieces and is being held open.
 - `FakeProvider::hold_model_listings`: From now on, holds every model listing open without answering until the client hangs up, as a provider that stops responding does.
 - `FakeProvider::listing_held`: Waits until a model listing is being held open.
 - `FakeProvider::refuse_model_listings`: From now on, answers every model listing with `status` and `body`, as a provider that stops accepting the key it was given does.
 - `FakeProvider::refuse_tools`: From now on, refuses every completion that offers tools with `400`, as Ollama refuses tools for a model without tool support, whatever the reply says.
 - `FakeProvider::thinks`: From now on, streams `thought` before every reply, the way its wire format streams a model's thinking: OpenAI's `reasoning_content`, as DeepSeek sends it, an Anthropic thinking block signed `sig_thought`, or a Gemini part marked `thought`.
+- `FakeProvider::without_tools`: From now on, answers every completion that offers no tools with `reply`, as a model asked once for a verdict or a review answers, while completions that offer tools keep the reply the fake started with.
 
 ## `crates/testkit/src/fake_site.rs`
 

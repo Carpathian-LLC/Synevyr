@@ -18,6 +18,7 @@
 mod briefing;
 mod goal;
 mod host;
+mod plain;
 mod role;
 mod route;
 mod settle;
@@ -40,6 +41,7 @@ use role::Role;
 use route::{Route, route};
 
 pub use host::{Host, Place};
+pub use plain::ask_plain;
 pub(crate) use settle::finished;
 
 /// What goes back to the model for a call a person declined.

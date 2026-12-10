@@ -141,7 +141,12 @@ pub fn server(row: &ServerRow, secrets: &ServerSecrets) -> Result<McpServer, Key
 }
 
 /// Runs `work` against the keychain on a blocking thread, since every keychain call blocks.
-async fn blocking<T, F>(keychain: &Arc<dyn SecretStore>, work: F) -> Result<T, KeychainError>
+/// The Carpathian account keeps its refresh token through it too.
+///
+/// # Errors
+///
+/// Fails with what `work` failed with, or when its thread stopped.
+pub async fn blocking<T, F>(keychain: &Arc<dyn SecretStore>, work: F) -> Result<T, KeychainError>
 where
     T: Send + 'static,
     F: FnOnce(&dyn SecretStore) -> Result<T, SecretError> + Send + 'static,

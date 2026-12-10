@@ -21,6 +21,7 @@ fn ask() -> CompleteParams {
             echo: None,
         }],
         playbook: None,
+        conversation: None,
     }
 }
 

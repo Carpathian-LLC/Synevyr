@@ -28,7 +28,8 @@ static CHATS: AtomicU64 = AtomicU64::new(0);
 /// Answers `request`, offering the model the tools, or only its playbook's, and streams the
 /// reply as `session.delta` and each change to a call as `session.tool`. A call that needs a
 /// person waits for `tool.decide`, unless the playbook pre-authorizes it below G3, or a
-/// standing approval given with `tool.decide` in this answer covers its G2 tool. Cancelling
+/// standing approval given with `tool.decide` in this answer, or in an earlier answer of the
+/// conversation `request` names, covers its G2 tool. Cancelling
 /// the request drops the provider connection or the running tool, and takes a waiting call
 /// out of the gate. A call the request stops goes out once more as [`CallStatus::Stopped`].
 ///
@@ -41,7 +42,7 @@ pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, Rpc
     if request.messages.is_empty() {
         return Err(RpcError::invalid_field("/messages", "The conversation has no messages."));
     }
-    let mut host = Chat::start(call);
+    let mut host = Chat::start(call, request.conversation.as_deref());
     let ask = Ask {
         model: request.model.as_deref(),
         messages: &request.messages,
@@ -76,10 +77,11 @@ struct Chat {
 }
 
 impl Chat {
-    /// Starts answering request `call` as a new chat.
-    fn start(call: &Call) -> Self {
+    /// Starts answering request `call` as a new chat, in `conversation` when the client named
+    /// one.
+    fn start(call: &Call, conversation: Option<&str>) -> Self {
         let id = chat_id();
-        call.shared.chats.open(&id);
+        call.shared.chats.open(&id, conversation);
         let shared = Arc::clone(&call.shared);
         Self { request: call.id.clone(), out: call.out.clone(), id, open: None, shared }
     }

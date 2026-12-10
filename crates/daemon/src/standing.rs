@@ -1,8 +1,8 @@
 //! Standing approvals, which chats and runs share. A person approving a waiting G2 call may let
 //! the later G2 calls of the same tool in the same chat answer or run go without asking, up to
 //! [`MAX_PREAUTHORIZED_CALLS`] of them for each approval. A G3 call never runs on one. Each
-//! lives only as long as its chat's answer or its run's task, so it lapses when that ends or
-//! the daemon stops.
+//! lives only as long as its run's task, its chat's answer, or the conversation the client
+//! named for that answer, so it lapses when that ends or the daemon stops.
 
 #[cfg(test)]
 mod tests;

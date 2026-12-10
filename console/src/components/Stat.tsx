@@ -73,12 +73,13 @@ export function Progress(props: ProgressProps) {
 export interface TabsProps<K extends string> {
   tabs: { key: K; label: string; count?: number | undefined }[];
   current: K;
+  kind?: "segmented" | "chips";
   onSelect: (key: K) => void;
 }
 
 export function Tabs<K extends string>(props: TabsProps<K>) {
   return (
-    <div class="tabs" role="tablist">
+    <div class={props.kind === "chips" ? "chips" : "tabs"} role="tablist">
       <Index each={props.tabs}>
         {(tab) => (
           <button

@@ -35,7 +35,9 @@ impl Role {
     ///
     /// # Errors
     ///
-    /// Fails with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has that name.
+    /// Fails with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has that name, and with
+    /// `ACCESS_REQUIRED` or `CARPATHIAN_UNREACHABLE` when its category is gated and the person
+    /// doesn't hold the level, or Carpathian can't confirm it.
     pub(super) async fn of(
         shared: &Shared,
         name: Option<&str>,
@@ -54,6 +56,7 @@ impl Role {
         let found = shared.store.playbook(name).await?;
         let playbook =
             found.ok_or_else(|| crate::playbooks::not_found("/playbook", name))?.playbook;
+        crate::account_admin::require(&shared.account, &playbook.category).await?;
         let listed = |tool: &Tool| playbook.tools.iter().any(|listed| listed == tool.name());
         let tools = offering(&shared.tools, recorded, listed);
         let content = briefed(shared, &playbook.name, &playbook.instructions, &tools).await?;

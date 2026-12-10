@@ -86,8 +86,30 @@ describe("CallCard standing approval", () => {
     expect(screen.queryByRole("button", { name: LET_IT_RUN })).toBeNull();
   });
 
-  it("call_card_call_waiting_outside_a_run_offers_only_approve_and_decline", () => {
+  it("call_card_g2_call_waiting_in_a_chat_says_what_approve_and_let_it_run_does", () => {
     render(() => <CallCard call={toolCall({})} />);
+    expect(screen.queryByRole("button", { name: LET_IT_RUN })).not.toBeNull();
+    expect(
+      screen.queryByText(/lets this chat make up to 16 more calls of the tool/),
+    ).not.toBeNull();
+  });
+
+  it("call_card_approve_and_let_it_run_in_a_chat_decides_the_call_standing", async () => {
+    const sent: unknown[] = [];
+    answer("decide_call", (args) => {
+      sent.push(args);
+      return toolCall({ status: "running" });
+    });
+    const decided = vi.fn();
+    render(() => <CallCard call={toolCall({})} onDecided={decided} />);
+    fireEvent.click(screen.getByRole("button", { name: LET_IT_RUN }));
+    await settle();
+    expect(sent).toEqual([{ call: "c-1-0-0", approve: true, standing: true }]);
+    expect(decided).toHaveBeenCalledOnce();
+  });
+
+  it("call_card_g3_call_waiting_in_a_chat_offers_only_approve_and_decline", () => {
+    render(() => <CallCard call={toolCall({ grade: "G3" })} />);
     expect(screen.queryByRole("button", { name: LET_IT_RUN })).toBeNull();
   });
 
@@ -95,6 +117,12 @@ describe("CallCard standing approval", () => {
     const grant = { kind: "standing" as const, call: "c-1-0-0" };
     render(() => <CallCard call={toolCall({ id: "c-1-0-1", status: "done", grant })} />);
     expect(screen.queryByText("Ran without asking, on your standing approval.")).not.toBeNull();
+  });
+
+  it("call_card_call_run_at_auto_says_it_ran_without_asking_auto", () => {
+    const grant = { kind: "auto" as const };
+    render(() => <CallCard call={toolCall({ status: "done", grant })} />);
+    expect(screen.queryByText("Ran without asking (Auto).")).not.toBeNull();
   });
 
   it("call_card_call_a_playbook_pre_authorized_names_the_playbook_marked", () => {

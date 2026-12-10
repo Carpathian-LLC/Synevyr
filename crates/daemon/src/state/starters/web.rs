@@ -1,12 +1,15 @@
-//! The starters that test web applications and APIs: Web Application Testing and API Testing.
+//! The starters that test web applications and APIs: Web Application Testing and API Testing,
+//! which `MERGE_MIGRATION` files under Security Testing.
 
 /// Web app tester, Header reviewer and Scanner triage under Web Application Testing, and API
 /// tester and API spec reviewer under API Testing, with the skills they include, among them
 /// Finding write-up, which a Reporting starter includes too. None pre-authorizes a tool, so every
 /// request to a target waits for a person, who can check it's in scope. Each playbook keeps to
-/// targets the person owns or has written permission to test.
-pub(in crate::state) const MIGRATION: &str = seeding!(
-    "
+/// targets the person owns or has written permission to test. Listed into the tables
+/// `listing_tables!` makes.
+macro_rules! listing {
+    () => {
+        "
     INSERT INTO new_playbooks VALUES
     ('Web app tester', 'Web Application Testing',
      'Plans and runs safe checks of an authorized web application.',
@@ -157,4 +160,9 @@ pub(in crate::state) const MIGRATION: &str = seeding!(
     ('API spec reviewer', 0, 'Scope check'),
     ('API spec reviewer', 1, 'API spec review');
 "
-);
+    };
+}
+pub(in crate::state) use listing;
+
+/// The migration that seeds what `listing!` lists.
+pub(in crate::state) const MIGRATION: &str = seeding!(listing!());

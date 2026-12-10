@@ -3,7 +3,7 @@
 //! A server runs on this machine, started from a command and spoken to over its standard input
 //! and output, or runs elsewhere and is reached at a URL. Its tools join the tool list named
 //! `<integration>.<tool>`, such as `files.read`, and start at G3, so every call waits for a
-//! person until someone lowers the grade.
+//! person until someone lowers the grade or puts the tool on Auto.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};

@@ -107,14 +107,15 @@ impl Registry {
         builtin.chain(self.integrated.tools().into_iter().map(Tool::Integrated)).collect()
     }
 
-    /// Every tool, by name, at the grade it runs at now.
+    /// Every tool, by name, at the grade it runs at now, each on Auto or not.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be read.
     pub async fn infos(&self, store: &Store) -> Result<Vec<ToolInfo>, StateError> {
-        let raised = store.tool_grades().await?;
-        Ok(self.tools().iter().map(|tool| tool.info(tool.graded(&raised))).collect())
+        let (raised, auto) = (store.tool_grades().await?, store.auto_tools().await?);
+        let info = |tool: &Tool| tool.info(tool.graded(&raised), auto.contains(tool.name()));
+        Ok(self.tools().iter().map(info).collect())
     }
 
     /// Every tool as a model is offered it, by the name the model calls it by.
@@ -221,9 +222,9 @@ impl Tool {
         set.get(self.name()).map_or(self.start(), |grade| self.floor().max(*grade))
     }
 
-    /// The tool as `tool.list` shows it, at `grade`.
+    /// The tool as `tool.list` shows it, at `grade`, and on Auto when `auto` is `true`.
     #[must_use]
-    pub fn info(&self, grade: Grade) -> ToolInfo {
+    pub fn info(&self, grade: Grade, auto: bool) -> ToolInfo {
         let (description, input_schema, integration) = match self {
             Self::Builtin(builtin) => {
                 (builtin.description().to_owned(), builtin.input_schema(), None)
@@ -235,7 +236,8 @@ impl Tool {
             ),
         };
         let name = self.name().to_owned();
-        ToolInfo { name, description, grade, floor: self.floor(), input_schema, integration }
+        let floor = self.floor();
+        ToolInfo { name, description, grade, floor, input_schema, integration, auto }
     }
 
     /// The tool as a model is offered it.

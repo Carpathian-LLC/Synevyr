@@ -99,7 +99,8 @@ pub async fn run(call: &Call, params: RunWorkflowParams) -> Result<Value, RpcErr
     result(methods::WORKFLOW_RUN, &run)
 }
 
-fn not_found(name: &str) -> RpcError {
+/// `WORKFLOW_NOT_FOUND` for `name`.
+pub fn not_found(name: &str) -> RpcError {
     RpcError::new(ErrorCode::WORKFLOW_NOT_FOUND, format!("No workflow is called {name}."))
 }
 

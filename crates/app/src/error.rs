@@ -141,6 +141,24 @@ impl From<BrowserError> for CommandError {
     }
 }
 
+/// The user's browser couldn't open Carpathian's sign-in page. The page only works while the
+/// sign-in that made it waits, so the message doesn't offer it to open by hand.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Synevyr couldn't open your browser to sign in to Carpathian ({source}). Set a default \
+     browser in your system settings, then sign in again."
+)]
+pub struct SignInBrowserError {
+    /// Why the system couldn't open it.
+    pub source: tauri_plugin_opener::Error,
+}
+
+impl From<SignInBrowserError> for CommandError {
+    fn from(error: SignInBrowserError) -> Self {
+        Self { code: NOT_FROM_THE_DAEMON, message: error.to_string(), field: None }
+    }
+}
+
 /// The system's file manager couldn't open a folder.
 #[derive(Debug, thiserror::Error)]
 #[error(

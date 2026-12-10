@@ -259,22 +259,39 @@ async fn run_initialize_answering_an_unknown_version_is_unsupported() {
     );
 }
 
-/// MCP 2026-07-28 has no `initialize`, so an answer at that version isn't MCP. Saying the server
-/// and Synevyr share no version would name 2026-07-28 on both sides.
+/// A server that answers `initialize` at 2026-07-28 speaks a version Synevyr speaks too, so the
+/// session goes on at it, with the handshake the server chose to answer.
 #[tokio::test]
-async fn run_initialize_answered_at_the_version_without_a_handshake_is_malformed() {
+async fn run_initialize_answered_at_the_version_without_a_handshake_goes_on_at_it() {
     let (mut server, link) = scripted_link();
     let script = async {
         refuse_discover(&mut server).await;
         let initialize = server.receive(INITIALIZE).await.unwrap();
         server.reply(&initialize, initialized(LATEST)).await.unwrap();
+        server.receive(INITIALIZED).await.unwrap()
+    };
+
+    let (agreed, _confirmed) = tokio::join!(run(&link, LABEL), script);
+
+    let (era, info) = agreed.unwrap();
+    assert_eq!(era, Era::Legacy(LATEST.to_owned()));
+    assert_eq!(info.protocol_version, LATEST);
+}
+
+#[tokio::test]
+async fn run_initialize_answered_at_a_version_synevyr_doesnt_speak_names_it_and_what_to_do() {
+    let (mut server, link) = scripted_link();
+    let script = async {
+        refuse_discover(&mut server).await;
+        let initialize = server.receive(INITIALIZE).await.unwrap();
+        server.reply(&initialize, initialized("2030-01-01")).await.unwrap();
     };
 
     let (agreed, ()) = tokio::join!(run(&link, LABEL), script);
 
-    let refused = agreed.unwrap_err();
-    assert!(matches!(refused, McpError::Malformed { .. }), "{refused:?}");
-    assert!(refused.to_string().contains(LATEST), "{refused}");
+    let shown = agreed.unwrap_err().to_string();
+    assert!(shown.contains("2030-01-01"), "{shown}");
+    assert!(shown.contains("Update the server or Synevyr"), "{shown}");
 }
 
 /// Silence isn't an answer. A server still starting, such as one `npx` is downloading, answers

@@ -16,6 +16,8 @@ use synevyr_protocol::home::ACCEPT_RETRY;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::account::Account;
+use crate::carpathian::{Carpathian, Issuer};
 use crate::context::Shared;
 use crate::engine::{self, Engine};
 use crate::model_log::ModelLog;
@@ -34,20 +36,22 @@ pub struct Daemon {
 
 impl Daemon {
     /// [`Self::bind_with`] the Python runtime in the `python` folder beside this program, where
-    /// the command-line tool's install puts it.
+    /// the command-line tool's install puts it, signing in with Carpathian.
     ///
     /// # Errors
     ///
     /// Fails when [`Self::bind_with`] does.
     pub async fn bind(home: &Home, secrets: Arc<dyn SecretStore>) -> Result<Self, DaemonError> {
-        Self::bind_with(home, secrets, PythonRuntime::beside_this_program(home)).await
+        let runtime = PythonRuntime::beside_this_program(home);
+        Self::bind_with(home, secrets, runtime, Issuer::carpathian()).await
     }
 
     /// Creates the home folder, claims the socket, then opens and migrates the state store,
     /// deletes the workspaces of removed playbooks, and picks back up every run left waiting
     /// for approval. The socket comes first because opening the store repairs runs left going,
     /// which would fail the live runs of a daemon already serving `home`. Code models write
-    /// runs on `runtime`, loaded the first time code runs.
+    /// runs on `runtime`, loaded the first time code runs. A person signs in with `issuer`,
+    /// which is [`Issuer::carpathian`] everywhere but tests.
     ///
     /// # Errors
     ///
@@ -57,6 +61,7 @@ impl Daemon {
         home: &Home,
         secrets: Arc<dyn SecretStore>,
         runtime: PythonRuntime,
+        issuer: Issuer,
     ) -> Result<Self, DaemonError> {
         let endpoint = home.endpoint()?;
         platform::create_private_dir(home.root())?;
@@ -66,8 +71,10 @@ impl Daemon {
         let background = TaskTracker::new();
         let workspaces = Workspaces::new(home.workspaces(), runtime);
         let tools = Registry::new(Arc::clone(&secrets), workspaces);
+        let account = Account::new(Carpathian::new(http.clone(), issuer), Arc::clone(&secrets));
         let shared = Shared {
             store,
+            account,
             secrets,
             http,
             model_log: ModelLog::new(home.model_log(), background.clone()),

@@ -261,7 +261,9 @@ fn listed(items: &[String]) -> String {
 
 fn stderr_hint(lines: &[String]) -> String {
     if lines.is_empty() {
-        return "It wrote nothing to its error output. Run it by hand to see why.".to_owned();
+        return "It wrote nothing to its error output. Check its program, arguments and \
+                variables in the integration's settings, then connect again."
+            .to_owned();
     }
     format!(
         "Its last error output was: {}. Fix what it reports and connect again.",

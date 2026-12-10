@@ -1,11 +1,14 @@
 //! A connection to the daemon: negotiate once, then make typed calls.
 
+mod accounts;
 mod chat;
+mod hooks;
 mod integrations;
 mod memories;
 mod playbooks;
 mod runs;
 mod skills;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -14,8 +17,8 @@ mod workspaces;
 use std::future::Future;
 
 use futures_util::StreamExt;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use synevyr_protocol::message::{MAX_LINE, Outcome, decode, encode, to_value};
 use synevyr_protocol::methods::{
@@ -294,6 +297,34 @@ impl ForRequest for RunChangedParams {
 
 impl ForRequest for methods::IntegrationProgressParams {
     const METHOD: &'static str = methods::INTEGRATION_PROGRESS;
+    fn request(&self) -> &RequestId {
+        &self.request
+    }
+}
+
+impl ForRequest for methods::SignInProgressParams {
+    const METHOD: &'static str = methods::ACCOUNT_PROGRESS;
+    fn request(&self) -> &RequestId {
+        &self.request
+    }
+}
+
+impl ForRequest for methods::HookNotifiedParams {
+    const METHOD: &'static str = methods::HOOK_NOTIFIED;
+    fn request(&self) -> &RequestId {
+        &self.request
+    }
+}
+
+/// What [`Client::stream`] waits on for a call that sends no notifications but can be
+/// cancelled. No notification has an empty method, so none matches.
+#[derive(Deserialize)]
+struct NoNotes {
+    request: RequestId,
+}
+
+impl ForRequest for NoNotes {
+    const METHOD: &'static str = "";
     fn request(&self) -> &RequestId {
         &self.request
     }

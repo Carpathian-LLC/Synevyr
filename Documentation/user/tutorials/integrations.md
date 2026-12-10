@@ -25,7 +25,7 @@ A server runs one of two ways:
 - On your machine, as a program Synevyr starts, such as `npx -y notes-server /Users/you/Notes`. Synevyr talks to it over the program's standard input and output.
 - Somewhere else, at an address such as `https://tools.example.com/mcp`, often with a key.
 
-Every tool from an integration starts at G3, so each call waits for you until you lower its grade. Only you know what a server's tools do, so Synevyr doesn't guess.
+Every tool from an integration starts at G3, so each call waits for you until you lower its grade or put it on Auto. Only you know what a server's tools do, so Synevyr doesn't guess.
 
 By the end of this tutorial you'll have connected a server on your machine and one at an address, approved a model's call to one of their tools, lowered a grade, refreshed a server's tools and removed an integration: in the app first, then from a terminal.
 
@@ -75,7 +75,7 @@ A name another integration has turns **Name** red with "An integration called no
 
 Each card on **Integrations** shows the server's kind, its program or its host, and how many tools it has. The page gets its list from `integration.list`. Choose **Open** on notes. Its page has two tabs, **Tools** and **Server**.
 
-**Tools** lists each tool with a line saying what it does, and its grade. Every tool from an integration starts at G3, so each call waits for you, since only you know what a server's tools do. Choose **Open Toolkit** to change a grade: the tool's card in the Toolkit names its integration under **Integration**, and its **Grade** list goes down to G1, never to G0, which is kept for tools Synevyr ships that only read.
+**Tools** lists each tool with a line saying what it does, and its grade. Every tool from an integration starts at G3, so each call waits for you, since only you know what a server's tools do. Choose **Open Toolkit** to change a grade: the tool's card in the Toolkit names its integration under **Integration**, and its **Level** list goes down to G1, never to G0, which is kept for tools Synevyr ships that only read. The list ends with Auto, which lets the tool's calls run without asking, as [Tools models call](tools.md) shows.
 
 A tool Synevyr can't use safely is left out of **Tools**, and the rest stay. That's one the server describes in a way Synevyr can't read, or one whose name holds a hidden character, such as one that turns text right to left so that `read`, the character, then `fdp.exe` shows as `readexe.pdf`. A zero-width or other invisible character in a name leaves the tool out too: `read_file` with a zero-width space in it looks the same as `read_file` but is another tool. You'd approve a call under a name that isn't the tool's own, so Synevyr never offers it. A character in a name that changes how the letter before it looks, such as a variation selector, or one that draws as blank space, such as a Hangul filler, leaves the tool out as well, since either can make one name look like another, or like nothing at all. A name in any language is fine, such as `読む` or `파일읽기`, as long as nothing in it is hidden. A tag character anywhere in a tool's title, description or inputs leaves it out as well. Tag characters draw as nothing, but a model reads them as letters, so they could carry instructions you'd never see. Any other hidden character in a tool's description doesn't leave the tool out: it shows in its place as a small marked code, such as `U+202E`, here and in the Toolkit. One in a note about the server's last connection shows the same way, on the integration's card and its page. The daemon log says which tool was left out and why, naming the character by its code, such as `U+200B` for a zero-width space, with the server's token and variables blanked. A name longer than 128 characters shows there by its first 128. [Read the logs](desktop-app.md#read-the-logs) says where to find it.
 
@@ -201,22 +201,22 @@ The tools show up in `synevyr tool list` too, each at G3 with a floor of G1:
 
 ```console
 $ synevyr tool list
-TOOL              GRADE  FLOOR
-code.run          G1     G1
-math.calculate    G0     G0
-memory.search     G0     G0
-memory.suggest    G1     G1
-runs.read_output  G0     G0
-time.now          G0     G0
-web.fetch         G2     G2
-workspace.list    G0     G0
-workspace.read    G0     G0
-workspace.write   G1     G1
-notes.read        G3     G1
-notes.search      G3     G1
-search.query      G3     G1
-tracker.issues    G3     G1
-Calls at G2 and G3 wait for you to approve them.
+TOOL              GRADE  FLOOR  AUTO
+code.run          G1     G1     off
+math.calculate    G0     G0     off
+memory.search     G0     G0     off
+memory.suggest    G1     G1     off
+runs.read_output  G0     G0     off
+time.now          G0     G0     off
+web.fetch         G2     G2     off
+workspace.list    G0     G0     off
+workspace.read    G0     G0     off
+workspace.write   G1     G1     off
+notes.read        G3     G1     off
+notes.search      G3     G1     off
+search.query      G3     G1     off
+tracker.issues    G3     G1     off
+Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.
 ```
 
 Synevyr's own tools come first, then each integration's, by the integration's name. `tool.list` marks each integration's tool with the integration it comes from.

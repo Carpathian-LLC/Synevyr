@@ -120,6 +120,7 @@ fn run_info_carries_the_summary_fields_at_the_top_level() {
         error: None,
         started_at: 10,
         finished_at: None,
+        started_by: None,
     };
     let info = RunInfo { summary, input: "x".into(), steps: Vec::new() };
     let value = serde_json::to_value(&info).unwrap();
@@ -223,6 +224,19 @@ fn complete_params_playbook_is_optional_and_left_off_the_wire_when_absent() {
 }
 
 #[test]
+fn complete_params_conversation_is_optional_and_left_off_the_wire_when_absent() {
+    let message = json!([{"role": "user", "content": "hi"}]);
+    let absent: CompleteParams =
+        decode(super::SESSION_COMPLETE, json!({"messages": message})).unwrap();
+    assert_eq!(absent.conversation, None);
+    assert!(serde_json::to_value(&absent).unwrap().get("conversation").is_none());
+    let given: CompleteParams =
+        decode(super::SESSION_COMPLETE, json!({"messages": message, "conversation": "k-1"}))
+            .unwrap();
+    assert_eq!(given.conversation.as_deref(), Some("k-1"));
+}
+
+#[test]
 fn echo_is_optional_and_left_off_the_wire_when_absent() {
     let params: CompleteParams =
         decode(super::SESSION_COMPLETE, json!({"messages": [{"role": "user", "content": "hi"}]}))
@@ -270,12 +284,29 @@ fn playbook_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
 
 #[test]
 fn playbook_info_carries_the_category_at_the_top_level() {
-    let wire = json!({"name": "Recon", "category": "Reconnaissance", "instructions": "Map it."});
+    let wire = json!({"name": "Recon", "category": "Defense", "instructions": "Map it."});
     let playbook: PlaybookSpec = decode(super::PLAYBOOK_SAVE, wire).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10 };
+    let info = PlaybookInfo { playbook, updated_at: 10, gate: None };
     let value = serde_json::to_value(&info).unwrap();
-    assert_eq!(value["category"], json!("Reconnaissance"));
+    assert_eq!(value["category"], json!("Defense"));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
+}
+
+#[test]
+fn playbook_info_gate_is_optional_and_left_off_the_wire_when_absent() {
+    let wire = json!({"name": "Notes", "instructions": "Write.", "updated_at": 10});
+    let info: PlaybookInfo = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(info.gate, None);
+    assert_eq!(serde_json::to_value(&info).unwrap()["gate"], serde_json::Value::Null);
+    let gate = super::PlaybookGate {
+        level: "red-team".into(),
+        level_name: "Red Team".into(),
+        granted: true,
+    };
+    let gated = PlaybookInfo { gate: Some(gate), ..info };
+    let value = serde_json::to_value(&gated).unwrap();
+    assert_eq!(value["gate"]["level"], json!("red-team"));
+    assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), gated);
 }
 
 #[test]
@@ -295,7 +326,7 @@ fn save_playbook_params_carry_replaces_beside_the_playbook_fields() {
 fn playbook_info_carries_the_playbook_fields_at_the_top_level() {
     let playbook: PlaybookSpec =
         decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10 };
+    let info = PlaybookInfo { playbook, updated_at: 10, gate: None };
     let value = serde_json::to_value(&info).unwrap();
     assert_eq!((value["name"].clone(), value["updated_at"].clone()), (json!("Writer"), json!(10)));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
@@ -436,6 +467,62 @@ fn tool_info_integration_is_optional_and_left_off_the_wire_for_a_built_in_tool()
     let info: super::ToolInfo = serde_json::from_value(tool.clone()).unwrap();
     assert_eq!(info.integration, None);
     assert_eq!(serde_json::to_value(&info).unwrap(), tool);
+}
+
+/// A tool off Auto reads as it did before Auto, so an older client sees no change.
+#[test]
+fn tool_info_auto_is_optional_and_left_off_the_wire_when_false() {
+    let tool = json!({"name": "web.fetch", "description": "Fetches.", "grade": "G2",
+        "floor": "G2", "input_schema": {"type": "object"}});
+    let info: super::ToolInfo = serde_json::from_value(tool.clone()).unwrap();
+    assert!(!info.auto);
+    assert_eq!(serde_json::to_value(&info).unwrap(), tool);
+    let auto = super::ToolInfo { auto: true, ..info };
+    assert_eq!(serde_json::to_value(auto).unwrap()["auto"], json!(true));
+}
+
+#[test]
+fn call_grant_auto_names_only_its_kind() {
+    let value = serde_json::to_value(CallGrant::Auto).unwrap();
+    assert_eq!(value, json!({"kind": "auto"}));
+    assert_eq!(serde_json::from_value::<CallGrant>(value).unwrap(), CallGrant::Auto);
+}
+
+#[test]
+fn auto_tool_params_name_the_tool_and_whether_it_runs_on_auto() {
+    let wire = json!({"tool": "web.fetch", "auto": true});
+    let params: super::AutoToolParams = decode(super::TOOL_AUTO, wire.clone()).unwrap();
+    assert_eq!((params.tool.as_str(), params.auto), ("web.fetch", true));
+    assert_eq!(serde_json::to_value(&params).unwrap(), wire);
+}
+
+#[test]
+fn catalog_tool_auto_can_refuse_its_params_and_an_unknown_tool() {
+    let auto = CATALOG.iter().find(|spec| spec.name == super::TOOL_AUTO).unwrap();
+    assert_eq!((auto.params, auto.result), ("AutoToolParams", "ToolInfo"));
+    assert!(auto.errors.contains(&crate::ErrorCode::INVALID_PARAMS));
+    assert!(auto.errors.contains(&crate::ErrorCode::TOOL_NOT_FOUND));
+}
+
+#[test]
+fn is_person_client_takes_the_app_and_the_cli_at_any_version() {
+    for client in ["synevyr-app/0.1.0", "synevyr-cli/2.0.0", "synevyr-app", "synevyr-cli/"] {
+        assert!(super::is_person_client(client), "{client}");
+    }
+}
+
+#[test]
+fn is_person_client_refuses_every_other_name() {
+    for client in [
+        "synevyr-testkit/0",
+        "synevyr-app-helper/1",
+        "SYNEVYR-APP/1",
+        "x/synevyr-app",
+        "synevyr-cli.1",
+        "",
+    ] {
+        assert!(!super::is_person_client(client), "{client}");
+    }
 }
 
 #[test]

@@ -1,6 +1,12 @@
 import * as api from "./api";
 
 const PLAIN: Record<string, string> = {
+  "code.run":
+    "Runs Python the model writes inside its workspace, with no network and a time limit.",
+  "workspace.list": "Lists the files in the model's workspace.",
+  "workspace.read": "Reads a file in the model's workspace.",
+  "workspace.write":
+    "Writes a file in the model's workspace. Nothing outside the workspace changes.",
   "math.calculate": "Works out arithmetic, so the sums in an answer come out right.",
   "memory.search": "Searches the facts you kept for this playbook, older ones included.",
   "memory.suggest":
@@ -17,15 +23,25 @@ export function plainLine(tool: api.Tool): string {
 }
 
 const GRADE_WORDS: Record<api.Grade, string> = {
-  G0: "Runs at once, only reads",
-  G1: "Runs at once, makes a change on your machine you can undo",
-  G2: "Asks you first, reaches outside your machine",
-  G3: "Asks you first, can't be undone",
+  G0: "Only reads, never asks",
+  G1: "Changes this computer, can be undone, never asks",
+  G2: "Reaches outside this computer, asks first",
+  G3: "Can't be undone, asks first",
 };
 
 export const gradeLabel = (grade: api.Grade) => `${grade} · ${GRADE_WORDS[grade]}`;
 
 export const gradesFrom = (floor: api.Grade) => api.GRADES.slice(api.GRADES.indexOf(floor));
+
+export const AUTO = "auto";
+export const AUTO_LABEL = "Auto · Never asks";
+
+const AUTO_WARNINGS: Partial<Record<api.Grade, string>> = {
+  G2: "It reaches outside this computer",
+  G3: "What it does can't be undone",
+};
+
+export const autoWarning = (grade: api.Grade) => AUTO_WARNINGS[grade];
 
 const LABELS: Record<string, string> = { url: "Address" };
 

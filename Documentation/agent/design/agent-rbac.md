@@ -148,7 +148,8 @@ effective = user.permissions ∩ agent.role.permissions
 High-consequence authority is granted just in time and expires.
 
 - **Session credentials live 24 hours** with silent renewal, matching the short-lived credential principle in [networking.md](networking.md) section 6.
-- **Elevation is temporary.** An agent that needs G3 authority for a migration receives it for a bounded window tied to a specific approved action, and it lapses automatically. There is no permanent elevation grant.
+- **Raised authority is temporary.** An agent that needs G3 authority for a migration receives it for a bounded window tied to a specific approved action, and it lapses on its own. No agent holds G3 authority for good.
+- **Auto is a person's setting, not an agent's grant.** A person may put one tool on Auto, so its calls run without asking at any grade, G3 included, until the person takes it off (`tool.auto`, [action-classification.md](action-classification.md) 3.1). That's standing privilege for one tool, kept on purpose for tools a person trusts to run unattended. It holds to section 1: no agent or model can set it, since the daemon takes `tool.auto` only from the app and the command line and no tool reaches it, and nothing turns it on from a grade, a track record or a goal report. The daemon checks the name each connection gives itself, so a local process that claims to be the app gets through; the socket's owner-only permissions keep other users out.
 - **Separation of duties.** Roles marked `two_person = true` require a second principal, human or a distinctly-owned agent, to approve. An agent cannot approve its own escalation, and two subagents of the same parent do not satisfy the rule.
 
 ---

@@ -6,18 +6,33 @@
 #[cfg(test)]
 mod tests;
 
+mod accounts;
 mod daemon;
+mod hooks;
 mod integrations;
 mod memories;
 mod playbooks;
 mod providers;
 mod sessions;
 mod skills;
+mod spec;
+mod suggestions;
 mod tools;
 mod workflows;
 mod workspaces;
 
+pub use accounts::{
+    ACCEPTABLE_USE_POLICY, ACCESS_APPLY, ACCESS_LIST, ACCOUNT_PROGRESS, ACCOUNT_SIGN_IN,
+    ACCOUNT_SIGN_OUT, ACCOUNT_STATUS, AccessResult, AccountInfo, AccountResult, ApplyParams,
+    LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS, MAX_APPLICATION_TEXT_CHARS, PlaybookGate,
+    SignInProgressParams,
+};
 pub use daemon::{StatusResult, VersionParams, VersionResult};
+pub use hooks::{
+    HOOK_LIST, HOOK_NOTIFIED, HOOK_REMOVE, HOOK_SAVE, HOOK_WATCH, HookAction, HookEvent, HookInfo,
+    HookNotice, HookNotifiedParams, HookParams, HookSpec, HookStart, HooksResult, ListHooksParams,
+    MAX_HOOK_DEPTH, SaveHookParams,
+};
 pub use integrations::{
     AddIntegrationParams, INTEGRATION_ADD, INTEGRATION_LIST, INTEGRATION_PROGRESS,
     INTEGRATION_REFRESH, INTEGRATION_REMOVE, IntegrationInfo, IntegrationKind, IntegrationParams,
@@ -41,15 +56,21 @@ pub use skills::{
     RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo, SkillSpec,
     SkillsResult,
 };
+pub use spec::{Direction, MethodSpec};
+pub use suggestions::{
+    ListSuggestionsParams, PLAYBOOK_SUGGEST, PlaybookChange, PlaybookText, SUGGESTION_DISCARD,
+    SUGGESTION_KEEP, SUGGESTION_LIST, SuggestParams, SuggestionInfo, SuggestionParams,
+    SuggestionsResult,
+};
 pub use tools::{
-    CallGrant, CallStatus, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolCallParams,
-    ToolInfo, ToolsResult,
+    AutoToolParams, CallGrant, CallStatus, DecideCallParams, Grade, GradeToolParams,
+    PERSON_CLIENTS, ToolCallInfo, ToolCallParams, ToolInfo, ToolsResult, is_person_client,
 };
 pub use workflows::{
-    ApproveRunParams, GOAL_TOOL, ListRunsParams, MAX_TURNS, RUN_STEER, RemoveWorkflowParams,
-    RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary, RunWorkflowParams,
-    RunsResult, SaveWorkflowParams, SteerRunParams, StepKind, StepSpec, StepStatus, WorkflowInfo,
-    WorkflowSpec, WorkflowsResult,
+    ApproveRunParams, GOAL_TOOL, GoalCheck, GoalVerdict, ListRunsParams, MAX_TURNS, RUN_STEER,
+    RemoveWorkflowParams, RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary,
+    RunWorkflowParams, RunsResult, SaveWorkflowParams, SteerRunParams, StepKind, StepSpec,
+    StepStatus, WorkflowInfo, WorkflowSpec, WorkflowsResult,
 };
 pub use workspaces::{
     MAX_SHOWN_BYTES, WORKSPACE_CLEAR, WORKSPACE_DELETE, WORKSPACE_FILES, WORKSPACE_LIST,
@@ -107,40 +128,14 @@ pub const TOOL_LIST: &str = "tool.list";
 pub const TOOL_GRADE: &str = "tool.grade";
 /// Approves or declines a tool call waiting for a person.
 pub const TOOL_DECIDE: &str = "tool.decide";
+/// Sets a tool to Auto, so its calls run without asking, or takes it off.
+pub const TOOL_AUTO: &str = "tool.auto";
 /// Lists every playbook.
 pub const PLAYBOOK_LIST: &str = "playbook.list";
 /// Saves a new or edited playbook, never over another one.
 pub const PLAYBOOK_SAVE: &str = "playbook.save";
 /// Deletes a playbook no saved workflow uses.
 pub const PLAYBOOK_REMOVE: &str = "playbook.remove";
-
-/// Who sends a message and whether it expects an answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    /// A client calls it and the daemon answers.
-    Request,
-    /// The daemon sends it to a client while a request runs.
-    ToClient,
-    /// A client sends it and expects no answer.
-    ToDaemon,
-}
-
-/// One entry in the method index.
-#[derive(Debug, Clone, Copy)]
-pub struct MethodSpec {
-    /// The method name on the wire.
-    pub name: &'static str,
-    /// Who sends it.
-    pub direction: Direction,
-    /// What it does.
-    pub summary: &'static str,
-    /// The parameter type's name.
-    pub params: &'static str,
-    /// The result type's name, or `-` for a notification.
-    pub result: &'static str,
-    /// The errors it can return besides the JSON-RPC ones every method can.
-    pub errors: &'static [ErrorCode],
-}
 
 /// Every method, in the order the method index lists them.
 pub const CATALOG: &[MethodSpec] = &[
@@ -348,9 +343,19 @@ pub const CATALOG: &[MethodSpec] = &[
     tools::LIST,
     tools::GRADE,
     tools::DECIDE,
+    tools::AUTO,
     playbooks::LIST,
     playbooks::SAVE,
     playbooks::REMOVE,
+    suggestions::SUGGEST,
+    suggestions::LIST,
+    suggestions::KEEP,
+    suggestions::DISCARD,
+    hooks::LIST,
+    hooks::SAVE,
+    hooks::REMOVE,
+    hooks::WATCH,
+    hooks::NOTIFIED,
     integrations::LIST,
     integrations::ADD,
     integrations::PROGRESS,
@@ -368,4 +373,10 @@ pub const CATALOG: &[MethodSpec] = &[
     workspaces::READ,
     workspaces::DELETE,
     workspaces::CLEAR,
+    accounts::STATUS,
+    accounts::SIGN_IN,
+    accounts::PROGRESS,
+    accounts::SIGN_OUT,
+    accounts::LIST,
+    accounts::APPLY,
 ];

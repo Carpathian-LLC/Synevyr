@@ -23,7 +23,7 @@ pub use call_at::CallAt;
 
 /// Selects a call with where it sits; callers add the WHERE and ORDER BY clauses.
 const CALLS: &str = "SELECT run, position, round, seq, provider_id, called, tool, arguments, grade,
-    status, result, grant_playbook, grant_call FROM step_calls";
+    status, result, grant_playbook, grant_call, grant_auto FROM step_calls";
 
 /// The table of the tools each model step's answer offers.
 pub(super) const STEP_TOOLS_MIGRATION: &str = "
@@ -205,10 +205,11 @@ impl Store {
         let (run, position) = (key(at.run), key(at.position));
         self.run(move |connection| {
             let transaction = connection.transaction()?;
-            let (playbook, call) = grant_texts(grant.as_ref());
+            let (playbook, call, auto) = grant_texts(grant.as_ref());
             transaction.execute(
                 "UPDATE step_calls SET status = ?5, result = ?6, grant_playbook = ?7,
-                 grant_call = ?8 WHERE run = ?1 AND position = ?2 AND round = ?3 AND seq = ?4",
+                 grant_call = ?8, grant_auto = ?9
+                 WHERE run = ?1 AND position = ?2 AND round = ?3 AND seq = ?4",
                 params![
                     run,
                     position,
@@ -217,7 +218,8 @@ impl Store {
                     call_status_text(status),
                     result,
                     playbook,
-                    call
+                    call,
+                    auto
                 ],
             )?;
             transaction.execute(
@@ -363,7 +365,7 @@ fn call_row(row: &Row<'_>) -> Result<(CallAt, StoredCall), rusqlite::Error> {
         arguments: serde_json::from_str(&arguments).unwrap_or(Value::String(arguments)),
         status: call_status_of(&row.get::<_, String>(9)?),
         result: row.get(10)?,
-        grant: grant_of(row.get(11)?, row.get(12)?),
+        grant: grant_of(row.get(11)?, row.get(12)?, row.get(13)?),
     };
     Ok((at, StoredCall { provider_id: row.get(4)?, called: row.get(5)?, info }))
 }

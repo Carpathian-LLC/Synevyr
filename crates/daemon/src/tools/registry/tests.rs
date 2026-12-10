@@ -78,8 +78,22 @@ async fn infos_show_an_integrations_tool_with_its_integration_at_g3_above_a_g1_f
 
 #[test]
 fn info_of_a_built_in_tool_names_no_integration() {
-    let info = Tool::Builtin(Builtin::TimeNow).info(Grade::G0);
+    let info = Tool::Builtin(Builtin::TimeNow).info(Grade::G0, false);
     assert_eq!((info.name.as_str(), info.integration), ("time.now", None));
+}
+
+#[tokio::test]
+async fn infos_show_auto_on_each_tool_set_to_it_alone_and_keep_its_grade() {
+    let store = Store::in_memory().unwrap();
+    store.set_tool_grade("web.fetch", Some(Grade::G3)).await.unwrap();
+    store.set_tool_auto("web.fetch", true).await.unwrap();
+    let infos = Registry::default().infos(&store).await.unwrap();
+    let auto: Vec<(&str, Grade)> = infos
+        .iter()
+        .filter(|info| info.auto)
+        .map(|info| (info.name.as_str(), info.grade))
+        .collect();
+    assert_eq!(auto, [("web.fetch", Grade::G3)]);
 }
 
 #[test]

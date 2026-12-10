@@ -1,5 +1,6 @@
 //! Conformance: a chat that goes on its own. `tool.decide` with `standing` approves a waiting
-//! call and lets the later G2 calls of the same tool in that chat's answer run without asking.
+//! call and lets the later G2 calls of the same tool in that chat's answer run without asking,
+//! or in every later answer of its conversation when `session.complete` names one.
 
 #![expect(
     clippy::unwrap_used,
@@ -34,7 +35,13 @@ fn ask() -> CompleteParams {
             echo: None,
         }],
         playbook: None,
+        conversation: None,
     }
+}
+
+/// [`ask`] as an answer in conversation `id`.
+fn ask_in(id: &str) -> CompleteParams {
+    CompleteParams { conversation: Some(id.to_owned()), ..ask() }
 }
 
 fn math() -> (String, Value) {
@@ -55,7 +62,15 @@ async fn graded(reply: Reply, grade: Grade) -> (TestDaemon, Client, FakeProvider
 /// Starts `client` answering [`ask`] on a task of its own, and hands back the id of the first
 /// call that waits, which the chat leaves for another connection to decide, with the chat.
 /// The chat declines every later call that waits.
-async fn chatting(mut client: Client) -> (String, JoinHandle<Answered>) {
+async fn chatting(client: Client) -> (String, JoinHandle<Answered>) {
+    chatting_with(client, ask()).await
+}
+
+/// [`chatting`], answering `params`.
+async fn chatting_with(
+    mut client: Client,
+    params: CompleteParams,
+) -> (String, JoinHandle<Answered>) {
     let (first, waits) = oneshot::channel::<String>();
     let chat = tokio::spawn(async move {
         let mut first = Some(first);
@@ -66,7 +81,7 @@ async fn chatting(mut client: Client) -> (String, JoinHandle<Answered>) {
             let left = left.map(|first| first.send(call.id.clone()).unwrap()).is_some();
             Some(async move { if left { pending::<bool>().await } else { false } })
         };
-        let result = client.converse(&ask(), |_| {}, on_call, pending()).await;
+        let result = client.converse(&params, |_| {}, on_call, pending()).await;
         (result, seen)
     });
     (waits.await.unwrap(), chat)
@@ -179,4 +194,51 @@ async fn tool_decide_standing_lapses_when_the_chats_answer_ends() {
     assert_eq!(result.unwrap().text, "It is 42.");
     let statuses: Vec<CallStatus> = seen.iter().map(|call| call.status).collect();
     assert_eq!(statuses, [CallStatus::Waiting, CallStatus::Declined]);
+}
+
+/// Answers `params` on `client`, declining every call that waits, and hands back how each call
+/// settled with its grant.
+async fn granted(
+    client: &mut Client,
+    params: &CompleteParams,
+) -> Vec<(CallStatus, Option<CallGrant>)> {
+    let (result, seen) = conversed(client, params, false, pending()).await;
+    assert_eq!(result.unwrap().text, "It is 42.");
+    settled(&seen).into_iter().map(|call| (call.status, call.grant)).collect()
+}
+
+#[tokio::test]
+async fn tool_decide_standing_in_a_conversation_lasts_into_its_next_answer() {
+    let (daemon, client, _fake) = graded(Reply::six_sevens(), Grade::G2).await;
+    let (first, chat) = chatting_with(client, ask_in("talk")).await;
+    let mut other = daemon.client().await.unwrap();
+    other.decide_call_with(&standing(&first)).await.unwrap();
+    assert_eq!(chat.await.unwrap().0.unwrap().text, "It is 42.");
+    let by_standing = Some(CallGrant::Standing { call: first });
+    assert_eq!(granted(&mut other, &ask_in("talk")).await, [(CallStatus::Done, by_standing)]);
+}
+
+#[tokio::test]
+async fn tool_decide_standing_in_a_conversation_covers_no_other_conversation() {
+    let (daemon, client, _fake) = graded(Reply::six_sevens(), Grade::G2).await;
+    let (first, chat) = chatting_with(client, ask_in("talk")).await;
+    let mut other = daemon.client().await.unwrap();
+    other.decide_call_with(&standing(&first)).await.unwrap();
+    assert_eq!(chat.await.unwrap().0.unwrap().text, "It is 42.");
+    assert_eq!(granted(&mut other, &ask_in("cleared")).await, [(CallStatus::Declined, None)]);
+    assert_eq!(granted(&mut other, &ask()).await, [(CallStatus::Declined, None)]);
+}
+
+#[tokio::test]
+async fn tool_decide_standing_in_a_conversation_lets_at_most_the_limit_run_across_answers() {
+    let reply = Reply::calls_then_answers(vec![math(); MAX_PREAUTHORIZED_CALLS], "It is 42.");
+    let (daemon, client, _fake) = graded(reply, Grade::G2).await;
+    let (first, chat) = chatting_with(client, ask_in("talk")).await;
+    let mut other = daemon.client().await.unwrap();
+    other.decide_call_with(&standing(&first)).await.unwrap();
+    assert_eq!(chat.await.unwrap().0.unwrap().text, "It is 42.");
+    let next = granted(&mut other, &ask_in("talk")).await;
+    let ran = next.iter().filter(|(status, _)| *status == CallStatus::Done).count();
+    assert_eq!(ran, 1, "{next:?}");
+    assert_eq!(next.last(), Some(&(CallStatus::Declined, None)));
 }

@@ -14,7 +14,7 @@ use crate::commands;
 pub enum SkillCommand {
     /// List every skill by category, with what it's for.
     List {
-        /// Only the skills in this category, such as Reconnaissance, in any case. `none` lists
+        /// Only the skills in this category, such as Defense, in any case. `none` lists
         /// the ones with no category.
         #[arg(long)]
         category: Option<String>,
@@ -43,7 +43,7 @@ pub struct SaveSkill {
     /// One line on what it's for.
     #[arg(long, default_value = "")]
     description: String,
-    /// The category it's listed under, such as Reconnaissance. Leave it out to list it with
+    /// The category it's listed under, such as Defense. Leave it out to list it with
     /// no category.
     #[arg(long, default_value = "")]
     category: String,

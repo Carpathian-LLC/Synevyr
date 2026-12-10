@@ -1,6 +1,7 @@
 import { Show, createResource } from "solid-js";
 
 import * as api from "../api";
+import { AccessLock } from "../components/AccessLock";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CategorySections } from "../components/Categories";
@@ -17,7 +18,7 @@ export function Playbooks() {
   return (
     <Page
       title="Playbooks"
-      lead="Roles a model can take on: its instructions, the tools it may call and the model it runs on."
+      lead="Each playbook sets a model up for one job: what to do, which tools it can use and which model runs it."
       actions={
         <Button kind="primary" icon="plus" onClick={create}>
           New Playbook
@@ -36,7 +37,7 @@ export function Playbooks() {
               />
             }
           >
-            <CategorySections items={list()}>
+            <CategorySections items={list()} filter="playbooks">
               {(playbook) => (
                 <Card
                   icon="playbooks"
@@ -54,6 +55,7 @@ export function Playbooks() {
                     <dt>Model</dt>
                     <dd>{playbook.model ?? "Any model"}</dd>
                   </dl>
+                  <AccessLock gate={playbook.gate} />
                 </Card>
               )}
             </CategorySections>

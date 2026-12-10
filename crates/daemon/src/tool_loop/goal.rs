@@ -3,29 +3,28 @@
 //! With a turn limit, a step's instruction is a goal. The model is offered
 //! [`synevyr_protocol::methods::GOAL_TOOL`] to report the goal met, and a reply that calls no
 //! tool goes back to it with a nudge to keep going, until it reports the goal met or uses up
-//! its turns. The model's report only ends its
-//! own work: the daemon records it as a call with the summary the model gave, and never lets
-//! it widen what the run may do, as `agent-rbac.md` section 7 requires.
+//! its turns. A second model checks each report, as the `check` module says. The report only
+//! ends the model's own work: the daemon records it as a call with the summary the model gave,
+//! and never lets it or its check widen what the run may do, as `agent-rbac.md` section 7
+//! requires.
 //!
 //! An instruction a person sends a running step joins the conversation as the model's next
 //! turn starts, so the model reads it before it writes again.
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{CallStatus, ChatMessage, Role, ToolCallInfo};
+use synevyr_protocol::methods::{CallStatus, ChatMessage, GoalVerdict, Role, ToolCallInfo};
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use super::{Conversation, Halt, Host, Place, round_limit};
 use crate::providers::{Completion, ToolSpec, Turn};
 use crate::state::StoredCall;
 
+mod check;
 #[cfg(test)]
 mod tests;
 
 /// The name the model calls [`synevyr_protocol::methods::GOAL_TOOL`] by.
 pub(super) const CALLED: &str = "run_goal_met";
-
-/// What goes back to the model when it reports the goal met.
-const REPORTED: &str = "Goal reported met. Your work on it ends after this turn.";
 
 /// What goes back to the model when it reports the goal met without saying what it did.
 const NO_SUMMARY: &str = "Say what you did in summary, then call run_goal_met again.";
@@ -128,8 +127,11 @@ impl<H: Host> Conversation<'_, H> {
         self.goal.as_ref().map_or_else(round_limit, |goal| out_of_turns(goal.turns))
     }
 
-    /// Settles the goal report at `place`: done when it says what the model did, which is then
-    /// what the step reports, or failed, for the model to try again, when it doesn't.
+    /// Settles the goal report at `place`. A report that doesn't say what the model did fails,
+    /// for the model to try again. Otherwise a second model checks it, and the host records
+    /// what the check found. Found met, or not checked, the report is done and its summary is
+    /// what the step reports. Found not met, the reason goes back to the model, which works
+    /// on, or the step fails with it when `place` is the last turn.
     pub(super) async fn report(
         &mut self,
         place: Place,
@@ -139,10 +141,24 @@ impl<H: Host> Conversation<'_, H> {
             let why = Some(NO_SUMMARY.to_owned());
             return self.change(place, info, CallStatus::Failed, why).await;
         };
+        let checked = self.check_report(&summary).await?;
+        self.host.goal_checked(&checked).await?;
+        let said = match checked.verdict {
+            GoalVerdict::Met => check::CHECKED_MET,
+            GoalVerdict::Unchecked => check::UNCHECKED,
+            GoalVerdict::NotMet => {
+                let why = Some(check::not_met(&checked.reason));
+                self.change(place, info, CallStatus::Failed, why).await?;
+                if place.round.saturating_add(1) >= self.limit() {
+                    return Err(Halt::Failed(check::not_met_at_last(&checked.reason)));
+                }
+                return Ok(());
+            }
+        };
         if let Some(goal) = self.goal.as_mut() {
             goal.met = Some(summary);
         }
-        self.change(place, info, CallStatus::Done, Some(REPORTED.to_owned())).await
+        self.change(place, info, CallStatus::Done, Some(said.to_owned())).await
     }
 
     /// Notes a goal report among `calls`, a round recorded before a restart, that was done.

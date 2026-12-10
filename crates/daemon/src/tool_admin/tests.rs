@@ -1,15 +1,15 @@
 use std::future::Future;
+use std::path::Path;
 use std::pin::{Pin, pin};
-use std::sync::Arc;
 use std::task::Poll;
 
 use serde_json::json;
-use synevyr_protocol::methods::{CallStatus, Grade, GradeToolParams, ToolCallInfo};
-use synevyr_protocol::{ErrorCode, RequestId};
+use synevyr_protocol::methods::{AutoToolParams, CallStatus, Grade, GradeToolParams, ToolCallInfo};
+use synevyr_protocol::{ErrorCode, RequestId, RpcError};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::{deliver, grade};
+use super::{auto, deliver, grade};
 use crate::context::Call;
 use crate::fixtures::shared_in;
 use crate::state::{IntegrationRow, Removal, ServerRow, ToolRow};
@@ -86,12 +86,10 @@ async fn deliver_to_a_call_that_stops_before_taking_the_decision_answers_none() 
     assert_eq!(delivered.await.unwrap().unwrap(), None);
 }
 
-/// A grade that lands after a remove deleted the integration's grades would stay behind, and
-/// the next integration of that name would offer the tool at it instead of at G3.
-#[tokio::test]
-async fn grade_while_its_integration_is_removed_leaves_no_grade_behind() {
-    let folder = tempfile::tempdir().unwrap();
-    let shared = shared_in(folder.path()).unwrap();
+/// A request from the app on a daemon in `folder` whose integration `docs` offers
+/// `docs.search`.
+async fn with_docs(folder: &Path) -> Call {
+    let shared = shared_in(folder).unwrap();
     let search = ToolRow {
         name: "search".into(),
         description: "Searches the docs.".into(),
@@ -101,27 +99,60 @@ async fn grade_while_its_integration_is_removed_leaves_no_grade_behind() {
     let tools = vec![search.clone()];
     let row = IntegrationRow { name: "docs".into(), server, tools, last_error: None };
     assert!(shared.store.insert_integration(row).await.unwrap());
-    let integrated = shared.tools.integrated();
-    drop(integrated.install("docs", named("docs", &[search]).unwrap(), None));
+    drop(shared.tools.integrated().install("docs", named("docs", &[search]).unwrap(), None));
     let (out, _lines) = mpsc::unbounded_channel();
     let cancel = CancellationToken::new();
-    let call = Call {
-        shared: Arc::clone(&shared),
-        id: RequestId::Number(1),
-        client: "t".into(),
-        out,
-        cancel,
-    };
-    // A remove under way: its rows and grades are gone, and its tools are still in place.
-    let changing = integrated.changing().await;
-    assert_eq!(shared.store.remove_integration("docs").await.unwrap(), Removal::Removed);
+    Call { shared, id: RequestId::Number(1), client: "synevyr-app/test".into(), out, cancel }
+}
 
-    let params = GradeToolParams { tool: "docs.search".into(), grade: Grade::G1 };
-    let mut grading = pin!(grade(&call, params));
-    assert!(!poll_once(grading.as_mut()).await, "the grade didn't wait for the remove");
+/// Runs `change` while a remove of `docs` is under way, its rows, grades and Auto gone and its
+/// tools still in place, and answers with its error once the remove ends.
+async fn during_remove<T: std::fmt::Debug>(
+    call: &Call,
+    change: impl Future<Output = Result<T, RpcError>>,
+) -> RpcError {
+    let integrated = call.shared.tools.integrated();
+    let changing = integrated.changing().await;
+    assert_eq!(call.shared.store.remove_integration("docs").await.unwrap(), Removal::Removed);
+    let mut change = pin!(change);
+    assert!(!poll_once(change.as_mut()).await, "the change didn't wait for the remove");
     drop(integrated.uninstall("docs"));
     drop(changing);
+    change.await.unwrap_err()
+}
 
-    assert_eq!(grading.await.unwrap_err().code, ErrorCode::TOOL_NOT_FOUND);
-    assert!(shared.store.tool_grades().await.unwrap().is_empty());
+/// A grade that lands after a remove deleted the integration's grades would stay behind, and
+/// the next integration of that name would offer the tool at it instead of at G3.
+#[tokio::test]
+async fn grade_while_its_integration_is_removed_leaves_no_grade_behind() {
+    let folder = tempfile::tempdir().unwrap();
+    let call = with_docs(folder.path()).await;
+    let params = GradeToolParams { tool: "docs.search".into(), grade: Grade::G1 };
+    let refused = during_remove(&call, grade(&call, params)).await;
+    assert_eq!(refused.code, ErrorCode::TOOL_NOT_FOUND);
+    assert!(call.shared.store.tool_grades().await.unwrap().is_empty());
+}
+
+/// Auto that lands after a remove would stay behind, and the next integration of that name
+/// would offer the tool to run without asking.
+#[tokio::test]
+async fn auto_while_its_integration_is_removed_leaves_no_auto_behind() {
+    let folder = tempfile::tempdir().unwrap();
+    let call = with_docs(folder.path()).await;
+    let params = AutoToolParams { tool: "docs.search".into(), auto: true };
+    let refused = during_remove(&call, auto(&call, params)).await;
+    assert_eq!(refused.code, ErrorCode::TOOL_NOT_FOUND);
+    assert!(call.shared.store.auto_tools().await.unwrap().is_empty());
+}
+
+/// The daemon reads the name a client gave itself, so a request from any other client is
+/// refused before it reads the store.
+#[tokio::test]
+async fn auto_from_a_client_no_person_drives_is_invalid_params_at_auto() {
+    let folder = tempfile::tempdir().unwrap();
+    let call = Call { client: "an-agent/1".into(), ..with_docs(folder.path()).await };
+    let params = AutoToolParams { tool: "docs.search".into(), auto: true };
+    let refused = auto(&call, params).await.unwrap_err();
+    assert_eq!((refused.code, refused.field()), (ErrorCode::INVALID_PARAMS, Some("/auto")));
+    assert!(call.shared.store.auto_tools().await.unwrap().is_empty());
 }

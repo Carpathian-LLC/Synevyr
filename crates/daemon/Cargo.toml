@@ -14,13 +14,16 @@ base64.workspace = true
 dom_query.workspace = true
 encoding_rs.workspace = true
 futures-util.workspace = true
+getrandom.workspace = true
 html5ever.workspace = true
+jiff.workspace = true
 keyring.workspace = true
 process-wrap.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["process"] }

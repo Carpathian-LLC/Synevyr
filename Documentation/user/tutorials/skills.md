@@ -21,15 +21,10 @@ Synevyr comes with 32 starter skills, filed under the same categories as the sta
 | Category | Starters |
 | --- | --- |
 | Research | Source checking, Claim breakdown, Weighted comparison |
-| Writing | Plain language, Summary writing, How-to steps |
+| Writing | Plain language, Summary writing, How-to steps, Severity rating, Finding write-up, Executive summary, Remediation plan |
 | Data | Data quality checks, Summary statistics, SQL review, Formula building |
-| Defense | Phishing triage, Detection rule writing, Incident timeline |
-| Reconnaissance | Scope check, Public source recon, Asset inventory, Attack surface ranking |
-| Network Assessment | Scan planning, Scan reading, Advisory matching |
-| Web Application Testing | Web test plan, HTTP header review, Scanner finding triage |
-| API Testing | API test plan, API spec review |
-| Configuration Review | Least privilege review, Hardening baseline, Infrastructure code review |
-| Reporting | Severity rating, Finding write-up, Executive summary, Remediation plan |
+| Defense | Phishing triage, Detection rule writing, Incident timeline, Scope check, Public source recon, Asset inventory, Attack surface ranking, Least privilege review, Hardening baseline, Infrastructure code review |
+| Security Testing | Scan planning, Scan reading, Advisory matching, Web test plan, HTTP header review, Scanner finding triage, API test plan, API spec review |
 
 A skill can serve playbooks in more than one category. Scope check, which has the model confirm what it may test before it starts, is in Passive recon, Surface mapper, Scan planner, Network assessor, Web app tester, API tester and API spec reviewer, and Plain language is in Writer, Summarizer, Technical writer and Executive summary writer. This tutorial uses three:
 
@@ -50,7 +45,7 @@ You need:
 
 ### 1. See the skills
 
-Select **Skills**, under **Library** in the sidebar. The page groups skills under a heading for each category, such as **Defense** and **Research**, in alphabetical order whatever their case, with the ones you saved with no category last under **No Category**. When no skill has a category, it lists them with no headings. Each skill is a card with its name and what it's for. **Playbooks** on the card names each playbook that includes it, or reads No playbook yet. Choose **Edit** on a card to read its know-how in full: the text the model gets. The page gets its list from `skill.list`.
+Select **Skills**, under **Library** in the sidebar. The page groups skills under a heading for each category, such as **Defense** and **Research**, in alphabetical order whatever their case, with the ones you saved with no category last under **No Category**. When no skill has a category, it lists them with no headings. When one does, a row of chips above the list reads **All**, then each category in use, then **No Category**, each with how many skills it holds, the chosen one in blue. Choose **Defense** and only the Defense skills show; choose **All** to see every one again. The page keeps your choice while the app is open, apart from the one on **Playbooks**. Each skill is a card with its name and what it's for. **Playbooks** on the card names each playbook that includes it, or reads No playbook yet. Choose **Edit** on a card to read its know-how in full: the text the model gets. The page gets its list from `skill.list`.
 
 ### 2. Save your own skill
 
@@ -91,10 +86,14 @@ See the skills, so you know what know-how you can include. `synevyr skill list` 
 
 ```console
 $ synevyr skill list --category writing
-CATEGORY  NAME             DESCRIPTION
-Writing   How-to steps     Writes numbered steps a reader can follow without help.
-Writing   Plain language   Writes so a busy reader gets the point on the first read.
-Writing   Summary writing  Cuts long text to its point without changing what it says.
+CATEGORY  NAME               DESCRIPTION
+Writing   Executive summary  Explains assessment results to leaders in terms of risk and action.
+Writing   Finding write-up   Writes a security finding a developer can reproduce and fix.
+Writing   How-to steps       Writes numbered steps a reader can follow without help.
+Writing   Plain language     Writes so a busy reader gets the point on the first read.
+Writing   Remediation plan   Orders security fixes by risk and effort, with owners and dates.
+Writing   Severity rating    Rates each finding's severity the same way every time.
+Writing   Summary writing    Cuts long text to its point without changing what it says.
 ```
 
 This calls `skill.list`, and the CLI picks out the category. Within a category, skills are listed by name. A category no skill is in says so:
@@ -250,4 +249,4 @@ Each playbook in `playbook.list` carries its `skills` too. Each refusal names th
 
 ## Keywords
 
-tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, starter categories, category, categories, --category, uncategorized, skill list by category, Scope check, Severity rating, Finding write-up, Plain language, Source checking, Phishing triage, Writer, Researcher, Blue team, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category
+tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, starter categories, category, categories, --category, uncategorized, skill list by category, Scope check, Severity rating, Finding write-up, Plain language, Source checking, Phishing triage, Writer, Researcher, Blue team, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, category filter, filter by category, All

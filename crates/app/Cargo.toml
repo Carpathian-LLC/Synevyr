@@ -21,6 +21,8 @@ auto-launch.workspace = true
 process-wrap.workspace = true
 serde.workspace = true
 tauri = { workspace = true, features = ["tray-icon"] }
+# Shows what a hook tells the person as a system notification on macOS, Windows and Linux.
+tauri-plugin-notification.workspace = true
 tauri-plugin-opener.workspace = true
 thiserror.workspace = true
 # The user's login shell is asked for its variables in a process of its own.

@@ -1,8 +1,10 @@
-//! The tools models can call: listing them, grading them, and deciding a call that waits.
+//! The tools models can call: listing them, grading them, setting them to Auto, and deciding
+//! a call that waits.
 
 use serde_json::json;
 use synevyr_protocol::methods::{
-    self, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolInfo, ToolsResult,
+    self, AutoToolParams, DecideCallParams, Grade, GradeToolParams, ToolCallInfo, ToolInfo,
+    ToolsResult,
 };
 
 use super::Client;
@@ -30,6 +32,19 @@ impl Client {
     pub async fn grade_tool(&mut self, tool: &str, grade: Grade) -> Result<ToolInfo, ClientError> {
         let params = GradeToolParams { tool: tool.to_owned(), grade };
         self.call(methods::TOOL_GRADE, &params).await
+    }
+
+    /// Sets `tool` to Auto, so its calls run without asking at any grade, or with `false`
+    /// takes it off. The daemon takes it only from a client named as the app or the command
+    /// line, in [`methods::PERSON_CLIENTS`].
+    ///
+    /// # Errors
+    ///
+    /// Fails with `TOOL_NOT_FOUND` when no tool has that name, or `INVALID_PARAMS` at `/auto`
+    /// when this client isn't one a person drives.
+    pub async fn auto_tool(&mut self, tool: &str, auto: bool) -> Result<ToolInfo, ClientError> {
+        let params = AutoToolParams { tool: tool.to_owned(), auto };
+        self.call(methods::TOOL_AUTO, &params).await
     }
 
     /// Decides the tool call `call`, which is waiting for a person: `true` runs it and `false`

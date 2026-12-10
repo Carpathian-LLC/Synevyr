@@ -7,6 +7,7 @@ import { Card } from "../components/Card";
 import { Message } from "../components/Conversation";
 import { Decision } from "../components/Decision";
 import { SwitchField, TextField } from "../components/Field";
+import { Tabs } from "../components/Stat";
 import { makerLink, renderSidebar, sidebarFooter, toolCall, waitingRun } from "../test-support";
 import "./tokens.css";
 import "./base.css";
@@ -52,6 +53,21 @@ const token = (name: string) => {
 
 const modelReply = (text: string) =>
   render(() => <Message from="model" author="local/m" text={text} />);
+
+const renderChips = () =>
+  render(() => (
+    <main class="page">
+      <Tabs
+        kind="chips"
+        tabs={[
+          { key: "all", label: "All", count: 6 },
+          { key: "testing", label: "Security Testing", count: 4 },
+        ]}
+        current="all"
+        onSelect={() => undefined}
+      />
+    </main>
+  ));
 
 afterEach(cleanup);
 
@@ -207,7 +223,7 @@ describe("palette", () => {
   it("tool_call_waiting_hint_inside_a_card_meets_body_text_aa", () => {
     render(() => (
       <Card>
-        <CallCard call={toolCall({})} />
+        <CallCard call={toolCall({ grade: "G3" })} />
       </Card>
     ));
     const hint = screen.getByText(
@@ -285,5 +301,32 @@ describe("palette", () => {
     );
     expect(animated(rules)).toEqual([]);
     expect(animated(motionAllowed)).toContain(".working span");
+  });
+
+  it("category_chips_stay_on_one_row_and_scroll_instead_of_wrapping", () => {
+    renderChips();
+    const row = screen.getByRole("tablist");
+    expect(getComputedStyle(row).display).toBe("flex");
+    expect(getComputedStyle(row).flexWrap).toBe("nowrap");
+    expect(getComputedStyle(row).overflowX).toBe("auto");
+    for (const chip of screen.getAllByRole("tab")) {
+      expect(getComputedStyle(chip).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(chip).borderTopLeftRadius).toBe("999px");
+    }
+  });
+
+  it("category_chips_label_and_count_meet_body_text_aa_chosen_or_not", () => {
+    renderChips();
+    for (const name of ["All", "Security Testing"]) {
+      const chip = screen.getByRole("tab", { name: new RegExp(`^${name}`) });
+      expect(contrast(chip)).toBeGreaterThanOrEqual(BODY_TEXT_AA);
+      expect(contrast(chip.lastElementChild ?? chip)).toBeGreaterThanOrEqual(BODY_TEXT_AA);
+    }
+  });
+
+  it("category_chip_chosen_is_the_primary_blue", () => {
+    renderChips();
+    const chosen = screen.getByRole("tab", { selected: true });
+    expect(getComputedStyle(chosen).backgroundColor).toBe(token("--primary"));
   });
 });

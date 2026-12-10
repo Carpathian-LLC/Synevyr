@@ -250,6 +250,16 @@ Approves or declines a tool call waiting for a person, then reports it. With sta
 - Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `CALL_NOT_WAITING` (1301), `CANCELLED` (1002)
 - Taught in: [tools.md](../../user/tutorials/tools.md)
 
+## `tool.auto`
+
+Sets a tool to Auto, so its calls run without asking at any grade, or takes it off. Only the app and the command line may send it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `AutoToolParams`
+- Result: `ToolInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `TOOL_NOT_FOUND` (1300)
+- Taught in: [tools.md](../../user/tutorials/tools.md)
+
 ## `playbook.list`
 
 Lists every playbook.
@@ -279,6 +289,95 @@ Deletes a playbook no saved workflow uses, with its memories.
 - Result: `none`
 - Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400), `PLAYBOOK_IN_USE` (1402)
 - Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `playbook.suggest`
+
+Asks a model to review a playbook, and a finished run that used it, and stores the changes it suggests to the description, instructions or skills for a person to keep or discard.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SuggestParams`
+- Result: `SuggestionInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `PLAYBOOK_NOT_FOUND` (1400), `RUN_NOT_FOUND` (1201), `NO_PROVIDER` (1100), `MODEL_NOT_FOUND` (1101), `MODEL_REQUIRED` (1102), `PROVIDER_FAILED` (1106), `CANCELLED` (1002)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `suggestion.list`
+
+Lists the playbook suggestions waiting for a person, newest first, for one playbook or every one.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ListSuggestionsParams`
+- Result: `SuggestionsResult`
+- Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `suggestion.keep`
+
+Applies a suggestion to its playbook and removes it, unless the playbook changed since it was made.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SuggestionParams`
+- Result: `PlaybookInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `SUGGESTION_NOT_FOUND` (1404), `SUGGESTION_STALE` (1405), `SKILL_NOT_FOUND` (1600)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `suggestion.discard`
+
+Discards a suggestion, leaving its playbook as it is.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SuggestionParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `SUGGESTION_NOT_FOUND` (1404)
+- Taught in: [playbooks.md](../../user/tutorials/playbooks.md)
+
+## `hook.list`
+
+Lists hooks, for one workflow or every one.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ListHooksParams`
+- Result: `HooksResult`
+- Errors: `NOT_NEGOTIATED` (1001), `WORKFLOW_NOT_FOUND` (1200)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `hook.save`
+
+Saves a hook that notifies the person or starts a workflow when a workflow's run finishes, fails or waits, or edits the saved one its id names.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SaveHookParams`
+- Result: `HookInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `WORKFLOW_NOT_FOUND` (1200), `HOOK_NOT_FOUND` (1205)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `hook.remove`
+
+Deletes a hook.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `HookParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `HOOK_NOT_FOUND` (1205)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `hook.watch`
+
+Streams every notice a hook sends as hook.notified, until cancelled.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `CANCELLED` (1002)
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
+
+## `hook.notified`
+
+A hook told the person about a run, sent while hook.watch runs.
+
+- Direction: notification, daemon to client
+- Params: `HookNotifiedParams`
+- Errors: none
+- Taught in: [workflows.md](../../user/tutorials/workflows.md)
 
 ## `integration.list`
 
@@ -448,6 +547,65 @@ Deletes every file and folder in a workspace.
 - Result: `none`
 - Errors: `NOT_NEGOTIATED` (1001), `PLAYBOOK_NOT_FOUND` (1400)
 - Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `account.status`
+
+Who's signed in to Carpathian. Never returns a token.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `AccountResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
+
+## `account.sign_in`
+
+Signs in to a Carpathian account through the system browser, with OAuth's authorization code grant and PKCE on a loopback redirect. Sends `account.progress` with the address to open.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `AccountInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `SIGN_IN_FAILED` (1901), `CARPATHIAN_UNREACHABLE` (1902), `CANCELLED` (1002)
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
+
+## `account.progress`
+
+The address an `account.sign_in` waits for the person to open.
+
+- Direction: notification, daemon to client
+- Params: `SignInProgressParams`
+- Errors: none
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
+
+## `account.sign_out`
+
+Revokes the sign-in at Carpathian when it can, then forgets it and every level it held.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
+
+## `access.list`
+
+Lists the access levels, lowest rank first, with what each grants and the person's status in it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `none`
+- Result: `AccessResult`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
+
+## `access.apply`
+
+Sends Carpathian an application for an access level, with exactly the fields given.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ApplyParams`
+- Result: `LevelInfo`
+- Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `NOT_SIGNED_IN` (1900), `LEVEL_NOT_FOUND` (1904), `APPLICATION_REFUSED` (1905), `CARPATHIAN_UNREACHABLE` (1902)
+- Taught in: [carpathian-account.md](../../user/tutorials/carpathian-account.md)
 
 ## Keywords
 

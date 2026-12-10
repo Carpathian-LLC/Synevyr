@@ -114,7 +114,7 @@ impl<H: Host> Conversation<'_, H> {
         let clearance = if info.status == CallStatus::Waiting {
             Clearance::Asks
         } else {
-            self.clearance(tool.name(), info.grade)
+            self.clearance(tool.name(), info.grade).await?
         };
         match clearance {
             Clearance::Runs(grant) => {
@@ -141,13 +141,23 @@ impl<H: Host> Conversation<'_, H> {
         self.change(place, info, status, Some(result)).await
     }
 
-    /// Whether a call of `tool` at `grade` runs without asking a person: below G2 it does;
+    /// Whether a call of `tool` at `grade` runs without asking a person: below G2 it does; at
+    /// any grade it does when a person set the tool to Auto, read as the call is about to run;
     /// at G2 it does on the playbook's pre-authorization, or else on a standing approval a
-    /// person gave the run; at G3 it never does.
-    fn clearance(&mut self, tool: &str, grade: Grade) -> Clearance {
+    /// person gave the run; at G3 nothing else lets it.
+    async fn clearance(&mut self, tool: &str, grade: Grade) -> Result<Clearance, Halt> {
         if !grade.needs_approval() {
-            return Clearance::Runs(None);
+            return Ok(Clearance::Runs(None));
         }
+        if self.shared.store.auto_tools().await?.contains(tool) {
+            return Ok(Clearance::Runs(Some(CallGrant::Auto)));
+        }
+        Ok(self.unasked(tool, grade))
+    }
+
+    /// Whether a call of `tool` at `grade`, G2 or above and not on Auto, runs on a playbook's
+    /// pre-authorization or a standing approval.
+    fn unasked(&mut self, tool: &str, grade: Grade) -> Clearance {
         if self.role.preauthorized.runs_unasked(tool, grade) {
             let playbook = self.role.playbook().unwrap_or_default().to_owned();
             return Clearance::Runs(Some(CallGrant::Playbook { playbook }));

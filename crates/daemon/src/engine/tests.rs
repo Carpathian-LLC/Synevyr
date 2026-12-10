@@ -21,6 +21,7 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
         error: None,
         started_at: 0,
         finished_at: None,
+        started_by: None,
     };
     let steps = statuses
         .iter()
@@ -37,6 +38,7 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
             finished_at: None,
             calls: Vec::new(),
             playbook: None,
+            goal_check: None,
         })
         .collect();
     RunInfo { summary, input: "in".into(), steps }

@@ -11,6 +11,11 @@ covers:
   - run.approve
   - run.cancel
   - run.steer
+  - hook.list
+  - hook.save
+  - hook.remove
+  - hook.watch
+  - hook.notified
 ---
 
 # Workflows
@@ -58,9 +63,11 @@ Leave the input blank and nothing starts: **The run needs an input for the first
 
 By default each model step answers once: the model reads its goal and the input, writes, and the run moves on. To let a step keep going until the goal is met, set **Turns per step** before you select **Start Run**. A turn is one reply from the model, so a limit of 10 lets a step search, read, and write over up to ten replies. That sends `max_turns` with `workflow.run`. Leave it blank and each step answers once, as before.
 
-With a turn limit, each model step is offered one more tool, `run_goal_met`. The model calls it with a short summary once it judges the goal met, and the step ends there. A reply that calls no tool goes back to the model with a reminder to keep going. Each tool call still asks you first when its grade says so.
+With a turn limit, each model step is offered one more tool, `run_goal_met`. The model calls it with a short summary once it judges the goal met. A reply that calls no tool goes back to the model with a reminder to keep going. Each tool call still asks you first when its grade says so.
 
-In place of that call's card, the step shows a box headed **The model reports the goal met** with the model's summary under it, hidden characters marked. That's the model's own report, not a check. Synevyr records it and moves on, and the report never lets the run do more than it could before. Read the step's output before you rely on it.
+Before the step ends, a second model checks the claim. It gets no tools and none of the step's conversation, only the goal, the input, what the model wrote and its summary, and it answers met or not met with a reason. When it says met, the step ends. When it says not met and turns are left, its reason goes back to the model, which keeps working and can report again. When it says not met on the last turn, the step fails with **The model reported the goal met on its last turn, but a second model's check found it not met:** and the reason. When the check can't be made, because the request failed or the answer couldn't be read, the step ends on the model's own report and is never counted as met.
+
+In place of that call's card, the step shows a box headed **The model reports the goal met** with the model's summary under it, hidden characters marked. Under it, **A second model's check** reads **Met**, **Not met** or **Couldn't check**, with its reason under the verdict, hidden characters marked. Met and not met are that second model's reading, not proof. Couldn't check says nothing checked the goal. Neither the report nor the check lets the run do more than it could before. Read the step's output before you rely on it.
 
 If the model uses up its turns without reporting the goal met, the step fails with **The model didn't report the goal met in 10 turns, so the step stopped. Raise the turn limit, or split the goal into smaller steps.** and the run stops there. A model that can't call tools can't report a goal met either, so a run with a turn limit on one fails at that step and says to pick a model that can, or to run without a turn limit.
 
@@ -92,7 +99,7 @@ A step that works over several turns may call the same tool many times, such as 
 
 Some calls still ask:
 
-- A tool at G3 asks every time, so its card has no **Approve and Let It Run**. An integration's tools start at G3. Raise a tool to G3 while the run goes, and its calls ask again from the model's next turn.
+- A tool at G3 asks every time unless you put it on Auto, and its card has no **Approve and Let It Run**. An integration's tools start at G3. Raise a tool to G3 while the run goes, and its calls ask again from the model's next turn.
 - A call of another tool asks the first time, as any call would.
 - After 16 calls of the tool, the next one asks again. Approve it the same way for 16 more.
 - An approval step always asks.
@@ -118,7 +125,20 @@ Select **Stop Run** on a run that's working or waiting. It's at the top of the r
 
 If the stop doesn't go through, **Couldn't stop the run.** shows with the reason in a notice of its own, so a **Couldn't reload the run.** notice above it stays in view too. On **Runs** and **Home** the notice names the run, such as **Couldn't stop run 7.**, and each run that couldn't stop keeps a notice of its own, so a second failure never hides the first. Select **Stop Run** again to try once more. From the keyboard, focus stays on **Stop Run** after a failure, so Enter tries again. The notice goes away when you do, or once the run finishes, such as when it ended on its own just as you selected **Stop Run**. While the run still goes, it stays through a reload.
 
-## 7. Delete a workflow
+## 7. Follow a run with a hook
+
+A hook is what a workflow's run sets off when it finishes, fails or waits on you. It either notifies you or starts another workflow on the run's final output. Say a Draft workflow writes a reply and a Review workflow checks it: a hook on Draft that starts Review when a run finishes saves you starting Review by hand.
+
+1. Open a saved workflow and select the **Hooks** tab beside **Steps**. A workflow you haven't saved yet has no tabs. The card lists each hook in words, such as **When a run finishes, notify you** or **When a run fails, start Review**, and reads **No hooks yet.** when there's none. That list comes from `hook.list`.
+2. Select **Add a Hook**. Under **When a run**, pick **Finishes**, **Fails** or **Waits on you**. Under **Then**, pick **Notify me** or **Start a workflow**.
+3. With **Start a workflow**, pick it under **Workflow to start**. The hint under it says what holds: the new run starts on this run's final output, its G2 and G3 calls still wait for you unless a playbook pre-authorizes them, since no standing approval carries over, and a chain of runs started by hooks stops after 4. Leave the workflow unpicked and the save stops, with the reason in red under **Workflow to start**.
+4. Select **Save Hook**. That calls `hook.save`, and the hook shows in the list. **Edit** opens it to change, and **Remove** deletes it through `hook.remove`. Deleting either workflow a hook names deletes the hook too.
+
+A run a hook started says so at the top of its page, such as **Run 12, started by hook 3 after run 11**, so you can follow a chain back to the run that set it off.
+
+A notify hook shows a system notification titled Synevyr, such as **Draft run 11 finished.** The desktop app follows `hook.watch` and shows each `hook.notified` notice as it comes, so a notification needs the Synevyr app open, in its window or in the menu bar or tray. With the app quit, no one sees it, and it isn't shown later.
+
+## 8. Delete a workflow
 
 Open the workflow and select **Delete**, then **Delete Workflow**. That calls `workflow.remove`. Its past runs stay in **Runs**. **Cancel** takes the place where **Delete** was, at the right edge of the card, with **Delete Workflow** to its left, so a second click where you first clicked cancels instead of deleting, while a double click on **Delete** leaves both open. A double click on **Delete Workflow** deletes it once: the second click does nothing, whether it lands while the delete goes through or on **Workflows** once that page has opened. From the keyboard, focus moves to **Cancel** when **Delete Workflow** appears, and back to **Delete** if you cancel, as it does on every page with a **Delete** card.
 
@@ -128,4 +148,4 @@ Open the workflow and select **Delete**, then **Delete Workflow**. That calls `w
 
 ## Keywords
 
-workflows, workflow, steps, model step, Who does it, step playbook, playbook, role, approval, approve, reject, approval after quitting, quit, run, runs, run history, stop a run, cancel, controller, agents, human in the loop, tool call, tool call card, decline a tool call, save error, field turns red, needs a name, name already saved, rename a workflow, hidden character, hidden characters in step output, hidden characters in the run input, Input card, run input, U+202E, Windows line endings, couldn't reload the run, couldn't load the run, couldn't stop the run, stop notice clears when the run finishes, reload retry, reloads never stack, live update wins over a slow reload, Synevyr restarts, Cancel in place, double click, double click on Approve, Remove step, Waiting for the model to write, description one line, couldn't be found, model not connected, waiting step output, step playbook on the run page, tool call waiting after quitting, same model after a restart, provider removed while waiting, Move up, Move down, reorder steps, keyboard focus, Cancel focus, Delete Workflow, double click on Delete Workflow, double click on Delete, Approvals count, stop a waiting run, Goal, step goal, what this step should achieve, Add a Model Step, Add an Approval, approval checkpoint, Stop Run on Runs, Stop Run on Home, couldn't stop run, focus after Stop Run, workflow.save, workflow.run, run.watch, run.approve, run.steer, goal met, run_goal_met, turns per step, turn limit, max_turns, keep working until the goal is met, didn't report the goal met, approve and let it run, standing approval, run on its own, ran on your standing approval, send an instruction, steer a run, instruction while it runs, stop a running tool, Send an Instruction, Take Back, taken back, the model read your instruction, couldn't send the instruction, The model reports the goal met, goal summary, Ran without asking, approval name, name an approval
+workflows, workflow, steps, model step, Who does it, step playbook, playbook, role, approval, approve, reject, approval after quitting, quit, run, runs, run history, stop a run, cancel, controller, agents, human in the loop, tool call, tool call card, decline a tool call, save error, field turns red, needs a name, name already saved, rename a workflow, hidden character, hidden characters in step output, hidden characters in the run input, Input card, run input, U+202E, Windows line endings, couldn't reload the run, couldn't load the run, couldn't stop the run, stop notice clears when the run finishes, reload retry, reloads never stack, live update wins over a slow reload, Synevyr restarts, Cancel in place, double click, double click on Approve, Remove step, Waiting for the model to write, description one line, couldn't be found, model not connected, waiting step output, step playbook on the run page, tool call waiting after quitting, same model after a restart, provider removed while waiting, Move up, Move down, reorder steps, keyboard focus, Cancel focus, Delete Workflow, double click on Delete Workflow, double click on Delete, Approvals count, stop a waiting run, Goal, step goal, what this step should achieve, Add a Model Step, Add an Approval, approval checkpoint, Stop Run on Runs, Stop Run on Home, couldn't stop run, focus after Stop Run, workflow.save, workflow.run, run.watch, run.approve, run.steer, goal met, run_goal_met, turns per step, turn limit, max_turns, keep working until the goal is met, didn't report the goal met, approve and let it run, standing approval, run on its own, ran on your standing approval, send an instruction, steer a run, instruction while it runs, stop a running tool, Send an Instruction, Take Back, taken back, the model read your instruction, couldn't send the instruction, The model reports the goal met, goal summary, Ran without asking, approval name, name an approval, goal check, second model's check, Met, Not met, Couldn't check, not proof, hooks, hook, Hooks tab, Add a Hook, Save Hook, when a run finishes, when a run fails, waits on you, notify me, start a workflow, chain of runs, depth limit, started by hook, system notification, app must be open, hook.list, hook.save, hook.remove, hook.watch, hook.notified

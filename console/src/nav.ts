@@ -9,11 +9,13 @@ export type Section =
   | "agents"
   | "connections"
   | "integrations"
+  | "access"
   | "settings"
   | "playbooks"
   | "toolkit"
   | "skills"
-  | "memories";
+  | "memories"
+  | "workspaces";
 
 export type Route =
   | { to: Exclude<Section, "chat" | "workflows" | "runs"> }
@@ -24,7 +26,8 @@ export type Route =
   | { to: "run"; id: number }
   | { to: "playbook"; name: string | null }
   | { to: "skill"; name: string | null }
-  | { to: "integration"; name: string | null };
+  | { to: "integration"; name: string | null }
+  | { to: "level"; id: string };
 
 export function sectionOf(route: Route): Section {
   if (route.to === "workflow") return "workflows";
@@ -32,6 +35,7 @@ export function sectionOf(route: Route): Section {
   if (route.to === "playbook") return "playbooks";
   if (route.to === "skill") return "skills";
   if (route.to === "integration") return "integrations";
+  if (route.to === "level") return "access";
   return route.to;
 }
 

@@ -42,7 +42,7 @@ export function Skills() {
               />
             }
           >
-            <CategorySections items={list()}>
+            <CategorySections items={list()} filter="skills">
               {(skill) => (
                 <Card
                   icon="skills"

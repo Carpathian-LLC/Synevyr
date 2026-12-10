@@ -1,12 +1,15 @@
-//! The starters that map and assess networks: Reconnaissance and Network Assessment.
+//! The starters that map and assess networks: Reconnaissance and Network Assessment, which
+//! `MERGE_MIGRATION` files under Defense and Security Testing.
 
 /// Passive recon and Surface mapper under Reconnaissance, and Scan planner, Network assessor and
 /// Vulnerability researcher under Network Assessment, with the skills they include, among them
 /// Scope check and Severity rating, which later starters include too. Passive recon and
 /// Vulnerability researcher read only public sources, so their fetches run without asking each
 /// time. Each playbook keeps to targets the person owns or has written permission to test.
-pub(in crate::state) const MIGRATION: &str = seeding!(
-    "
+/// Listed into the tables `listing_tables!` makes.
+macro_rules! listing {
+    () => {
+        "
     INSERT INTO new_playbooks VALUES
     ('Passive recon', 'Reconnaissance',
      'Maps an authorized target from public sources without probing it.',
@@ -175,4 +178,9 @@ pub(in crate::state) const MIGRATION: &str = seeding!(
     ('Vulnerability researcher', 0, 'Advisory matching'),
     ('Vulnerability researcher', 1, 'Source checking');
 "
-);
+    };
+}
+pub(in crate::state) use listing;
+
+/// The migration that seeds what `listing!` lists.
+pub(in crate::state) const MIGRATION: &str = seeding!(listing!());

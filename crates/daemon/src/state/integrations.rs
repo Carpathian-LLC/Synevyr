@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
 
+use super::auto::forget_tool;
 use super::columns::key;
 use super::{Removal, StateError, Store};
 use crate::tools::Builtin;
@@ -188,7 +189,7 @@ impl Store {
                 tools.iter().map(|tool| format!("{name}.{}", tool.name)).collect();
             for old in own_tools(&transaction, &name)? {
                 if !offered.contains(&old) {
-                    transaction.execute("DELETE FROM tool_grades WHERE tool = ?1", [&old])?;
+                    forget_tool(&transaction, &old)?;
                 }
             }
             transaction.execute("DELETE FROM integration_tools WHERE integration = ?1", [&name])?;
@@ -285,11 +286,11 @@ pub(super) fn unheld(
     Ok(None)
 }
 
-/// Deletes the integration `name`, its tools and their grades. Returns `false` when there's
-/// none.
+/// Deletes the integration `name`, its tools, their grades and Auto. Returns `false` when
+/// there's none.
 fn delete_integration(transaction: &Transaction<'_>, name: &str) -> Result<bool, rusqlite::Error> {
     for tool in own_tools(transaction, name)? {
-        transaction.execute("DELETE FROM tool_grades WHERE tool = ?1", [&tool])?;
+        forget_tool(transaction, &tool)?;
     }
     Ok(transaction.execute("DELETE FROM integrations WHERE name = ?1", [name])? > 0)
 }

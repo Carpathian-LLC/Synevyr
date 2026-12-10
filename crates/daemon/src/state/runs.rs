@@ -207,7 +207,8 @@ impl Store {
             let mut steps: Vec<RunStepInfo> = connection
                 .prepare(
                     "SELECT name, kind, requested_model, status, provider, model, output, error,
-                     started_at, finished_at, playbook FROM run_steps WHERE run = ?1
+                     started_at, finished_at, playbook, goal_verdict, goal_reason
+                     FROM run_steps WHERE run = ?1
                      ORDER BY position",
                 )?
                 .query_map([key(id)], step_of)?
@@ -321,7 +322,7 @@ fn finish(
 }
 
 /// Records a run of `workflow` with every step pending, and returns its summary.
-fn insert_run(
+pub(super) fn insert_run(
     connection: &Connection,
     workflow: &WorkflowInfo,
     controller: &str,

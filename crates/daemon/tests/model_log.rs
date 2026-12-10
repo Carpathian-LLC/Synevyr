@@ -34,6 +34,7 @@ fn hello() -> CompleteParams {
         model: None,
         messages: vec![ChatMessage { role: Role::User, content: "hello".into(), echo: None }],
         playbook: None,
+        conversation: None,
     }
 }
 

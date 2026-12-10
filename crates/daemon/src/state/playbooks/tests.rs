@@ -13,7 +13,7 @@ impl Store {
         replaces: Option<&str>,
     ) -> Result<PlaybookInfo, StateError> {
         match self.save_playbook_over(spec, replaces.map(str::to_owned), Vec::new()).await? {
-            PlaybookSave::Saved(info) => Ok(info),
+            PlaybookSave::Saved(info) => Ok(*info),
             refused @ (PlaybookSave::NameTaken
             | PlaybookSave::NoSkill(_)
             | PlaybookSave::NoTool(_)) => {

@@ -5,12 +5,12 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{Grade, RunInfo};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 use super::math;
 use super::web_fetch::{self, FetchRequest, MAX_TEXT_CHARS, WebClient};
@@ -134,8 +134,10 @@ impl Builtin {
                  status and output. Give `step` for one step's alone; steps count from 0."
             }
             Self::TimeNow => {
-                "The current date and time in UTC, as RFC 3339 text and as seconds since the \
-                 Unix epoch. Takes no arguments."
+                "The current date and time: `utc` as RFC 3339 text, `unix_seconds` since the \
+                 Unix epoch, `local` as RFC 3339 text in the computer's time zone, and `zone`, \
+                 that zone's IANA name such as Europe/Kyiv, or null when it has none. Takes no \
+                 arguments."
             }
             Self::WebFetch => {
                 "Fetches a web page over http or https and returns its readable text, with its \
@@ -210,12 +212,20 @@ pub(super) fn arguments_of<T: DeserializeOwned>(
         .map_err(|e| format!("The arguments don't fit {}'s schema: {e}.", tool.model_name()))
 }
 
-/// `time.now`.
+/// `time.now`: one instant as UTC, as Unix seconds, and as the clock time in the zone the
+/// computer is set to, with that zone's IANA name, or null when the system's zone has none.
 pub(super) fn time_now(arguments: &Value) -> Result<String, String> {
     let NoArguments {} = arguments_of(Builtin::TimeNow, arguments)?;
-    let now = OffsetDateTime::now_utc();
-    let utc = now.format(&Rfc3339).map_err(|e| e.to_string())?;
-    Ok(json!({ "utc": utc, "unix_seconds": now.unix_timestamp() }).to_string())
+    let now = Timestamp::now();
+    let zone = TimeZone::system();
+    let local = now.display_with_offset(zone.to_offset(now)).to_string();
+    let answer = json!({
+        "utc": now.to_string(),
+        "unix_seconds": now.as_second(),
+        "local": local,
+        "zone": zone.iana_name(),
+    });
+    Ok(answer.to_string())
 }
 
 /// `math.calculate`.

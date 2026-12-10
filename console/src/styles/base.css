@@ -506,6 +506,35 @@ a {
   color: var(--text-faint);
 }
 
+.chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.chips .tab {
+  flex: none;
+  white-space: nowrap;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-pill);
+}
+
+.chips .tab:hover {
+  border-color: var(--border-strong);
+}
+
+.chips .tab[aria-selected="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.chips .tab[aria-selected="true"] .tab-count {
+  color: var(--on-primary);
+}
+
 .button {
   all: unset;
   cursor: pointer;
@@ -729,6 +758,61 @@ a {
   visibility: hidden;
 }
 
+.confirm-question {
+  margin: 0;
+}
+
+.page-lead .button {
+  vertical-align: middle;
+  margin-left: var(--space-1);
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--scrim);
+}
+
+.dialog {
+  width: min(100%, var(--dialog-width));
+  max-height: 100%;
+  overflow: auto;
+  background: var(--ground);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.dialog-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  margin: 0;
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dialog-body p {
+  margin: 0;
+}
+
 .notice {
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
@@ -794,6 +878,15 @@ a {
 .facts dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.facts .facts-text {
+  white-space: pre-wrap;
+}
+
+.access-lock {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .steps {
@@ -868,6 +961,20 @@ a {
 .goal-summary {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.compare,
+.compare-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.compare-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
 }
 
 .decision {

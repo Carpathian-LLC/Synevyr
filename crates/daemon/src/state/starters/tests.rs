@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use synevyr_protocol::methods::{Grade, PlaybookInfo, SkillInfo};
 
-use super::{CATEGORY_MIGRATION, general, recon, review, web};
+use super::{CATEGORY_MIGRATION, FLAG_MIGRATION, MERGE_MIGRATION, general, recon, review, web};
 use crate::state::{MIGRATIONS, Store};
 use crate::tools::Builtin;
 
@@ -15,27 +16,17 @@ const STARTER_SKILLS: usize = 32;
 const MIN_PLAYBOOKS_PER_CATEGORY: usize = 2;
 
 /// Every category a starter is filed under.
-const CATEGORIES: [&str; 10] = [
-    "Research",
-    "Writing",
-    "Data",
-    "Reconnaissance",
-    "Web Application Testing",
-    "API Testing",
-    "Network Assessment",
-    "Configuration Review",
-    "Reporting",
-    "Defense",
-];
+const CATEGORIES: [&str; 5] = ["Research", "Writing", "Data", "Defense", "Security Testing"];
 
-/// The categories whose playbooks assess systems, so each states the authorized scope.
-const ASSESSMENT: [&str; 6] = [
-    "Reconnaissance",
-    "Web Application Testing",
-    "API Testing",
-    "Network Assessment",
-    "Configuration Review",
-    "Reporting",
+/// Each category `MERGE_MIGRATION` folds into another, spelled as a person might have saved it,
+/// with the category it files that playbook or skill under.
+const MERGED: [(&str, &str); 6] = [
+    ("Reporting", "Writing"),
+    ("configuration review", "Defense"),
+    ("RECONNAISSANCE", "Defense"),
+    ("Network Assessment", "Security Testing"),
+    ("Web Application Testing", "Security Testing"),
+    ("api testing", "Security Testing"),
 ];
 
 /// The starters that only read public sources, so a fetch can run without asking each time.
@@ -55,9 +46,15 @@ async fn starters() -> (Vec<PlaybookInfo>, Vec<SkillInfo>) {
 /// A store at the schema from before categories, changed by `change`, then opened, so every
 /// migration from the category one on runs over what `change` left.
 fn opened_after(change: &str) -> (tempfile::TempDir, Store) {
+    opened_before(CATEGORY_MIGRATION, change)
+}
+
+/// A store at the schema from before `migration`, changed by `change`, then opened, so every
+/// migration from `migration` on runs over what `change` left.
+fn opened_before(migration: &str, change: &str) -> (tempfile::TempDir, Store) {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("state.sqlite3");
-    let before = MIGRATIONS.iter().position(|sql| *sql == CATEGORY_MIGRATION).unwrap();
+    let before = MIGRATIONS.iter().position(|sql| *sql == migration).unwrap();
     let old = rusqlite::Connection::open(&path).unwrap();
     old.pragma_update(None, "foreign_keys", true).unwrap();
     for sql in &MIGRATIONS[..before] {
@@ -125,12 +122,26 @@ async fn only_the_public_source_readers_preauthorize_and_only_a_fetch_below_g3()
     assert_eq!(preauthorizing, BTreeSet::from(PREAUTHORIZED));
 }
 
+/// The starters that assess systems, which the recon, web and review migrations seed, so each
+/// states the authorized scope.
+fn assessing() -> Vec<String> {
+    let mut names = Vec::new();
+    for migration in [recon::MIGRATION, web::MIGRATION, review::MIGRATION] {
+        let connection = listed(migration);
+        let mut statement = connection.prepare("SELECT name FROM new_playbooks").unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        names.extend(rows.collect::<Result<Vec<String>, _>>().unwrap());
+    }
+    names
+}
+
 #[tokio::test]
 async fn every_security_starter_states_the_scope_it_works_in() {
+    let assessing = assessing();
     let (playbooks, _) = starters().await;
     for info in &playbooks {
         let spec = &info.playbook;
-        let boundary = if ASSESSMENT.contains(&spec.category.as_str()) {
+        let boundary = if assessing.contains(&spec.name) {
             "written permission to test"
         } else if spec.category == "Defense" {
             "own or defend"
@@ -217,7 +228,7 @@ async fn migration_keeps_a_persons_own_playbook_and_skill_holding_a_starters_nam
     assert_eq!((scope.skill.text.as_str(), scope.skill.category.as_str()), ("My own check.", ""));
     let mapper = store.playbook("Surface mapper").await.unwrap().unwrap().playbook;
     assert!(!mapper.skills.contains(&"Scope check".to_owned()), "{mapper:?}");
-    assert!(!mapper.skills.is_empty());
+    assert_ne!(mapper.skills.len(), 0, "{mapper:?}");
 }
 
 /// A first starter skill a person deleted stays deleted, and the starters that would have
@@ -232,4 +243,101 @@ async fn migration_seeds_a_starter_without_a_first_starter_skill_a_person_delete
     assert!(skills.iter().all(|info| info.skill.name != "Source checking"));
     let checker = store.playbook("Fact checker").await.unwrap().unwrap().playbook;
     assert_eq!(checker.skills, ["Claim breakdown"]);
+}
+
+/// The names in `table` whose starter flag is off, sorted.
+fn unflagged(store: &Store, table: &str) -> Vec<String> {
+    let connection = store.connection.lock().unwrap();
+    let sql = format!("SELECT name FROM {table} WHERE starter = 0 ORDER BY name");
+    let mut statement = connection.prepare(&sql).unwrap();
+    statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+#[tokio::test]
+async fn a_new_store_flags_every_playbook_and_skill_as_a_starter() {
+    let store = Store::in_memory().unwrap();
+    assert_eq!(unflagged(&store, "playbooks"), Vec::<String>::new());
+    assert_eq!(unflagged(&store, "skills"), Vec::<String>::new());
+}
+
+/// A person's own playbook or skill holding a starter's name or category, and a starter a
+/// person filed elsewhere, are theirs, so the flag stays off on each.
+#[tokio::test]
+async fn flag_migration_leaves_a_persons_own_playbooks_and_skills_unflagged() {
+    let (_folder, store) = opened_before(
+        FLAG_MIGRATION,
+        "DELETE FROM playbooks WHERE name = 'Writer';
+         INSERT INTO playbooks (name, category, description, instructions, model, updated_at)
+         VALUES ('Writer', '', '', 'My own.', NULL, 1),
+                ('Notes', 'Research', '', 'Take notes.', NULL, 1);
+         UPDATE playbooks SET category = 'Mine' WHERE name = 'Summarizer';
+         INSERT INTO skills (name, category, description, text, updated_at)
+         VALUES ('My check', 'Research', '', 'Check.', 1);",
+    );
+    assert_eq!(unflagged(&store, "playbooks"), ["Notes", "Summarizer", "Writer"]);
+    assert_eq!(unflagged(&store, "skills"), ["My check"]);
+}
+
+/// A playbook and a skill named `Mine <n>` under each old category `MERGED` lists, and two
+/// under categories the migration leaves alone.
+fn saved_under_old_categories() -> String {
+    let kept = [("Kept 0", "Gardening"), ("Kept 1", "Reporting tools")];
+    let mine = MERGED.iter().enumerate().map(|(n, (old, _))| (format!("Mine {n}"), *old));
+    let mut sql = String::new();
+    for (name, category) in mine.chain(kept.map(|(name, category)| (name.to_owned(), category))) {
+        write!(
+            sql,
+            "INSERT INTO playbooks (name, category, description, instructions, model, updated_at)
+             VALUES ('{name}', '{category}', '', 'Mine.', NULL, 1);
+             INSERT INTO skills (name, category, description, text, updated_at)
+             VALUES ('{name}', '{category}', '', 'Mine.', 1);"
+        )
+        .unwrap();
+    }
+    sql
+}
+
+/// The category of the playbook and of the skill named `name`.
+async fn categories_of(store: &Store, name: &str) -> (String, String) {
+    let playbook = store.playbook(name).await.unwrap().unwrap().playbook;
+    let skills = store.skills().await.unwrap();
+    let skill = skills.into_iter().find(|info| info.skill.name == name).unwrap();
+    (playbook.category, skill.skill.category)
+}
+
+#[tokio::test]
+async fn merge_migration_files_a_persons_own_from_each_old_category_under_its_new_one() {
+    let (_folder, store) = opened_before(MERGE_MIGRATION, &saved_under_old_categories());
+    for (n, (old, new)) in MERGED.iter().enumerate() {
+        let (playbook, skill) = categories_of(&store, &format!("Mine {n}")).await;
+        assert_eq!((playbook.as_str(), skill.as_str()), (*new, *new), "{old}");
+    }
+}
+
+#[tokio::test]
+async fn merge_migration_leaves_a_category_it_does_not_fold_as_it_was() {
+    let (_folder, store) = opened_before(MERGE_MIGRATION, &saved_under_old_categories());
+    for (name, category) in [("Kept 0", "Gardening"), ("Kept 1", "Reporting tools")] {
+        let (playbook, skill) = categories_of(&store, name).await;
+        assert_eq!((playbook.as_str(), skill.as_str()), (category, category), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn merge_migration_files_the_starters_seeded_under_old_categories_and_keeps_their_flag() {
+    let (_folder, store) = opened_before(MERGE_MIGRATION, "");
+    let filed = [
+        ("Passive recon", "Defense"),
+        ("Cloud config reviewer", "Defense"),
+        ("Scan planner", "Security Testing"),
+        ("Web app tester", "Security Testing"),
+        ("API tester", "Security Testing"),
+        ("Report writer", "Writing"),
+    ];
+    for (name, category) in filed {
+        let playbook = store.playbook(name).await.unwrap().unwrap().playbook;
+        assert_eq!(playbook.category, category, "{name}");
+    }
+    assert_eq!(unflagged(&store, "playbooks"), Vec::<String>::new());
+    assert_eq!(unflagged(&store, "skills"), Vec::<String>::new());
 }

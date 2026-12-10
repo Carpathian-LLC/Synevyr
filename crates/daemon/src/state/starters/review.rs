@@ -1,12 +1,14 @@
-//! The starters that review settings and report results: Configuration Review and Reporting.
+//! The starters that review settings and report results: Configuration Review and Reporting,
+//! which `MERGE_MIGRATION` files under Defense and Writing.
 
 /// Cloud config reviewer, Server hardening reviewer and Infrastructure code reviewer under
 /// Configuration Review, and Report writer, Executive summary writer and Remediation planner
 /// under Reporting, with the skills they include. None reaches a target: they work from what the
 /// person pastes or a workflow run's output. Each keeps to systems the person owns or has
-/// written permission to test.
-pub(in crate::state) const MIGRATION: &str = seeding!(
-    "
+/// written permission to test. Listed into the tables `listing_tables!` makes.
+macro_rules! listing {
+    () => {
+        "
     INSERT INTO new_playbooks VALUES
     ('Cloud config reviewer', 'Configuration Review',
      'Reviews cloud account settings and access policies for gaps.',
@@ -144,4 +146,9 @@ pub(in crate::state) const MIGRATION: &str = seeding!(
     ('Remediation planner', 0, 'Remediation plan'),
     ('Remediation planner', 1, 'Severity rating');
 "
-);
+    };
+}
+pub(in crate::state) use listing;
+
+/// The migration that seeds what `listing!` lists.
+pub(in crate::state) const MIGRATION: &str = seeding!(listing!());

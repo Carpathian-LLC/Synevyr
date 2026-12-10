@@ -48,6 +48,7 @@ fn ask(playbook: Option<&str>) -> CompleteParams {
             echo: None,
         }],
         playbook: playbook.map(str::to_owned),
+        conversation: None,
     }
 }
 

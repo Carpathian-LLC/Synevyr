@@ -1,6 +1,8 @@
 //! Fixtures every Synevyr test shares, so no test file grows its own copy.
 //!
 //! - [`TestDaemon`]: a daemon in this process on a temp home, with keys kept in memory.
+//!   [`fetched_python`] is the Python runtime `cargo xtask python` fetched, which every test
+//!   daemon runs code on.
 //! - [`FakeProvider`]: an HTTP server that streams any supported wire format the way its
 //!   provider does, records what it was sent, and can hold a reply or a model listing open to
 //!   test cancellation. [`FakeProvider::hung_up`] fails the test when no client hangs up on it
@@ -13,6 +15,11 @@
 //!   format, through another preset, name or key.
 //! - [`FakeSite`]: a website with the pages a test gives it, for testing a web fetch without
 //!   the network.
+//! - [`FakeCarpathian`]: Carpathian's authorization server and Synevyr API, checking what the
+//!   daemon sends as the contract says Carpathian does. [`FakeCarpathian::approve`] and
+//!   [`FakeCarpathian::decline`] play the browser, [`TestDaemon::start_with_carpathian`]
+//!   starts a daemon that signs in at it, and [`CarpathianSettings`] takes it offline or
+//!   changes its discovery document and token lifetime.
 //! - [`ScriptedPeer`] and the fake stdio server: MCP servers over stdin and stdout, scripted
 //!   message by message or run as a copy of the test binary.
 //! - [`FakeMcpHttp`]: an MCP server over HTTP, in the modern or the older era. It can hold a
@@ -37,6 +44,7 @@
 
 mod connected;
 mod daemon;
+mod fake_carpathian;
 mod fake_mcp;
 mod fake_mcp_http;
 mod fake_provider;
@@ -46,8 +54,9 @@ mod os_text;
 mod outcome;
 mod wait;
 
-pub use connected::{connected_daemon, connected_daemon_through};
+pub use connected::{carpathian_daemon, connected_daemon, connected_daemon_through};
 pub use daemon::{TestDaemon, fetched_python};
+pub use fake_carpathian::{CarpathianSettings, CarpathianVisit, FakeCarpathian};
 pub use fake_mcp::{
     CRASH_CODE, CRASH_LINE, EXTRA_TOOLS, FakeServerCommand, LISTING_FAILS, ScriptedPeer,
     fake_server_command, serve_fake_mcp_if_asked,

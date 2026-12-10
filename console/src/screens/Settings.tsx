@@ -3,6 +3,7 @@ import { Show, createResource, createSignal } from "solid-js";
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card, CardList, RowList, SettingRow } from "../components/Card";
+import { CarpathianAccount } from "../components/CarpathianAccount";
 import { SwitchInput } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
@@ -114,6 +115,7 @@ export function Settings() {
       <CardList>
         <DesktopApp />
         <Logs />
+        <CarpathianAccount />
         <Show when={api.loaded(status)}>
           {(found) => (
             <Card

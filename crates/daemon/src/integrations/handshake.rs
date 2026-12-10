@@ -232,19 +232,16 @@ async fn send_initialize(link: &Link, label: &str, version: &str) -> Result<Answ
 }
 
 /// Goes on at the version the server answered `initialize` with, which may differ from the
-/// one asked for, and confirms with `notifications/initialized`. A version Synevyr doesn't
-/// speak ends the handshake instead, as MCP asks of a client, and so does [`LATEST`], whose
-/// era has no `initialize` to answer.
+/// one asked for, and confirms with `notifications/initialized`. Any version Synevyr speaks
+/// will do, [`LATEST`] too: the server chose to answer the handshake, so the session keeps it.
+/// A version Synevyr doesn't speak ends the handshake instead, as MCP asks of a client.
 async fn agree(link: &Link, label: &str, result: &Value) -> Result<(Era, ServerInfo), McpError> {
     let agreed = result
         .get("protocolVersion")
         .and_then(Value::as_str)
         .ok_or_else(|| McpError::malformed(label, "an initialize result without a version"))?;
-    let Some(agreed) = LEGACY.iter().find(|known| **known == agreed) else {
-        if agreed == LATEST {
-            let reason = format!("an initialize answer at MCP {LATEST}, which has no initialize");
-            return Err(McpError::malformed(label, reason));
-        }
+    let mut spoken = LEGACY.iter().chain(std::iter::once(&LATEST));
+    let Some(agreed) = spoken.find(|known| **known == agreed) else {
         let offered = vec![agreed.to_owned()];
         return Err(McpError::UnsupportedVersion { server: label.to_owned(), offered });
     };

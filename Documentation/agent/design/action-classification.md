@@ -27,9 +27,9 @@ This reframing matters because it makes the system's job concrete. Instead of as
 
 **G1, reversible and local.** Writes inside the agent's own workspace, creating a branch, drafting a file. Executes freely, logged and undoable. Synevyr's `memory.suggest` is one: it saves a draft memory that waits for a person, who keeps it or discards it in one step, and no model reads it until it's kept. `workspace.write` and `code.run` are G1 too, each with a floor of G1. Both touch only the answer's workspace, a folder under the home that the person can see, delete from or clear in the app, and `code.run` runs in a WebAssembly sandbox with no network and no other folder. The workspace keeps no earlier version of a file, so a write over an existing file can't be undone, only deleted. They stay at G1 because nothing they do leaves that folder; a person who wants each call to ask first raises either one to G2.
 
-**G2, externally visible or costly.** Sending a message, opening a PR, calling a paid API above a threshold, writing to shared storage, deploying to staging. Requires approval unless the role pre-authorizes the specific class.
+**G2, externally visible or costly.** Sending a message, opening a PR, calling a paid API above a threshold, writing to shared storage, deploying to staging. Requires approval unless the role pre-authorizes the specific class, or a person put the tool on Auto (3.1).
 
-**G3, irreversible or wide blast radius.** Deleting data, force-pushing, dropping a table, production deploys, rotating credentials, sending to customers, spending above the session budget, modifying the agent's own permissions. Always requires approval. Some subclasses require a second approver.
+**G3, irreversible or wide blast radius.** Deleting data, force-pushing, dropping a table, production deploys, rotating credentials, sending to customers, spending above the session budget, modifying the agent's own permissions. Requires approval every time, unless a person put the tool on Auto (3.1). Some subclasses require a second approver.
 
 ### 1.2 Engineering reversibility downward
 
@@ -130,16 +130,19 @@ Once graded, three outcomes:
 
 **Refuse.** Grade exceeds the role's ceiling. Not escalated to a human, because a ceiling is a boundary rather than a prompt. The agent is told plainly, and the owner sees it in the console. If this happens repeatedly, the role is wrong and should be changed deliberately.
 
+A Carpathian access level is a separate check that comes first. It decides whether a playbook in a gated category runs at all, for the person signed in, and never changes a grade, a ceiling or an approval. Once a gated playbook runs, its tool calls are graded and gated here like any other. `architecture.md`'s "Carpathian accounts and access" has the access gate.
+
 ### 3.1 Headless and unattended operation
 
 Most Synevyr deployments run without a human present, so "ask a human" cannot be the only answer.
 
 - **Pre-authorization.** A role may pre-approve specific action classes with bounds: "deploy to staging, up to 5 times per day, weekdays only." Bounded and specific, never a blanket grade grant.
-- **Standing approval, as built.** A person approving a waiting G2 call in a workflow run or a chat may let the later calls of that one tool in the same run, or the same chat answer, run without asking (`run.approve` or `tool.decide` with `standing`). It's bounded the way a playbook's pre-authorization is: at most 16 calls (`MAX_PREAUTHORIZED_CALLS`) for each approval, one tool, one run or chat answer, and it lapses when that ends or the daemon stops. It never covers G3, so a G3 call asks every time. Each call it lets run records the approved call it ran on, so the record shows which approval let it run. A model's report that its goal is met ends only its own work and never adds to what it may do.
+- **Standing approval, as built.** A person approving a waiting G2 call in a workflow run or a chat may let the later calls of that one tool in the same run, or the same chat answer, run without asking (`run.approve` or `tool.decide` with `standing`). It's bounded the way a playbook's pre-authorization is: at most 16 calls (`MAX_PREAUTHORIZED_CALLS`) for each approval, one tool, one run or chat answer, and it lapses when that ends or the daemon stops. It never covers G3, so a G3 call asks every time unless its tool is on Auto. Each call it lets run records the approved call it ran on, so the record shows which approval let it run. A model's report that its goal is met ends only its own work and never adds to what it may do.
+- **Auto, as built.** A person may put one tool on Auto, in the app's Toolkit or with `synevyr tool auto`, and its calls then run without asking at any grade, G3 included, until the person takes it off (`tool.auto`). It's scoped to one tool and has no count, so it's the widest bypass Synevyr has, and three things keep it a person's choice: only the app and the command line may set it, never an agent's harness or a model (`agent-rbac.md` section 1); the app asks first before it puts a G2 or G3 tool on Auto; and the CLI says what it did. It changes no grade, so each call is still recorded at its grade, with an `auto` grant saying Auto let it run, and Stop still stops it. Unlike the unattended mode below, it asks for no written justification and isn't scoped to one agent.
 - **Queue and wait.** The action holds until an approver responds, with a timeout that defaults to refuse. Long-running unattended work is designed to reach approval points and stop cleanly rather than fail mid-operation.
 - **Explicit unattended mode**, per agent, requiring a written justification that is stored and shown in the roster. It exists because some workloads genuinely need it. It should be visibly uncomfortable to enable, and it is never the default.
 
-There is no global "skip all approvals" switch. Every bypass is scoped to an agent, an action class, and a bound.
+There is no global "skip all approvals" switch. Every bypass is scoped: a pre-authorization or a standing approval to a role or a run, one tool and a bound, and Auto to one tool a person chose.
 
 ---
 

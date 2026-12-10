@@ -63,6 +63,7 @@ export interface Tool {
   description: string;
   grade: Grade;
   floor: Grade;
+  auto?: boolean;
   input_schema: unknown;
   integration?: string;
 }
@@ -95,7 +96,8 @@ export interface NewIntegration {
 export type CallStatus =
   "pending" | "waiting" | "running" | "done" | "failed" | "declined" | "stopped";
 
-export type CallGrant = { kind: "playbook"; playbook: string } | { kind: "standing"; call: string };
+export type CallGrant =
+  { kind: "playbook"; playbook: string } | { kind: "standing"; call: string } | { kind: "auto" };
 
 export interface ToolCall {
   id: string;
@@ -147,9 +149,59 @@ export interface SavePlaybook extends PlaybookSpec {
   replaces?: string;
 }
 
+export interface PlaybookGate {
+  level: string;
+  level_name: string;
+  granted: boolean;
+}
+
 export interface Playbook extends PlaybookSpec {
   updated_at: number;
+  gate?: PlaybookGate;
 }
+
+export interface Account {
+  name: string;
+  email: string;
+}
+
+export interface AccountStatus {
+  signed_in: boolean;
+  account?: Account;
+}
+
+export type LevelStatus = "included" | "not_requested" | "pending" | "approved" | "denied";
+
+export interface Level {
+  id: string;
+  name: string;
+  description: string;
+  rank: number;
+  open: boolean;
+  categories: string[];
+  status: LevelStatus;
+  reason?: string;
+}
+
+export interface Access {
+  signed_in: boolean;
+  stale: boolean;
+  levels: Level[];
+}
+
+export interface Application {
+  level: string;
+  organization: string;
+  role: string;
+  intended_use: string;
+  scope: string;
+  authorized_only: boolean;
+  accepts_policy: boolean;
+}
+
+export const ACCEPTABLE_USE_POLICY = "https://carpathian.ai/legal/aup";
+export const MAX_APPLICATION_NAME_CHARS = 200;
+export const MAX_APPLICATION_TEXT_CHARS = 4000;
 
 export const MAX_PREAUTHORIZED_CALLS = 16;
 
@@ -208,6 +260,7 @@ export interface RunSummary {
   error: string | null;
   started_at: number;
   finished_at: number | null;
+  started_by?: HookStart;
 }
 
 export interface Workflow extends WorkflowSpec {
@@ -228,6 +281,14 @@ export interface RunStep {
   finished_at: number | null;
   calls: ToolCall[];
   playbook?: string;
+  goal_check?: GoalCheck;
+}
+
+export type GoalVerdict = "met" | "not_met" | "unchecked";
+
+export interface GoalCheck {
+  verdict: GoalVerdict;
+  reason: string;
 }
 
 export interface Run extends RunSummary {
@@ -290,6 +351,13 @@ export const quit = () => invoke<null>("quit");
 export const SYNEVYR_PAGE = "https://carpathian.ai/synevyr";
 export const openSynevyrPage = () => invoke<null>("open_synevyr_page");
 export const openLogsFolder = () => invoke<null>("open_logs_folder");
+export const accountStatus = () => invoke<AccountStatus>("account_status");
+export const signIn = (request: string) => invoke<Account>("sign_in", { request });
+export const signOut = () => invoke<null>("sign_out");
+export const access = () => invoke<Access>("access");
+export const applyForLevel = (application: Application) =>
+  invoke<Level>("apply_for_level", { application });
+export const openAcceptableUsePolicy = () => invoke<null>("open_acceptable_use_policy");
 export const catalog = () => invoke<Platform[]>("catalog");
 export const providers = () => invoke<Provider[]>("providers");
 export const models = () => invoke<Models>("models");
@@ -307,6 +375,7 @@ export function addProvider(provider: NewProvider): Promise<Provider> {
 export interface Question {
   model: string;
   playbook: string;
+  conversation: string;
   messages: ChatMessage[];
 }
 
@@ -320,8 +389,8 @@ export function ask(
   onDelta.onmessage = onPiece;
   const onCall = new Channel<ToolCall>();
   onCall.onmessage = onChange;
-  const { model, playbook, messages } = asked;
-  const question = { model, ...(playbook === "" ? {} : { playbook }), messages };
+  const { model, playbook, conversation, messages } = asked;
+  const question = { model, ...(playbook === "" ? {} : { playbook }), conversation, messages };
   return invoke<Answer>("ask", { request, question, onDelta, onCall });
 }
 
@@ -330,8 +399,9 @@ export const cancel = (request: string) => invoke<null>("cancel", { request }).c
 export const tools = () => invoke<Tool[]>("tools");
 export const gradeTool = (tool: string, grade: Grade) =>
   invoke<Tool>("grade_tool", { tool, grade });
-export const decideCall = (call: string, approve: boolean) =>
-  invoke<ToolCall>("decide_call", { call, approve });
+export const autoTool = (tool: string, auto: boolean) => invoke<Tool>("auto_tool", { tool, auto });
+export const decideCall = (call: string, approve: boolean, standing = false) =>
+  invoke<ToolCall>("decide_call", { call, approve, standing });
 
 export const workflows = () => invoke<Workflow[]>("workflows");
 export const saveWorkflow = (spec: SaveWorkflow) => invoke<Workflow>("save_workflow", { spec });
@@ -349,6 +419,44 @@ export const keepMemory = (id: number, text?: string) =>
 export const writeMemory = (playbook: string, text: string) =>
   invoke<Memory>("write_memory", { playbook, text });
 export const removeMemory = (id: number) => invoke<null>("remove_memory", { id });
+
+export interface Workspace {
+  playbook: string | null;
+  folder: string;
+  files: number;
+  bytes: number;
+  more: boolean;
+}
+
+export interface WorkspaceFile {
+  path: string;
+  bytes: number;
+  modified_at: number;
+}
+
+export interface WorkspaceFiles {
+  files: WorkspaceFile[];
+  truncated: boolean;
+}
+
+export interface WorkspaceText {
+  path: string;
+  bytes: number;
+  text: string | null;
+  truncated: boolean;
+}
+
+export const workspaces = () => invoke<Workspace[]>("workspaces");
+export const workspaceFiles = (playbook: string | null) =>
+  invoke<WorkspaceFiles>("workspace_files", { playbook });
+export const readWorkspaceFile = (playbook: string | null, path: string) =>
+  invoke<WorkspaceText>("read_workspace_file", { playbook, path });
+export const deleteWorkspaceFile = (playbook: string | null, path: string) =>
+  invoke<null>("delete_workspace_file", { playbook, path });
+export const clearWorkspace = (playbook: string | null) =>
+  invoke<null>("clear_workspace", { playbook });
+export const openWorkspaceFolder = (playbook: string | null) =>
+  invoke<null>("open_workspace_folder", { playbook });
 export const integrations = () => invoke<Integration[]>("integrations");
 export const removeIntegration = (name: string) => invoke<null>("remove_integration", { name });
 export const pickProgram = () => invoke<string | null>("pick_program");
@@ -398,3 +506,57 @@ export function watchRun(request: string, id: number, onChange: (run: Run) => vo
   channel.onmessage = onChange;
   return invoke<Run>("watch_run", { request, run: id, onChange: channel });
 }
+
+export interface PlaybookText {
+  description: string;
+  instructions: string;
+  skills: string[];
+}
+
+export interface PlaybookChange {
+  description?: string;
+  instructions?: string;
+  skills?: string[];
+}
+
+export interface Suggestion {
+  id: number;
+  playbook: string;
+  run?: number;
+  reason: string;
+  was: PlaybookText;
+  change: PlaybookChange;
+  created_at: number;
+}
+
+export const suggestPlaybook = (request: string, playbook: string, run: number | null) =>
+  invoke<Suggestion>("suggest_playbook", { request, playbook, run });
+export const suggestions = (playbook: string) => invoke<Suggestion[]>("suggestions", { playbook });
+export const keepSuggestion = (id: number) => invoke<Playbook>("keep_suggestion", { id });
+export const discardSuggestion = (id: number) => invoke<null>("discard_suggestion", { id });
+
+export type HookEvent = "finished" | "failed" | "waiting";
+export type HookAction = "notify" | "run";
+export const MAX_HOOK_DEPTH = 4;
+
+export interface HookSpec {
+  workflow: string;
+  event: HookEvent;
+  action: HookAction;
+  starts?: string;
+}
+
+export interface Hook extends HookSpec {
+  id: number;
+  updated_at: number;
+}
+
+export interface HookStart {
+  hook: number;
+  run: number;
+}
+
+export const hooks = (workflow: string) => invoke<Hook[]>("hooks", { workflow });
+export const saveHook = (hook: HookSpec, id: number | null = null) =>
+  invoke<Hook>("save_hook", { hook, id });
+export const removeHook = (id: number) => invoke<null>("remove_hook", { id });

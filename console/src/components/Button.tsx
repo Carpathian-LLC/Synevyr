@@ -1,4 +1,4 @@
-import type { ParentProps } from "solid-js";
+import type { ParentProps, Ref } from "solid-js";
 import { Show } from "solid-js";
 
 import { Icon, type IconName } from "./Icon";
@@ -13,6 +13,7 @@ export interface ButtonProps extends ParentProps {
   disabled?: boolean;
   label?: string;
   describedBy?: string | undefined;
+  ref?: Ref<HTMLButtonElement>;
   onClick?: () => void;
 }
 
@@ -27,6 +28,7 @@ export const buttonLook = (kind: ButtonKind | undefined, large = false) => ({
 export function Button(props: ButtonProps) {
   return (
     <button
+      ref={props.ref}
       type={props.type ?? "button"}
       class="button"
       classList={buttonLook(props.kind, props.large === true)}

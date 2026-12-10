@@ -1,9 +1,12 @@
 //! A workflow's model step: asks its model through the tool loop, records each round and call
 //! in the store, and streams the output so far to watchers.
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use synevyr_protocol::methods::{StepSpec, StepStatus, ToolCallInfo};
+use synevyr_protocol::methods::{
+    CallStatus, GoalCheck, HookEvent, StepSpec, StepStatus, ToolCallInfo,
+};
 
 use super::{Driver, End, PARTIAL_EVERY, Step, conversation, failed_step, stopped};
 use crate::context::Shared;
@@ -74,7 +77,7 @@ impl Driver<'_> {
 
 /// Model step `position` of run `run`, as the tool loop reports to it.
 struct RunHost<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     run: u64,
     position: usize,
     /// When the output so far was last announced.
@@ -122,6 +125,9 @@ impl Host for RunHost<'_> {
         let (result, grant) = (call.result.clone(), call.grant.clone());
         self.shared.store.update_call(self.at(place), call.status, result, grant).await?;
         self.shared.engine.announce(self.run);
+        if call.status == CallStatus::Waiting {
+            super::hooks::fire(self.shared, self.run, HookEvent::Waiting).await;
+        }
         Ok(())
     }
 
@@ -138,6 +144,12 @@ impl Host for RunHost<'_> {
         }
         self.shared.engine.announce(self.run);
         Ok(texts)
+    }
+
+    async fn goal_checked(&mut self, check: &GoalCheck) -> Result<(), StateError> {
+        self.shared.store.record_goal_check(self.run, self.position, check.clone()).await?;
+        self.shared.engine.announce(self.run);
+        Ok(())
     }
 
     fn steered(&self) -> bool {

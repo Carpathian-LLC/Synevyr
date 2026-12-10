@@ -5,6 +5,7 @@ import { Button } from "../components/Button";
 import { CallList } from "../components/CallCard";
 import { Card } from "../components/Card";
 import { Decision } from "../components/Decision";
+import { GoalCheck } from "../components/GoalCheck";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Revealed } from "../components/Revealed";
@@ -17,6 +18,14 @@ import { ago, elapsed, nowSeconds, plural, writtenSoFar } from "../text";
 
 export interface RunViewProps {
   id: number;
+}
+
+function startedBy(run: api.Run | undefined): string {
+  if (!run) return "";
+  const hook = run.started_by;
+  return hook
+    ? `, started by hook ${hook.hook} after run ${hook.run}`
+    : `, started by ${run.controller}`;
 }
 
 export function RunView(props: RunViewProps) {
@@ -97,7 +106,7 @@ export function RunView(props: RunViewProps) {
   return (
     <Page
       title={run()?.workflow ?? "Run"}
-      lead={`Run ${props.id}${run() ? `, started by ${run()?.controller ?? ""}` : ""}`}
+      lead={`Run ${props.id}${startedBy(run())}`}
       actions={
         <>
           <Button icon="back" onClick={() => go({ to: "runs" })}>
@@ -254,6 +263,7 @@ function StepView(props: StepViewProps) {
             {(message) => <Notice kind="error">{message()}</Notice>}
           </Show>
           <CallList calls={props.step.calls} run={props.run} onDecided={() => props.onDecided()} />
+          <Show when={props.step.goal_check}>{(check) => <GoalCheck check={check()} />}</Show>
           <Show when={showOutput()}>
             <pre class="output">
               <Show when={written()} fallback="Waiting for the model to write...">

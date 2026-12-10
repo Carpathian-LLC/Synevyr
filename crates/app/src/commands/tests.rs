@@ -8,8 +8,8 @@ use synevyr_daemon::MemoryStore;
 use synevyr_daemon::tools::MAX_PREAUTHORIZED_CALLS;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    CallStatus, CompleteResult, Grade, MAX_MEMORY_CHARS, MemoryInfo, MemoryState, PlaybookInfo,
-    SkillInfo, StepSpec, ToolCallInfo, ToolInfo, Wire, WorkflowInfo,
+    CallGrant, CallStatus, CompleteResult, Grade, MAX_MEMORY_CHARS, MemoryInfo, MemoryState,
+    PlaybookInfo, SkillInfo, StepSpec, ToolCallInfo, ToolInfo, Wire, WorkflowInfo,
 };
 use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, fetched_python};
 use tauri::async_runtime::block_on;
@@ -30,7 +30,7 @@ use crate::window::MAIN;
 
 /// The console's calls into the app, which hold the address its footer link shows, the memory
 /// length its count checks against and the pre-authorized calls a playbook's hint promises.
-const CONSOLE_API: &str = include_str!("../../../../console/src/api.ts");
+pub(super) const CONSOLE_API: &str = include_str!("../../../../console/src/api.ts");
 
 #[test]
 fn synevyr_page_is_the_address_the_console_link_shows() {
@@ -113,7 +113,10 @@ pub(super) fn console(daemon: &TestDaemon) -> WebviewWindow<MockRuntime> {
 }
 
 /// [`console`], built from `builder`, with the app's own registration of every command.
-fn console_on(daemon: &TestDaemon, builder: Builder<MockRuntime>) -> WebviewWindow<MockRuntime> {
+pub(super) fn console_on(
+    daemon: &TestDaemon,
+    builder: Builder<MockRuntime>,
+) -> WebviewWindow<MockRuntime> {
     let secrets = Arc::new(MemoryStore::default());
     let backend = block_on(Backend::start(daemon.home().clone(), secrets, fetched_python()));
     main_window(builder.manage(backend.unwrap()).invoke_handler(super::handler()))
@@ -219,6 +222,23 @@ fn grade_tool_for_an_unknown_tool_fails_on_the_tool_field() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
     let error = invoke(&window, "grade_tool", json!({ "tool": "nothing.here", "grade": "G2" }));
+    assert_eq!(failure(error), (ErrorCode::TOOL_NOT_FOUND.0, Some("/tool".to_owned())));
+}
+
+#[test]
+fn auto_tool_puts_a_tool_on_auto_at_its_grade_and_returns_it() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let window = console(&daemon);
+    let on = invoke(&window, "auto_tool", json!({ "tool": "web.fetch", "auto": true }));
+    let on: ToolInfo = serde_json::from_value(on.unwrap()).unwrap();
+    assert_eq!((on.auto, on.grade), (true, Grade::G2));
+}
+
+#[test]
+fn auto_tool_for_an_unknown_tool_fails_on_the_tool_field() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let window = console(&daemon);
+    let error = invoke(&window, "auto_tool", json!({ "tool": "nothing.here", "auto": true }));
     assert_eq!(failure(error), (ErrorCode::TOOL_NOT_FOUND.0, Some("/tool".to_owned())));
 }
 
@@ -349,6 +369,31 @@ fn ask_with_a_call_decide_call_declines_answers_without_running_it() {
     let decided = invoke(&window, "decide_call", json!({ "call": call.id, "approve": false }));
     let decided: ToolCallInfo = serde_json::from_value(decided.unwrap()).unwrap();
     assert_eq!(decided.status, CallStatus::Declined);
+    asking.join().unwrap().unwrap();
+}
+
+#[test]
+fn decide_call_standing_lets_the_chats_later_calls_of_the_tool_run_without_asking() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let fake = clock_reader_of(2);
+    let (window, received) = console_with_a_waiting_call(&daemon, &fake);
+    let asking = ask_in_background(&window);
+    let (call, _) = first_waiting(&received);
+    let standing = json!({ "call": call.id, "approve": true, "standing": true });
+    invoke(&window, "decide_call", standing).unwrap();
+    let later = loop {
+        let (channel, message) = received.recv_timeout(MESSAGE_LIMIT).unwrap();
+        if channel != ON_CALL {
+            continue;
+        }
+        let seen: ToolCallInfo = serde_json::from_value(message).unwrap();
+        let moving = matches!(seen.status, CallStatus::Pending | CallStatus::Running);
+        if seen.id != call.id && !moving {
+            break seen;
+        }
+    };
+    let grant = Some(CallGrant::Standing { call: call.id });
+    assert_eq!((later.status, later.grant), (CallStatus::Done, grant));
     asking.join().unwrap().unwrap();
 }
 

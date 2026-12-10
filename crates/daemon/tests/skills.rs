@@ -225,6 +225,7 @@ async fn session_complete_with_a_playbook_sends_each_skill_after_its_instruction
         model: None,
         messages: vec![ChatMessage { role: Role::User, content: "Read this.".into(), echo: None }],
         playbook: Some("Analyst".into()),
+        conversation: None,
     };
     client.complete(&ask, |_| {}, pending()).await.unwrap();
     let body = fake.completions().into_iter().next().unwrap();

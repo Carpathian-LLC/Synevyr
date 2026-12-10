@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use synevyr_protocol::methods::ToolCallInfo;
+use synevyr_protocol::methods::{GoalCheck, ToolCallInfo};
 
 use crate::state::{StateError, StoredRound};
 
@@ -62,6 +62,16 @@ pub trait Host: Send {
     ) -> impl Future<Output = Result<Vec<String>, StateError>> + Send {
         let _ = round;
         std::future::ready(Ok(Vec::new()))
+    }
+
+    /// Records `check`, what a second model found of the model's report that its goal is met.
+    /// Only a run's step keeps it.
+    fn goal_checked(
+        &mut self,
+        check: &GoalCheck,
+    ) -> impl Future<Output = Result<(), StateError>> + Send {
+        let _ = check;
+        std::future::ready(Ok(()))
     }
 
     /// Whether an instruction waits for the model's next turn.

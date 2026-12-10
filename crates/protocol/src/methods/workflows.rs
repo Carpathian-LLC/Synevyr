@@ -185,6 +185,10 @@ pub struct RunSummary {
     pub started_at: u64,
     /// When it finished, if it has.
     pub finished_at: Option<u64>,
+    /// The hook that started it, and the run that fired the hook, or `None` when a client
+    /// started it (protocol 1.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<super::HookStart>,
 }
 
 /// One step of a run.
@@ -217,6 +221,34 @@ pub struct RunStepInfo {
     /// A step still to finish follows a rename; a finished one keeps the name it ran with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playbook: Option<String>,
+    /// What a second model found when it last checked the step's goal report, or `None` when
+    /// the step had no goal or never reported it met (protocol 1.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_check: Option<GoalCheck>,
+}
+
+/// What a second model found when it checked a model's report that its step's goal is met
+/// (protocol 1.6). It's another model's reading of the step's work, not proof, and it never
+/// changes what the run may do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoalCheck {
+    /// What the check found.
+    pub verdict: GoalVerdict,
+    /// Why, in the checking model's words, or why the check couldn't be made.
+    pub reason: String,
+}
+
+/// What a goal check found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalVerdict {
+    /// The checking model found the goal met.
+    Met,
+    /// The checking model found the goal not met.
+    NotMet,
+    /// The check request failed, or its reply wasn't a verdict, so the step ended on the
+    /// model's own report.
+    Unchecked,
 }
 
 /// A run with every step: the result of `run.get` and `run.watch`, and what `run.changed`

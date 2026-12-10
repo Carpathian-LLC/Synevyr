@@ -12,6 +12,7 @@ export interface OpenedProps<T extends { name: string }> {
   kind: string;
   back: Route;
   list: () => Promise<T[]>;
+  keyOf?: (item: T) => string;
   children: (original: T | undefined) => JSX.Element;
 }
 
@@ -19,9 +20,10 @@ const NEW = Symbol("new");
 
 export function Opened<T extends { name: string }>(props: OpenedProps<T>) {
   const go = useNav();
+  const keyOf = (item: T) => (props.keyOf ? props.keyOf(item) : item.name);
   const [existing] = createResource(
     () => props.name,
-    async (name) => (await props.list()).find((saved) => saved.name === name),
+    async (name) => (await props.list()).find((saved) => keyOf(saved) === name),
   );
   const kind = () => props.kind.toLowerCase();
   const named = () => props.name !== null;
@@ -29,7 +31,7 @@ export function Opened<T extends { name: string }>(props: OpenedProps<T>) {
   const opened = createMemo<T | typeof NEW | undefined>(() => {
     if (!named()) return NEW;
     const original = ready() ? existing() : undefined;
-    return original?.name === props.name ? original : undefined;
+    return original && keyOf(original) === props.name ? original : undefined;
   });
   const back = () => (
     <Button icon="back" onClick={() => go(props.back)}>

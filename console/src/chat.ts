@@ -73,6 +73,7 @@ export function createChat(): ChatSession {
   const [draft, setDraft] = createSignal("");
   const [exchanges, setExchanges] = createStore<Exchange[]>([]);
   const [request, setRequest] = createSignal<string>();
+  const [conversation, setConversation] = createSignal(crypto.randomUUID());
   const refusal = createFormFailure(() => FIELDS);
 
   const choose = (next: string) => {
@@ -117,7 +118,8 @@ export function createChat(): ChatSession {
       setExchanges(where, "calls", halted(exchange) ? stopUnfinished(calls) : calls);
     };
     try {
-      const answer = await api.ask(id, { model: to, playbook: as, messages }, onPiece, onCall);
+      const question = { model: to, playbook: as, conversation: conversation(), messages };
+      const answer = await api.ask(id, question, onPiece, onCall);
       refusal.clear();
       setExchanges(at, {
         reply: answer.text,
@@ -159,7 +161,9 @@ export function createChat(): ChatSession {
   };
 
   const clear = () => {
-    if (request() === undefined) setExchanges([]);
+    if (request() !== undefined) return;
+    setExchanges([]);
+    setConversation(crypto.randomUUID());
   };
 
   return {

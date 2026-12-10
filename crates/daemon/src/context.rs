@@ -13,6 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
+use crate::account::Account;
 use crate::catalog;
 use crate::engine::Engine;
 use crate::model_log::ModelLog;
@@ -42,6 +43,8 @@ pub struct Shared {
     pub gate: Gate,
     /// The chats answering now, with the standing approvals a person gave each answer.
     pub chats: Chats,
+    /// The person's Carpathian account, and the access levels that gate playbooks.
+    pub account: Account,
     /// Fires when the daemon starts stopping.
     pub stopping: CancellationToken,
     /// Work that outlives the request that started it, such as a run. The daemon waits for it

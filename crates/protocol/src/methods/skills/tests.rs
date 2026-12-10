@@ -20,11 +20,11 @@ fn skill_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
 
 #[test]
 fn skill_info_carries_the_category_at_the_top_level() {
-    let wire = json!({"name": "Scope check", "category": "Reconnaissance", "text": "Ask."});
+    let wire = json!({"name": "Scope check", "category": "Defense", "text": "Ask."});
     let skill: SkillSpec = decode(SKILL_SAVE, wire).unwrap();
     let info = SkillInfo { skill, updated_at: 10 };
     let value = serde_json::to_value(&info).unwrap();
-    assert_eq!(value["category"], json!("Reconnaissance"));
+    assert_eq!(value["category"], json!("Defense"));
     assert_eq!(serde_json::from_value::<SkillInfo>(value).unwrap(), info);
 }
 

@@ -85,6 +85,37 @@ async fn replace_integration_tools_drops_vanished_tools_grades_and_clears_the_er
     assert!(!store.replace_integration_tools("mail", Vec::new()).await.unwrap());
 }
 
+/// A tool that comes back later, from this integration or another of its name, starts off
+/// Auto, as it starts at G3.
+#[tokio::test]
+async fn replace_integration_tools_takes_vanished_tools_off_auto_and_keeps_the_rest() {
+    let store = Store::in_memory().unwrap();
+    store.insert_integration(files(&["read", "write"])).await.unwrap();
+    store.insert_integration(time()).await.unwrap();
+    for tool in ["files.read", "files.write", "time.now"] {
+        store.set_tool_auto(tool, true).await.unwrap();
+    }
+    assert!(store.replace_integration_tools("files", vec![tool("read")]).await.unwrap());
+    assert!(store.replace_integration_tools("time", vec![tool("zone")]).await.unwrap());
+    let auto = store.auto_tools().await.unwrap();
+    assert_eq!(auto, ["files.read".to_owned(), "time.now".to_owned()].into());
+}
+
+#[tokio::test]
+async fn remove_integration_takes_its_tools_off_auto_and_no_other() {
+    let store = Store::in_memory().unwrap();
+    store.insert_integration(files(&["read"])).await.unwrap();
+    store.insert_integration(docs()).await.unwrap();
+    store.insert_integration(time()).await.unwrap();
+    for tool in ["files.read", "docs.search", "web.fetch", "time.now"] {
+        store.set_tool_auto(tool, true).await.unwrap();
+    }
+    assert_eq!(store.remove_integration("files").await.unwrap(), Removal::Removed);
+    assert_eq!(store.remove_integration("time").await.unwrap(), Removal::Removed);
+    let auto = store.auto_tools().await.unwrap();
+    assert_eq!(auto, ["docs.search", "time.now", "web.fetch"].map(str::to_owned).into());
+}
+
 #[tokio::test]
 async fn replace_integration_tools_dropping_a_tool_named_like_a_builtin_keeps_the_builtins_grade() {
     let store = Store::in_memory().unwrap();

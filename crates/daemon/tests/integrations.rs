@@ -116,6 +116,7 @@ async fn approved_until(
             echo: None,
         }],
         playbook: None,
+        conversation: None,
     };
     conversed(client, &ask, true, cancel).await
 }

@@ -227,7 +227,7 @@ describe("PlaybookEditor skills", () => {
     await openEditor(null);
     const offer = groupOf("memory.suggest").getByRole("switch", { name: "memory.suggest" });
     expect(noteOf(offer)).toBe(
-      "G1 · Runs at once, makes a change on your machine you can undo. Suggests a fact for this playbook to remember. It waits in Memories until you keep it.",
+      "G1 · Changes this computer, can be undone, never asks. Suggests a fact for this playbook to remember. It waits in Memories until you keep it.",
     );
   });
 });

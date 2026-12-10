@@ -216,6 +216,20 @@ fn over_limits_names_what_is_over() {
 }
 
 #[test]
+fn over_limits_past_the_walk_limit_names_the_entries_walked_not_the_file_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = Folder::at(temp.path());
+    for n in 0..lookup::MAX_WALKED {
+        fs::create_dir(temp.path().join(format!("{n}"))).unwrap();
+    }
+    fs::write(temp.path().join("only.txt"), "").unwrap();
+    let over = folder.over_limits().unwrap().unwrap();
+    assert!(over.contains(&format!("{} files and folders", lookup::MAX_WALKED)), "{over}");
+    let refused = folder.write("more.txt", "x").unwrap_err().to_string();
+    assert!(refused.contains(&format!("{} files and folders", lookup::MAX_WALKED)), "{refused}");
+}
+
+#[test]
 fn delete_removes_the_file_and_the_folders_it_left_empty() {
     let (_temp, folder) = folder();
     folder.write("reports/q3/notes.txt", "x").unwrap();

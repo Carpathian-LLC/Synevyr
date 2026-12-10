@@ -90,8 +90,13 @@ impl Python {
         limits: RunLimits,
         stop: &CancellationToken,
     ) -> Result<Ran, SandboxError> {
-        workspace.create()?;
-        if let Some(over) = workspace.over_limits()? {
+        let checked = workspace.clone();
+        let over = off_the_runtime(move || {
+            checked.create()?;
+            checked.over_limits()
+        })
+        .await?;
+        if let Some(over) = over {
             return Err(SandboxError::Refused(format!(
                 "This workspace holds {over}, so code can't run in it. Delete files from it first."
             )));
@@ -115,8 +120,21 @@ impl Python {
         let watcher = watch(workspace.clone(), stop.clone())?;
         let outcome = self.sandbox.run(&self.module, job, &stop).await;
         drop(watcher);
-        Ok(Ran { outcome: outcome?, over_limits: workspace.over_limits()? })
+        let outcome = outcome?;
+        let checked = workspace.clone();
+        let over_limits = off_the_runtime(move || checked.over_limits()).await?;
+        Ok(Ran { outcome, over_limits })
     }
+}
+
+/// Runs `work`, which walks the workspace on disk, on tokio's blocking threads, so a folder of
+/// thousands of files never holds up the async runtime.
+async fn off_the_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, SandboxError> + Send + 'static,
+) -> Result<T, SandboxError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| SandboxError::Engine(format!("could not check the workspace: {error}")))?
 }
 
 /// The environment every run gets: the standard library's place, no bytecode written into

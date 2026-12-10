@@ -42,8 +42,9 @@ pub const MAX_ROUNDS: usize = 16;
 pub const MAX_PREAUTHORIZED_CALLS: usize = MAX_ROUNDS;
 
 /// The tools a playbook lets run without asking a person each time, each for at most
-/// [`MAX_PREAUTHORIZED_CALLS`] calls in one answer. A G3 call always waits for a person,
-/// whatever a playbook says, as `action-classification.md` section 1.1 requires.
+/// [`MAX_PREAUTHORIZED_CALLS`] calls in one answer. A playbook never covers a G3 call, which
+/// waits for a person unless its tool is on Auto, as `action-classification.md` section 1.1
+/// requires.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preauthorized {
     /// Each tool, with how many of its calls at G2 ran without asking so far.

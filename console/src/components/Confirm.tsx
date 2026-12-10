@@ -1,4 +1,4 @@
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, untrack } from "solid-js";
 
 import { swapFocus } from "../focus";
 import { Button, type ButtonKind, buttonLook } from "./Button";
@@ -9,11 +9,20 @@ export interface ConfirmProps {
   kind?: ButtonKind | undefined;
   disabled?: boolean;
   describedBy?: string | undefined;
+  asking?: boolean;
+  onCancel?: () => void;
   onConfirm: () => void;
 }
 
 export function Confirm(props: ConfirmProps) {
-  const [asking, setAsking] = createSignal(false);
+  const [asking, setAsking] = createSignal(untrack(() => props.asking === true));
+  const cancel = () => {
+    if (props.onCancel) {
+      props.onCancel();
+      return;
+    }
+    swapFocus(props.label, () => setAsking(false));
+  };
   return (
     <Show
       when={asking()}
@@ -41,7 +50,7 @@ export function Confirm(props: ConfirmProps) {
           <span class="button" classList={buttonLook(props.kind)} aria-hidden="true">
             {props.label}
           </span>
-          <Button onClick={() => swapFocus(props.label, () => setAsking(false))}>Cancel</Button>
+          <Button onClick={cancel}>Cancel</Button>
         </div>
       </div>
     </Show>

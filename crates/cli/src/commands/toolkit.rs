@@ -39,23 +39,48 @@ pub enum Cursor {
 /// `synevyr tool list`.
 pub async fn tools(home: &Home) -> anyhow::Result<()> {
     let tools = connect(home).await?.tools().await?.tools;
-    let mut rows = vec![vec!["TOOL".into(), "GRADE".into(), "FLOOR".into()]];
-    rows.extend(tools.into_iter().map(|t| vec![t.name, t.grade.to_string(), t.floor.to_string()]));
+    let mut rows = vec![vec!["TOOL".into(), "GRADE".into(), "FLOOR".into(), "AUTO".into()]];
+    rows.extend(tools.into_iter().map(|tool| {
+        let auto = if tool.auto { "on" } else { "off" };
+        vec![tool.name, tool.grade.to_string(), tool.floor.to_string(), auto.into()]
+    }));
     output::columns(&rows);
-    output::line("Calls at G2 and G3 wait for you to approve them.");
+    output::line("Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.");
     Ok(())
 }
 
 /// `synevyr tool grade`.
 pub async fn grade_tool(home: &Home, tool: &str, grade: Grade) -> anyhow::Result<()> {
     let tool = connect(home).await?.grade_tool(tool, grade).await?;
-    let calls = if tool.grade.needs_approval() {
-        "Its calls wait for you to approve them."
+    let calls = if tool.auto {
+        "It's on Auto, so its calls run without asking."
     } else {
-        "Its calls run without asking."
+        calls_at(tool.grade)
     };
     output::line(&format!("{} runs at {} now. {calls}", tool.name, tool.grade));
     Ok(())
+}
+
+/// `synevyr tool auto`.
+pub async fn auto_tool(home: &Home, tool: &str, auto: bool) -> anyhow::Result<()> {
+    let tool = connect(home).await?.auto_tool(tool, auto).await?;
+    let said = if tool.auto {
+        format!("{} is on Auto now. Its calls run without asking, at any grade.", tool.name)
+    } else {
+        let calls = calls_at(tool.grade);
+        format!("{} is off Auto now and runs at {}. {calls}", tool.name, tool.grade)
+    };
+    output::line(&said);
+    Ok(())
+}
+
+/// What happens to a call at `grade` when its tool isn't on Auto.
+fn calls_at(grade: Grade) -> &'static str {
+    if grade.needs_approval() {
+        "Its calls wait for you to approve them."
+    } else {
+        "Its calls run without asking."
+    }
 }
 
 /// `synevyr tool decide`.
@@ -74,6 +99,21 @@ pub async fn decide_call(home: &Home, call: &str, approve: bool) -> anyhow::Resu
 pub fn parse_grade(text: &str) -> Result<Grade, String> {
     let grade = Grade::ALL.into_iter().find(|grade| grade.as_str().eq_ignore_ascii_case(text));
     grade.ok_or_else(|| "Give G0, G1, G2 or G3.".to_owned())
+}
+
+/// Reads `on` or `off`, in either case, for `synevyr tool auto`.
+///
+/// # Errors
+///
+/// Fails, asking for one of them, when `text` is neither.
+pub fn parse_auto(text: &str) -> Result<bool, String> {
+    if text.eq_ignore_ascii_case("on") {
+        Ok(true)
+    } else if text.eq_ignore_ascii_case("off") {
+        Ok(false)
+    } else {
+        Err("Give on or off.".to_owned())
+    }
 }
 
 /// The lines typed at the terminal from now on, or `None` when standard input is no terminal,

@@ -29,21 +29,24 @@ dom_query = { version = "=0.30.0", default-features = false }
 encoding_rs = "=0.8.44"
 flate2 = "=1.1.11"
 futures-util = { version = "=0.3.34", features = ["sink"] }
+getrandom = "=0.4.3"
 gtk = "=0.19.0"
 html5ever = "=0.40.1"
+jiff = "=1.0.3"
 keyring = "=4.2.0"
 process-wrap = { version = "=10.0.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "query", "http2", "gzip", "brotli"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "query", "form", "http2", "gzip", "brotli"] }
 rfd = { version = "=0.18.0", default-features = false }
 rpassword = "=7.5.5"
 rusqlite = { version = "=0.43.0", features = ["bundled"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
 syn = { version = "=3.0.10", features = ["full"] }
 tauri = "=2.13.0"
 tauri-build = "=2.8.0"
+tauri-plugin-notification = "=2.8.1"
 tauri-plugin-opener = "=2.7.3"
 tauri-plugin-single-instance = "=2.5.5"
 tempfile = "=3.27.0"
@@ -52,6 +55,7 @@ time = { version = "=0.3.55", features = ["formatting"] }
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "signal", "time"] }
 tokio-util = { version = "=0.7.20", features = ["codec", "rt"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+url = "=2.5.9"
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std", "cranelift", "parallel-compilation"] }
 wasmtime-wasi = { version = "=51.0.1", default-features = false, features = ["p1"] }
 wasmtime-wasi-io = { version = "=51.0.1", default-features = false }

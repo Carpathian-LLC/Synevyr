@@ -18,13 +18,17 @@ use crate::state::{PlaybookSave, Removal};
 use crate::tool_admin::{found, no_tool};
 use crate::tools::{Registry, Tool};
 
-/// Every playbook, by name.
+/// Every playbook, by name, each with the access level its category needs, from what the
+/// daemon holds and never fetched.
 ///
 /// # Errors
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call) -> Result<Value, RpcError> {
-    let playbooks = call.shared.store.playbooks().await?;
+    let mut playbooks = call.shared.store.playbooks().await?;
+    for info in &mut playbooks {
+        info.gate = call.shared.account.gate(&info.playbook.category);
+    }
     result(methods::PLAYBOOK_LIST, &PlaybooksResult { playbooks })
 }
 
@@ -218,10 +222,8 @@ fn preauthorized(
             return Err(RpcError::invalid_field(&field, why));
         }
         if tool.graded(raised) >= Grade::G3 && !kept.iter().any(|held| held == name) {
-            let why = format!(
-                "{name} runs at G3, so every call waits for a person. A playbook can't \
-                 pre-authorize it."
-            );
+            let why =
+                format!("{name} runs at G3, and a playbook can't pre-authorize a tool at G3.");
             return Err(RpcError::invalid_field(&field, why));
         }
         if !preauthorized.iter().any(|kept| kept == name) {

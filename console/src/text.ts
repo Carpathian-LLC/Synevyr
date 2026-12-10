@@ -2,6 +2,20 @@ export function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
+const KILOBYTE = 1024;
+const SIZE_UNITS = ["KB", "MB", "GB"];
+
+export function size(bytes: number): string {
+  if (bytes < KILOBYTE) return plural(bytes, "byte");
+  let value = bytes / KILOBYTE;
+  let unit = 0;
+  while (value >= KILOBYTE && unit < SIZE_UNITS.length - 1) {
+    value /= KILOBYTE;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${SIZE_UNITS[unit] ?? ""}`;
+}
+
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

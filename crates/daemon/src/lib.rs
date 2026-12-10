@@ -4,7 +4,11 @@
 //! [`Daemon::bind`] claims the socket and opens the state store; [`Daemon::run`] serves until
 //! its shutdown future resolves.
 
+mod access;
+mod account;
+mod account_admin;
 mod addresses;
+mod carpathian;
 pub mod catalog;
 mod connection;
 mod context;
@@ -15,6 +19,7 @@ mod error;
 #[cfg(test)]
 mod fixtures;
 mod handlers;
+mod hooks;
 mod integration_admin;
 mod integration_secrets;
 pub mod integrations;
@@ -33,6 +38,7 @@ mod session;
 mod skills;
 mod standing;
 pub mod state;
+mod suggestions;
 mod tool_admin;
 mod tool_loop;
 pub mod tools;
@@ -40,6 +46,8 @@ mod workflows;
 mod workspace_admin;
 mod workspaces;
 
+pub use access::{ENTITLEMENT_MAX_AGE, PROPOSED, ProposedLevel};
+pub use carpathian::{CARPATHIAN_ISSUER, Issuer};
 pub use daemon_log::DaemonLog;
 pub use error::{DaemonError, IoAction};
 pub use listener::Daemon;

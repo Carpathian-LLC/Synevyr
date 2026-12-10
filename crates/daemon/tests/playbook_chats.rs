@@ -30,6 +30,7 @@ fn ask(playbook: &str) -> CompleteParams {
             echo: None,
         }],
         playbook: Some(playbook.to_owned()),
+        conversation: None,
     }
 }
 

@@ -7,8 +7,8 @@ use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, params, result};
 use crate::{
-    VERSION, catalog, integration_admin, memories, playbooks, provider_admin, runs, session,
-    skills, tool_admin, workflows, workspace_admin,
+    VERSION, account_admin, catalog, hooks, integration_admin, memories, playbooks, provider_admin,
+    runs, session, skills, suggestions, tool_admin, workflows, workspace_admin,
 };
 
 /// Handles one request after the connection has negotiated a version.
@@ -25,12 +25,35 @@ pub async fn dispatch(call: &Call, method: &str, value: Value) -> Result<Value, 
         methods::PROVIDER_REMOVE => provider_admin::remove(call, params(method, value)?).await,
         methods::MODEL_LIST => provider_admin::models(call).await,
         methods::SESSION_COMPLETE => session::complete(call, params(method, value)?).await,
+        _ => dispatch_tools(call, method, value).await,
+    }
+}
+
+/// The tool and playbook methods, kept apart so each match stays short.
+async fn dispatch_tools(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
         methods::TOOL_LIST => tool_admin::list(call).await,
         methods::TOOL_GRADE => tool_admin::grade(call, params(method, value)?).await,
+        methods::TOOL_AUTO => tool_admin::auto(call, params(method, value)?).await,
         methods::TOOL_DECIDE => tool_admin::decide(call, params(method, value)?).await,
         methods::PLAYBOOK_LIST => playbooks::list(call).await,
         methods::PLAYBOOK_SAVE => playbooks::save(call, params(method, value)?).await,
         methods::PLAYBOOK_REMOVE => playbooks::remove(call, params(method, value)?).await,
+        _ => dispatch_improvements(call, method, value).await,
+    }
+}
+
+/// The suggestion and hook methods, kept apart so each match stays short.
+async fn dispatch_improvements(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::PLAYBOOK_SUGGEST => suggestions::suggest(call, params(method, value)?).await,
+        methods::SUGGESTION_LIST => suggestions::list(call, params(method, value)?).await,
+        methods::SUGGESTION_KEEP => suggestions::keep(call, params(method, value)?).await,
+        methods::SUGGESTION_DISCARD => suggestions::discard(call, params(method, value)?).await,
+        methods::HOOK_LIST => hooks::list(call, params(method, value)?).await,
+        methods::HOOK_SAVE => hooks::save(call, params(method, value)?).await,
+        methods::HOOK_REMOVE => hooks::remove(call, params(method, value)?).await,
+        methods::HOOK_WATCH => hooks::watch(call).await,
         _ => dispatch_integrations(call, method, value).await,
     }
 }
@@ -91,6 +114,18 @@ async fn dispatch_workspaces(call: &Call, method: &str, value: Value) -> Result<
         methods::WORKSPACE_READ => workspace_admin::read(call, params(method, value)?).await,
         methods::WORKSPACE_DELETE => workspace_admin::delete(call, params(method, value)?).await,
         methods::WORKSPACE_CLEAR => workspace_admin::clear(call, params(method, value)?).await,
+        _ => dispatch_accounts(call, method, value).await,
+    }
+}
+
+/// The Carpathian account and access methods, kept apart so each match stays short.
+async fn dispatch_accounts(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::ACCOUNT_STATUS => account_admin::status(call).await,
+        methods::ACCOUNT_SIGN_IN => account_admin::sign_in(call).await,
+        methods::ACCOUNT_SIGN_OUT => account_admin::sign_out(call).await,
+        methods::ACCESS_LIST => account_admin::list(call).await,
+        methods::ACCESS_APPLY => account_admin::apply(call, params(method, value)?).await,
         unknown => Err(RpcError::new(
             ErrorCode::METHOD_NOT_FOUND,
             format!("The daemon has no method {unknown}."),

@@ -121,7 +121,12 @@ pub async fn cancel(call: &Call, params: RunParams) -> Result<Value, RpcError> {
     result(methods::RUN_CANCEL, &load(call, params.run).await?.summary)
 }
 
-async fn load(call: &Call, id: u64) -> Result<RunInfo, RpcError> {
+/// Run `id` with every step, including what its running step has streamed so far.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number.
+pub async fn load(call: &Call, id: u64) -> Result<RunInfo, RpcError> {
     let shared = &call.shared;
     shared
         .engine

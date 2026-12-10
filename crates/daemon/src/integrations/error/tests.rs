@@ -100,3 +100,14 @@ fn http_not_found_no_longer_asks_to_connect_again() {
     assert!(!shown.contains("connect again"), "{shown}");
     assert!(shown.contains("Check the URL"), "{shown}");
 }
+
+#[test]
+fn exited_with_no_error_output_points_at_the_settings_the_app_shows() {
+    let error =
+        McpError::Exited { server: server(), status: "exit status: 1".into(), stderr: vec![] };
+
+    let shown = error.to_string();
+
+    assert!(!shown.contains("by hand"), "{shown}");
+    assert!(shown.contains("Check its program, arguments and variables"), "{shown}");
+}

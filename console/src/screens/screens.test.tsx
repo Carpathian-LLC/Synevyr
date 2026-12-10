@@ -260,7 +260,7 @@ describe("Sidebar", () => {
   it("sidebar_groups_show_only_built_screens", async () => {
     await showApp(() => []);
     const sections = within(screen.getByRole("navigation", { name: "Sections" }));
-    const groups = ["Work", "Platform", "Library"].map((label) => {
+    const groups = ["Work", "Library", "Platform"].map((label) => {
       const group = sections.getByText(label).parentElement;
       if (!group) throw new Error(`No ${label} group`);
       const buttons = within(group).getAllByRole("button");
@@ -268,9 +268,15 @@ describe("Sidebar", () => {
     });
     expect(groups).toEqual([
       ["Home", "Chat", "Approvals", "Workflows", "Runs"],
-      ["Agents", "Connections", "Integrations", "Settings"],
-      ["Playbooks", "Toolkit", "Skills", "Memories"],
+      ["Playbooks", "Toolkit", "Skills", "Memories", "Workspaces"],
+      ["Agents", "Connections", "Integrations", "Access", "Settings"],
     ]);
+  });
+
+  it("sidebar_groups_run_work_then_library_then_platform_at_the_bottom", async () => {
+    await showApp(() => []);
+    const labels = [...document.querySelectorAll(".sidebar-group-label")];
+    expect(labels.map((label) => label.textContent)).toEqual(["Work", "Library", "Platform"]);
   });
 
   it("sidebar_run_waiting_on_a_tool_call_counts_on_approvals", async () => {
@@ -362,7 +368,7 @@ describe("Chat", () => {
     await askingFirst();
     fireEvent.click(callCard().getByRole("button", { name: button }));
     await settle();
-    expect(sent).toEqual([{ call: "c-1-0-0", approve }]);
+    expect(sent).toEqual([{ call: "c-1-0-0", approve, standing: false }]);
   });
 
   it("chat_deciding_a_call_moves_focus_to_the_next_waiting_calls_same_button", async () => {
@@ -599,12 +605,32 @@ describe("Chat", () => {
     await send("Again");
     expect(sent[1]).toEqual({
       model: "cloud/big",
+      conversation: expect.any(String),
       messages: [
         { role: "user", content: "Hi" },
         { role: "assistant", content: "Hello" },
         { role: "user", content: "Again" },
       ],
     });
+  });
+
+  it("chat_sends_one_conversation_id_until_a_new_chat_starts_another", async () => {
+    oneModel();
+    const sent: { conversation?: string }[] = [];
+    answer("ask", (args) => {
+      sent.push(args["question"] as { conversation?: string });
+      return { provider: "local", model: "m", text: "Hello", no_tools: false };
+    });
+    await openChat();
+    await send("Hi");
+    await send("Again");
+    fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+    await send("Fresh");
+    const [first, second, third] = sent.map((question) => question.conversation);
+    expect(first).toEqual(expect.any(String));
+    expect(second).toBe(first);
+    expect(third).toEqual(expect.any(String));
+    expect(third).not.toBe(first);
   });
 
   it("chat_answer_echo_goes_back_unchanged_on_its_message_in_the_next_turn", async () => {
@@ -619,6 +645,7 @@ describe("Chat", () => {
     await send("Again");
     expect(sent[1]).toEqual({
       model: "local/m",
+      conversation: expect.any(String),
       messages: [
         { role: "user", content: "Hi" },
         { role: "assistant", content: "Hello", echo: "opaque" },
@@ -889,7 +916,12 @@ describe("Chat", () => {
     fireEvent.change(playbookChoice(), { target: { value: "Writer" } });
     await send("Hi");
     expect(sent).toEqual([
-      { model: "local/m", playbook: "Writer", messages: [{ role: "user", content: "Hi" }] },
+      {
+        model: "local/m",
+        playbook: "Writer",
+        conversation: expect.any(String),
+        messages: [{ role: "user", content: "Hi" }],
+      },
     ]);
   });
 
@@ -972,7 +1004,12 @@ describe("Chat", () => {
     expect(playbookChoice().value).toBe("Writer");
     await send("Hi");
     expect(sent).toEqual([
-      { model: "local/m", playbook: "Writer", messages: [{ role: "user", content: "Hi" }] },
+      {
+        model: "local/m",
+        playbook: "Writer",
+        conversation: expect.any(String),
+        messages: [{ role: "user", content: "Hi" }],
+      },
     ]);
   });
 
@@ -1046,110 +1083,13 @@ describe("Connections", () => {
 });
 
 describe("Toolkit", () => {
-  const tool = (name: string, floor: api.Grade, grade = floor): api.Tool => ({
-    name,
-    description: "Reads a file from a shared folder. Give it the file's path.",
-    grade,
-    floor,
-    input_schema: {},
-  });
-
-  const openToolkit = async (tools: api.Tool[]) => {
+  it("toolkit_opens_from_the_sidebar", async () => {
     appDaemon();
-    answer("tools", () => tools);
+    answer("tools", () => []);
     render(() => <App />);
     await settle();
     await press("Toolkit");
-  };
-
-  const gradeOf = (name: string) => cardOf(name).getByLabelText<HTMLSelectElement>("Grade");
-
-  it("toolkit_shows_a_tool_with_a_plain_line_and_its_grade_in_plain_words", async () => {
-    await openToolkit([tool("web.fetch", "G2")]);
-    expect(cardOf("web.fetch").queryByText(/web page/)).not.toBeNull();
-    expect(gradeOf("web.fetch").selectedOptions[0]?.textContent).toBe(
-      "G2 · Asks you first, reaches outside your machine",
-    );
-  });
-
-  it("toolkit_tool_with_no_plain_line_shows_the_first_sentence_of_its_own", async () => {
-    await openToolkit([tool("files.read", "G0")]);
-    const line = "Reads a file from a shared folder.";
-    expect(cardOf("files.read").queryByText(line)).not.toBeNull();
-  });
-
-  it("toolkit_grade_choices_start_at_the_tools_floor", async () => {
-    await openToolkit([tool("time.now", "G0"), tool("web.fetch", "G2")]);
-    const grades = (name: string) => Array.from(gradeOf(name).options, (option) => option.value);
-    expect([grades("time.now"), grades("web.fetch")]).toEqual([
-      ["G0", "G1", "G2", "G3"],
-      ["G2", "G3"],
-    ]);
-  });
-
-  it("toolkit_tool_from_an_integration_names_the_integration", async () => {
-    await openToolkit([{ ...tool("tracker.search", "G0", "G3"), integration: "tracker" }]);
-    expect(cardOf("tracker.search").queryByText("tracker")).not.toBeNull();
-  });
-
-  it("toolkit_tool_name_with_a_hidden_character_shows_it_marked", async () => {
-    await openToolkit([tool("files.\u{202E}etirw", "G0")]);
-    const name = screen.getByRole("heading", { name: "files.U+202Eetirw" });
-    expect(within(name).getByText("U+202E").className).toBe("hidden-char");
-  });
-
-  it("toolkit_integration_name_with_a_hidden_character_shows_it_marked", async () => {
-    await openToolkit([{ ...tool("tracker.search", "G0"), integration: "trac\u{202E}ker" }]);
-    const named = cardOf("tracker.search").getByText("U+202E");
-    expect([named.className, named.closest("dd")?.textContent]).toEqual([
-      "hidden-char",
-      "tracU+202Eker",
-    ]);
-  });
-
-  it("toolkit_tool_line_from_its_server_with_a_hidden_character_shows_it_marked", async () => {
-    await openToolkit([{ ...tool("tracker.search", "G0"), description: "Finds \u{202E}issues." }]);
-    const line = cardOf("tracker.search").getByText("U+202E");
-    expect([line.className, line.closest("p")?.textContent]).toEqual([
-      "hidden-char",
-      "Finds U+202Eissues.",
-    ]);
-  });
-
-  it("toolkit_tool_synevyr_ships_names_no_integration", async () => {
-    await openToolkit([tool("time.now", "G0")]);
-    expect(cardOf("time.now").queryByText("Integration")).toBeNull();
-  });
-
-  it("toolkit_tool_starting_above_its_floor_names_only_its_floor", async () => {
-    await openToolkit([tool("notes.write", "G1", "G3")]);
-    expect(noteOf(gradeOf("notes.write"))).toBe("The lowest it can go is G1.");
-  });
-
-  it("toolkit_choosing_a_grade_saves_it_for_that_tool", async () => {
-    const sent: unknown[] = [];
-    answer("grade_tool", (args) => {
-      sent.push(args);
-      return tool("time.now", "G0", "G2");
-    });
-    await openToolkit([tool("time.now", "G0")]);
-    fireEvent.change(gradeOf("time.now"), { target: { value: "G2" } });
-    await settle();
-    expect(sent).toEqual([{ tool: "time.now", grade: "G2" }]);
-    expect(gradeOf("time.now").value).toBe("G2");
-  });
-
-  it("toolkit_grade_refused_marks_the_grade_and_puts_it_back", async () => {
-    const refusal = "time.now can't be set to G3.";
-    answer("grade_tool", () => {
-      throw { code: 1302, message: refusal, field: "/grade" };
-    });
-    await openToolkit([tool("time.now", "G0")]);
-    fireEvent.change(gradeOf("time.now"), { target: { value: "G3" } });
-    await settle();
-    expect(gradeOf("time.now").getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(gradeOf("time.now"))).toBe(refusal);
-    expect(gradeOf("time.now").value).toBe("G0");
+    expect(title()).toBe("Toolkit");
   });
 });
 
@@ -1179,6 +1119,13 @@ describe("Playbooks", () => {
     await settle();
     await press("Playbooks");
   };
+
+  it("playbooks_lead_says_a_playbook_sets_a_model_up_for_one_job", async () => {
+    await openPlaybooks([]);
+    expect(document.querySelector(".page-lead")?.textContent).toBe(
+      "Each playbook sets a model up for one job: what to do, which tools it can use and which model runs it.",
+    );
+  });
 
   it("playbooks_card_shows_the_description_tool_count_and_model", async () => {
     await openPlaybooks([playbook({ tools: ["time.now", "web.fetch"], model: "local/m" })]);
@@ -1248,7 +1195,7 @@ describe("Playbooks", () => {
   it("playbook_editor_shows_each_tool_with_its_grade_in_plain_words", async () => {
     await openEditor([], null);
     expect(noteOf(offer("web.fetch"))).toBe(
-      "G2 · Asks you first, reaches outside your machine. Reads a web page at an address the model picks.",
+      "G2 · Reaches outside this computer, asks first. Reads a web page at an address the model picks.",
     );
   });
 
@@ -1321,9 +1268,7 @@ describe("Playbooks", () => {
     const group = groupOf("files.delete");
     expect(group.queryByRole("switch", { name: "Pre-authorize" })).toBeNull();
     expect(
-      group.queryByText(
-        "Runs at G3, so every call waits for you. A playbook can't pre-authorize it.",
-      ),
+      group.queryByText("Runs at G3, and a playbook can't pre-authorize a tool at G3."),
     ).not.toBeNull();
   });
 
@@ -1335,7 +1280,7 @@ describe("Playbooks", () => {
     expect(group.queryByRole("switch", { name: "Pre-authorize" })).toBeNull();
     expect(
       group.queryByText(
-        "Runs at G3, so every call waits for you. This playbook's pre-authorization is kept and works again once the tool is below G3.",
+        "Runs at G3, and a playbook can't pre-authorize a tool at G3. This playbook's pre-authorization is kept and works again once the tool is below G3.",
       ),
     ).not.toBeNull();
     await save();
@@ -1422,7 +1367,7 @@ describe("Playbooks", () => {
   });
 
   it("playbook_editor_save_refused_for_a_pre_authorization_marks_that_switch", async () => {
-    const why = "web.fetch runs at G3, so every call waits for a person.";
+    const why = "web.fetch runs at G3, and a playbook can't pre-authorize a tool at G3.";
     await saveRefused("/preauthorized/0", why);
     expect(preauthorize("web.fetch").getAttribute("aria-invalid")).toBe("true");
     expect(noteOf(preauthorize("web.fetch"))).toBe(why);
@@ -2138,7 +2083,7 @@ describe("Approvals", () => {
     await settle();
     fireEvent.click(callCard().getByRole("button", { name: "Approve" }));
     await settle();
-    expect(sent).toEqual([{ call: "c-1-0-0", approve: true }]);
+    expect(sent).toEqual([{ call: "c-1-0-0", approve: true, standing: false }]);
   });
 
   it("approvals_approve_and_let_it_run_approves_the_calls_run_standing", async () => {
@@ -2979,7 +2924,7 @@ describe("RunView", () => {
     await settle();
     fireEvent.click(callCard().getByRole("button", { name: "Decline" }));
     await settle();
-    expect(sent).toEqual([{ call: "c-1-0-0", approve: false }]);
+    expect(sent).toEqual([{ call: "c-1-0-0", approve: false, standing: false }]);
   });
 
   it.each([

@@ -3,9 +3,11 @@
 /// Fact checker and Comparison analyst under Research, Summarizer and Technical writer under
 /// Writing, Data analyst, Query writer and Spreadsheet helper under Data, and Detection engineer
 /// and Incident responder under Defense, with the skills they include. The two Research
-/// playbooks read only public sources, so their fetches run without asking each time.
-pub(in crate::state) const MIGRATION: &str = seeding!(
-    "
+/// playbooks read only public sources, so their fetches run without asking each time. Listed
+/// into the tables `listing_tables!` makes.
+macro_rules! listing {
+    () => {
+        "
     INSERT INTO new_playbooks VALUES
     ('Fact checker', 'Research',
      'Checks a claim against sources and gives a verdict with the evidence.',
@@ -210,4 +212,9 @@ pub(in crate::state) const MIGRATION: &str = seeding!(
     ('Detection engineer', 0, 'Detection rule writing'),
     ('Incident responder', 0, 'Incident timeline');
 "
-);
+    };
+}
+pub(in crate::state) use listing;
+
+/// The migration that seeds what `listing!` lists.
+pub(in crate::state) const MIGRATION: &str = seeding!(listing!());

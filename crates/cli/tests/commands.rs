@@ -274,27 +274,80 @@ async fn ask_and_models_mark_a_model_that_refused_tools() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn tool_list_names_every_tool_with_its_grade_and_floor() {
+async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
     let daemon = TestDaemon::start().await.unwrap();
     let output = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
     let rows: Vec<Vec<&str>> = output.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(
         rows[..11],
         [
-            ["TOOL", "GRADE", "FLOOR"],
-            ["code.run", "G1", "G1"],
-            ["math.calculate", "G0", "G0"],
-            ["memory.search", "G0", "G0"],
-            ["memory.suggest", "G1", "G1"],
-            ["runs.read_output", "G0", "G0"],
-            ["time.now", "G0", "G0"],
-            ["web.fetch", "G2", "G2"],
-            ["workspace.list", "G0", "G0"],
-            ["workspace.read", "G0", "G0"],
-            ["workspace.write", "G1", "G1"],
+            ["TOOL", "GRADE", "FLOOR", "AUTO"],
+            ["code.run", "G1", "G1", "off"],
+            ["math.calculate", "G0", "G0", "off"],
+            ["memory.search", "G0", "G0", "off"],
+            ["memory.suggest", "G1", "G1", "off"],
+            ["runs.read_output", "G0", "G0", "off"],
+            ["time.now", "G0", "G0", "off"],
+            ["web.fetch", "G2", "G2", "off"],
+            ["workspace.list", "G0", "G0", "off"],
+            ["workspace.read", "G0", "G0", "off"],
+            ["workspace.write", "G1", "G1", "off"],
         ]
     );
-    assert_eq!(output.lines().nth(11), Some("Calls at G2 and G3 wait for you to approve them."));
+    assert_eq!(
+        output.lines().nth(11),
+        Some("Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_auto_on_says_its_calls_run_without_asking_and_tool_list_shows_it_at_its_grade() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "auto", "web.fetch", "on"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "web.fetch is on Auto now. Its calls run without asking, at any grade.\n"
+    );
+    let listed = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
+    let row = listed.lines().find(|line| line.starts_with("web.fetch"));
+    let row: Option<Vec<&str>> = row.map(|line| line.split_whitespace().collect());
+    assert_eq!(row, Some(vec!["web.fetch", "G2", "G2", "on"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_auto_off_says_the_tool_waits_again_at_its_grade() {
+    let daemon = TestDaemon::start().await.unwrap();
+    run(synevyr(daemon.home(), &["tool", "auto", "web.fetch", "on"])).await;
+    let output = run(synevyr(daemon.home(), &["tool", "auto", "web.fetch", "OFF"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "web.fetch is off Auto now and runs at G2. Its calls wait for you to approve them.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_grade_of_a_tool_on_auto_says_its_calls_still_run_without_asking() {
+    let daemon = TestDaemon::start().await.unwrap();
+    run(synevyr(daemon.home(), &["tool", "auto", "web.fetch", "on"])).await;
+    let output = run(synevyr(daemon.home(), &["tool", "grade", "web.fetch", "G3"])).await;
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "web.fetch runs at G3 now. It's on Auto, so its calls run without asking.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tool_auto_of_a_tool_that_does_not_exist_names_the_tool_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["tool", "auto", "files.delete", "on"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: There's no tool named files.delete.\nRun `synevyr tool list` to see every tool.\n"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -758,10 +811,16 @@ async fn skill_list_of_a_category_shows_its_skills_whatever_the_case_typed() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        "CATEGORY  NAME             DESCRIPTION\n\
-         Writing   How-to steps     Writes numbered steps a reader can follow without help.\n\
-         Writing   Plain language   Writes so a busy reader gets the point on the first read.\n\
-         Writing   Summary writing  Cuts long text to its point without changing what it says.\n"
+        "CATEGORY  NAME               DESCRIPTION\n\
+         Writing   Executive summary  Explains assessment results to leaders in terms of risk and \
+         action.\n\
+         Writing   Finding write-up   Writes a security finding a developer can reproduce and fix.\n\
+         Writing   How-to steps       Writes numbered steps a reader can follow without help.\n\
+         Writing   Plain language     Writes so a busy reader gets the point on the first read.\n\
+         Writing   Remediation plan   Orders security fixes by risk and effort, with owners and \
+         dates.\n\
+         Writing   Severity rating    Rates each finding's severity the same way every time.\n\
+         Writing   Summary writing    Cuts long text to its point without changing what it says.\n"
     );
 }
 
@@ -1122,11 +1181,44 @@ async fn workspace_clear_of_a_playbook_empties_its_workspace_and_keeps_the_gener
     std::fs::write(own.join("result.txt"), "42").unwrap();
     let general = workspace_folder(&daemon, None).await;
     std::fs::write(general.join("kept.txt"), "kept").unwrap();
-    let cleared = run(synevyr(daemon.home(), &["workspace", "clear", "--playbook", &name])).await;
+    let args = ["workspace", "clear", "--playbook", &name, "--yes"];
+    let cleared = run(synevyr(daemon.home(), &args)).await;
     assert_eq!(stdout(&cleared), format!("Cleared {name}'s workspace.\n"), "{}", stderr(&cleared));
     let files = run(synevyr(daemon.home(), &["workspace", "files", "--playbook", &name])).await;
     assert_eq!(stdout(&files), format!("No files are in {name}'s workspace.\n"));
     assert!(general.join("kept.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_clear_asks_first_and_clears_on_yes() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let folder = workspace_folder(&daemon, None).await;
+    std::fs::write(folder.join("draft.txt"), "draft").unwrap();
+    let mut command = synevyr(daemon.home(), &["workspace", "clear"]);
+    command.write_stdin("y\n");
+    let cleared = run(command).await;
+    assert_eq!(
+        stdout(&cleared),
+        "Delete every file in the general workspace? [y/N] Cleared the general workspace.\n",
+        "{}",
+        stderr(&cleared)
+    );
+    assert!(!folder.join("draft.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_clear_without_a_yes_keeps_every_file_and_names_the_flag() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let folder = workspace_folder(&daemon, None).await;
+    std::fs::write(folder.join("draft.txt"), "draft").unwrap();
+    let kept = run(synevyr(daemon.home(), &["workspace", "clear"])).await;
+    assert_eq!(kept.status.code(), Some(1));
+    assert!(
+        stderr(&kept).contains("Left the general workspace as it was. Answer y, or add --yes"),
+        "{}",
+        stderr(&kept)
+    );
+    assert!(folder.join("draft.txt").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]

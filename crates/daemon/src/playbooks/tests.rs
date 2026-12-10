@@ -157,7 +157,10 @@ fn checked_preauthorizing_a_tool_that_runs_at_g3_is_refused() {
     let spec = playbook(&["web.fetch"], &["web.fetch"]);
     let why = checked(spec, &Registry::default(), &raised, &[]).unwrap_err();
     assert_eq!((why.code, why.field()), (ErrorCode::INVALID_PARAMS, Some("/preauthorized/0")));
-    assert!(why.message.contains("G3"), "{why}");
+    assert_eq!(
+        why.message,
+        "web.fetch runs at G3, and a playbook can't pre-authorize a tool at G3."
+    );
 }
 
 /// The tool was raised to G3 after the playbook pre-authorized it. Saving the playbook again

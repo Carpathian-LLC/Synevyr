@@ -12,11 +12,19 @@ import { Notice } from "../components/Notice";
 import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
 import { PlaybookField } from "../components/PlaybookField";
+import { Tabs } from "../components/Stat";
 import { createFormFailure } from "../failure";
 import { keepFocus, moved, passFocus } from "../focus";
 import { useNav } from "../nav";
+import { Hooks } from "./Hooks";
 
 const PICK_FOR_ME = { value: "", label: "The only model connected" };
+
+type Tab = "steps" | "hooks";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "steps", label: "Steps" },
+  { key: "hooks", label: "Hooks" },
+];
 
 export interface WorkflowEditorProps {
   name: string | null;
@@ -62,6 +70,7 @@ function Editor(props: { original: api.Workflow | undefined }) {
     steps: original?.steps.map((step) => ({ ...step })) ?? [blankStep("model", 1)],
   });
   const [busy, setBusy] = createSignal(false);
+  const [tab, setTab] = createSignal<Tab>("steps");
   const failure = createFormFailure(() => fieldsOnScreen(draft.steps));
   const [playbooks] = createResource(api.playbooks);
 
@@ -140,78 +149,90 @@ function Editor(props: { original: api.Workflow | undefined }) {
           </Notice>
         )}
       </Show>
-      <Card>
-        <div class="form-pair">
-          <TextField
-            label="Name"
-            value={name()}
-            onInput={typed("/name", setName)}
-            error={failure.errorAt("/name")}
-          />
-          <TextField
-            label="What it's for (optional)"
-            value={description()}
-            onInput={typed("/description", setDescription)}
-            placeholder="Pulls the terms out of a contract and flags risks"
-            error={failure.errorAt("/description")}
-          />
-        </div>
-      </Card>
-      <div class="steps">
-        <For each={draft.steps}>
-          {(step, index) => {
-            const controls = (
-              <StepControls
-                first={index() === 0}
-                last={index() === draft.steps.length - 1}
-                onMove={(by) => move(index(), by)}
-                onRemove={() => remove(index())}
-              />
-            );
-            const errorAt = (key: keyof api.StepSpec) =>
-              failure.errorAt(`/steps/${index()}/${key}`);
-            const onChange = (change: Partial<api.StepSpec>) => update(index(), change);
-            return (
-              <Show
-                when={step.kind === "model"}
-                fallback={
-                  <ApprovalCheckpoint
+      <Show when={original}>
+        {(saved) => (
+          <>
+            <Tabs tabs={TABS} current={tab()} onSelect={setTab} />
+            <Show when={tab() === "hooks"}>
+              <Hooks workflow={saved().name} />
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={tab() === "steps"}>
+        <Card>
+          <div class="form-pair">
+            <TextField
+              label="Name"
+              value={name()}
+              onInput={typed("/name", setName)}
+              error={failure.errorAt("/name")}
+            />
+            <TextField
+              label="What it's for (optional)"
+              value={description()}
+              onInput={typed("/description", setDescription)}
+              placeholder="Pulls the terms out of a contract and flags risks"
+              error={failure.errorAt("/description")}
+            />
+          </div>
+        </Card>
+        <div class="steps">
+          <For each={draft.steps}>
+            {(step, index) => {
+              const controls = (
+                <StepControls
+                  first={index() === 0}
+                  last={index() === draft.steps.length - 1}
+                  onMove={(by) => move(index(), by)}
+                  onRemove={() => remove(index())}
+                />
+              );
+              const errorAt = (key: keyof api.StepSpec) =>
+                failure.errorAt(`/steps/${index()}/${key}`);
+              const onChange = (change: Partial<api.StepSpec>) => update(index(), change);
+              return (
+                <Show
+                  when={step.kind === "model"}
+                  fallback={
+                    <ApprovalCheckpoint
+                      step={step}
+                      number={index() + 1}
+                      controls={controls}
+                      errorAt={errorAt}
+                      onChange={onChange}
+                    />
+                  }
+                >
+                  <StepCard
                     step={step}
                     number={index() + 1}
                     controls={controls}
+                    models={api.loaded(models)?.models ?? []}
+                    playbooks={api.loaded(playbooks) ?? []}
                     errorAt={errorAt}
                     onChange={onChange}
                   />
-                }
-              >
-                <StepCard
-                  step={step}
-                  number={index() + 1}
-                  controls={controls}
-                  models={api.loaded(models)?.models ?? []}
-                  playbooks={api.loaded(playbooks) ?? []}
-                  errorAt={errorAt}
-                  onChange={onChange}
-                />
-              </Show>
-            );
-          }}
-        </For>
-      </div>
-      <div class="row">
-        <Button icon="plus" onClick={() => add("model")}>
-          Add a Model Step
-        </Button>
-        <Button icon="plus" onClick={() => add("approval")}>
-          Add an Approval
-        </Button>
-      </div>
-      <Show when={props.original}>
-        <DeleteCard
-          thing="Workflow"
-          detail="Its past runs stay in Runs."
-          onDelete={deleteWorkflow}
-        />
+                </Show>
+              );
+            }}
+          </For>
+        </div>
+        <div class="row">
+          <Button icon="plus" onClick={() => add("model")}>
+            Add a Model Step
+          </Button>
+          <Button icon="plus" onClick={() => add("approval")}>
+            Add an Approval
+          </Button>
+        </div>
+        <Show when={props.original}>
+          <DeleteCard
+            thing="Workflow"
+            detail="Its past runs stay in Runs."
+            onDelete={deleteWorkflow}
+          />
+        </Show>
       </Show>
     </Page>
   );

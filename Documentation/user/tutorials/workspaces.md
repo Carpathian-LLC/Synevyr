@@ -58,11 +58,15 @@ If a call couldn't run, its card says so, such as "Couldn't run code.run." follo
 
 ### 2. See what's in a workspace
 
-The app doesn't have a page for workspaces yet. Until it does, see, read and clear them from a terminal, as the next steps show.
+Select **Workspaces** under **Library** in the sidebar. **All Workspaces** lists General first, the workspace answers with no playbook share, then each playbook's, with how many files it holds and their size, such as `1 file · 84 bytes`.
+
+Select **General**. **General Files** lists `squares.py` with its size. Select it to read it: its text shows in a card of its own, and **Close** puts it away. A file that isn't text, such as an image, says so instead, and **Open Folder** shows it in your file manager.
+
+Each file has a delete button beside it, which deletes that file at once. **Clear** empties the whole workspace: it asks first, and **Clear Workspace** confirms. What either deletes can't be brought back. A workspace with nothing in it reads "No files yet".
 
 ## In a terminal
 
-The `synevyr` command does everything here.
+The `synevyr` command does everything the Workspaces page does, and gives each playbook its own workspace too.
 
 ### 3. Have a model write and run a script
 
@@ -172,10 +176,11 @@ Run `synevyr playbook list` to see every playbook.
 
 ```console
 $ synevyr workspace clear --playbook Coder
+Delete every file in Coder's workspace? [y/N] y
 Cleared Coder's workspace.
 ```
 
-This calls `workspace.clear`, which deletes every file and folder in Coder's workspace and leaves the general one as it was. It doesn't ask first, and what it deletes can't be brought back. Leave out `--playbook` to clear the general workspace.
+This asks first, then calls `workspace.clear`, which deletes every file and folder in Coder's workspace and leaves the general one as it was. What it deletes can't be brought back. Any answer but `y` or `yes` leaves the workspace as it was. Add `--yes` to clear it without asking, such as from a script. Leave out `--playbook` to clear the general workspace.
 
 ## For programs connected to Synevyr
 
@@ -195,4 +200,4 @@ A playbook no one saved is refused with `PLAYBOOK_NOT_FOUND` at `/playbook`. A p
 
 ## Keywords
 
-tutorial, workspaces, workspace, general workspace, playbook workspace, files, folder, run code, write code, Python, script, code.run, workspace.list, workspace.read, workspace.write, G1, standard library, no network, time limit, memory limit, file limits, synevyr workspace list, synevyr workspace files, synevyr workspace read, synevyr workspace delete, synevyr workspace clear, --playbook, workspace.files, workspace.delete, workspace.clear, PLAYBOOK_NOT_FOUND, WORKSPACE_FILE_NOT_FOUND, INVALID_PARAMS, path rules, not text, delete a file, clear a workspace, Python runtime missing, first run
+tutorial, workspaces, workspace, Workspaces page, All Workspaces, Open Folder, Clear Workspace, --yes, confirm before clearing, general workspace, playbook workspace, files, folder, run code, write code, Python, script, code.run, workspace.list, workspace.read, workspace.write, G1, standard library, no network, time limit, memory limit, file limits, synevyr workspace list, synevyr workspace files, synevyr workspace read, synevyr workspace delete, synevyr workspace clear, --playbook, workspace.files, workspace.delete, workspace.clear, PLAYBOOK_NOT_FOUND, WORKSPACE_FILE_NOT_FOUND, INVALID_PARAMS, path rules, not text, delete a file, clear a workspace, Python runtime missing, first run

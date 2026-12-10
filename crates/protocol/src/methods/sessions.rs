@@ -43,6 +43,11 @@ pub struct CompleteParams {
     /// playbook's tools (protocol 1.5). `None` offers every tool, with no instructions added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playbook: Option<String>,
+    /// The conversation this answer belongs to, an id the client keeps for it and replaces when
+    /// the conversation is cleared (protocol 1.6). A standing approval given in one of its
+    /// answers lasts into its later answers. `None` keeps each approval to this answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// Result of `session.complete`.

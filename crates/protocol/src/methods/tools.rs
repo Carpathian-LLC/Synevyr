@@ -4,15 +4,30 @@
 //! grade from G0 to G3 that says how much a call can change. A call at G2 or G3 waits for a
 //! person to approve it, unless the call is at G2 and the chat's or step's playbook
 //! pre-authorizes that tool, or a person gave the chat's answer or the run standing approval
-//! for it. A call at G3 always waits.
+//! for it. Nothing else lets a call at G3 skip the wait, except Auto: a person can set a tool
+//! to Auto from the app or the command line, and then its calls never wait, at any grade.
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Direction, MethodSpec, TOOL_DECIDE, TOOL_GRADE, TOOL_LIST};
+use super::{Direction, MethodSpec, TOOL_AUTO, TOOL_DECIDE, TOOL_GRADE, TOOL_LIST};
 use crate::{ErrorCode, RequestId};
+
+/// The clients a person drives by hand, by the name each gives before the `/` in
+/// `protocol.version`'s `client`: the desktop app and the command line. Only they may set a
+/// tool to Auto or take it off.
+pub const PERSON_CLIENTS: [&str; 2] = ["synevyr-app", "synevyr-cli"];
+
+/// Whether `client`, the name a connection gave in `protocol.version`, is one of
+/// [`PERSON_CLIENTS`] at any version. A client names itself, so this tells an agent's harness
+/// from the app only while the harness gives its own name.
+#[must_use]
+pub fn is_person_client(client: &str) -> bool {
+    let name = client.split_once('/').map_or(client, |(name, _)| name);
+    PERSON_CLIENTS.contains(&name)
+}
 
 /// How much a tool call can change, as `action-classification.md` section 1 defines it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -32,7 +47,7 @@ impl Grade {
     pub const ALL: [Self; 4] = [Self::G0, Self::G1, Self::G2, Self::G3];
 
     /// Whether a call at this grade waits for a person's approval when nothing
-    /// pre-authorizes it: G2 and G3.
+    /// pre-authorizes it and its tool isn't on Auto: G2 and G3.
     #[must_use]
     pub fn needs_approval(self) -> bool {
         self >= Self::G2
@@ -74,6 +89,10 @@ pub struct ToolInfo {
     /// The integration whose server offers it, or `None` for a tool Synevyr ships.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<String>,
+    /// `true` when a person set it to Auto, so its calls run without asking at any grade
+    /// (protocol 1.6). Its grade still says how much a call can change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 /// Result of `tool.list`.
@@ -92,6 +111,16 @@ pub struct GradeToolParams {
     /// starts at puts it back where it started: its floor for a tool Synevyr ships, and G3 for
     /// an integration's tool, whose floor is G1.
     pub grade: Grade,
+}
+
+/// Parameters of `tool.auto` (protocol 1.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoToolParams {
+    /// The tool to change.
+    pub tool: String,
+    /// `true` sets it to Auto, so its calls run without asking at any grade; `false` takes it
+    /// off, so they wait again as its grade says.
+    pub auto: bool,
 }
 
 /// Where one tool call stands.
@@ -131,16 +160,19 @@ pub struct ToolCallInfo {
     /// What went back to the model: the tool's output, or why it failed or didn't run. `None`
     /// until it finishes.
     pub result: Option<String>,
-    /// What let a G2 call run without asking a person, or `None` when it asked or didn't need
-    /// to (protocol 1.6).
+    /// What let a call at G2 or G3 run without asking a person, or `None` when it asked or
+    /// didn't need to (protocol 1.6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<CallGrant>,
 }
 
-/// What let a G2 call run without asking a person (protocol 1.6).
+/// What let a call at G2 or G3 run without asking a person (protocol 1.6). Only `Auto` lets a
+/// G3 call run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallGrant {
+    /// A person set the tool to Auto.
+    Auto,
     /// The playbook the chat or step takes on pre-authorizes the tool.
     Playbook {
         /// The playbook's name when the call ran.
@@ -174,7 +206,7 @@ pub struct DecideCallParams {
     /// answer or run go without asking, up to the same bound as a playbook's
     /// pre-authorization (protocol 1.6). Each call it lets run names the approved call in its
     /// `grant`. It lapses when the chat's answer or the run ends, or the daemon stops. A G3
-    /// tool asks every time, so it can't be approved this way.
+    /// call can't be approved this way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub standing: bool,
 }
@@ -195,6 +227,16 @@ pub(super) const GRADE: MethodSpec = MethodSpec {
     params: "GradeToolParams",
     result: "ToolInfo",
     errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::TOOL_NOT_FOUND, ErrorCode::GRADE_BELOW_FLOOR],
+};
+
+pub(super) const AUTO: MethodSpec = MethodSpec {
+    name: TOOL_AUTO,
+    direction: Direction::Request,
+    summary: "Sets a tool to Auto, so its calls run without asking at any grade, or takes it \
+              off. Only the app and the command line may send it.",
+    params: "AutoToolParams",
+    result: "ToolInfo",
+    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::INVALID_PARAMS, ErrorCode::TOOL_NOT_FOUND],
 };
 
 pub(super) const DECIDE: MethodSpec = MethodSpec {

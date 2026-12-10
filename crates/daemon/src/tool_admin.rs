@@ -1,11 +1,11 @@
-//! `tool.list`, `tool.grade` and `tool.decide`.
+//! `tool.list`, `tool.grade`, `tool.auto` and `tool.decide`.
 
 #[cfg(test)]
 mod tests;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, DecideCallParams, GradeToolParams, ToolCallInfo, ToolsResult,
+    self, AutoToolParams, DecideCallParams, GradeToolParams, ToolCallInfo, ToolsResult,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 use tokio::sync::oneshot;
@@ -55,7 +55,32 @@ pub async fn grade(call: &Call, params: GradeToolParams) -> Result<Value, RpcErr
     // changes later holds.
     let set = (params.grade != tool.start()).then_some(params.grade);
     shared.store.set_tool_grade(tool.name(), set).await?;
-    result(methods::TOOL_GRADE, &tool.info(params.grade))
+    let auto = shared.store.auto_tools().await?.contains(tool.name());
+    result(methods::TOOL_GRADE, &tool.info(params.grade, auto))
+}
+
+/// Sets a tool to Auto, so its calls run without asking at any grade, or takes it off. Only
+/// a person sets it, so it's taken only from the app and the command line: a model or an
+/// agent's harness never puts its own tools on Auto. A call already waiting keeps waiting.
+///
+/// # Errors
+///
+/// Fails with `INVALID_PARAMS` at `/auto` from any other client, and with `TOOL_NOT_FOUND` at
+/// `/tool` when no tool has that name.
+pub async fn auto(call: &Call, params: AutoToolParams) -> Result<Value, RpcError> {
+    if !methods::is_person_client(&call.client) {
+        let why = "Only a person can turn Auto on or off, from the Synevyr app or the synevyr \
+                   command line.";
+        return Err(RpcError::with_field(ErrorCode::INVALID_PARAMS, "/auto", why));
+    }
+    let shared = &call.shared;
+    // Held to the write, as for a grade, so no integration removed meanwhile leaves its tool
+    // on Auto for the next tool of that name.
+    let _changing = shared.tools.integrated().changing().await;
+    let tool = found(&shared.tools, &params.tool, "/tool")?;
+    shared.store.set_tool_auto(tool.name(), params.auto).await?;
+    let grade = tool.graded(&shared.store.tool_grades().await?);
+    result(methods::TOOL_AUTO, &tool.info(grade, params.auto))
 }
 
 /// The tool `name` names, or `TOOL_NOT_FOUND` pointing at `field`, the param that holds the

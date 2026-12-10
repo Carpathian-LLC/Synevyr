@@ -1,30 +1,69 @@
 //! The starter playbooks and skills, filed by category. The first three of each came with their
 //! tables. These migrations give every playbook and skill a category, file those three, then
 //! seed the rest once, so a starter a person edits or deletes stays that way. Each seeding
-//! migration lists its starters in temporary tables, and `seeding!` copies them in.
+//! migration lists its starters in temporary tables, and `seeding!` copies them in. Another
+//! flags every starter, so a later migration tells one from a person's own by its flag. The
+//! seeding migrations keep the ten categories they ran with, since a store that ran them before
+//! the flag migration is matched on those names; `MERGE_MIGRATION` then folds the ten into the
+//! five used now: Research, Writing, Data, Defense and Security Testing.
 
 #[cfg(test)]
 mod tests;
 
-/// One seeding migration: `$starters`, which fills the temporary tables `new_playbooks`,
-/// `new_skills`, `new_tools` and `new_links`, between the SQL that makes those tables and the
-/// SQL that copies them in and drops them.
-///
-/// A playbook or skill already saved under a starter's name is the person's own, so it's kept as
-/// it is, and that playbook isn't given the starter's tools or skills. No request is served until
-/// every migration has run, so a skill with no category is one a person saved before categories
-/// existed, and no starter includes it.
-macro_rules! seeding {
-    ($starters:literal) => {
-        concat!(
-            "
+/// The SQL that makes the temporary tables a list of starters fills: `new_playbooks`,
+/// `new_skills`, `new_tools` and `new_links`.
+macro_rules! listing_tables {
+    () => {
+        "
     CREATE TEMP TABLE new_playbooks
         (name TEXT, category TEXT, description TEXT, instructions TEXT);
     CREATE TEMP TABLE new_skills (name TEXT, category TEXT, description TEXT, text TEXT);
     CREATE TEMP TABLE new_tools
         (playbook TEXT, position INTEGER, tool TEXT, preauthorized INTEGER);
     CREATE TEMP TABLE new_links (playbook TEXT, position INTEGER, skill TEXT);
-",
+"
+    };
+}
+
+/// The SQL that drops the tables `listing_tables!` makes.
+macro_rules! listing_dropped {
+    () => {
+        "
+    DROP TABLE new_playbooks;
+    DROP TABLE new_skills;
+    DROP TABLE new_tools;
+    DROP TABLE new_links;
+"
+    };
+}
+
+/// The first three starter playbooks and skills, which came with their tables, listed by name
+/// and category: Writer and Plain language under Writing, Researcher and Source checking under
+/// Research, and Blue team and Phishing triage under Defense.
+macro_rules! first_starters {
+    () => {
+        "
+    INSERT INTO new_playbooks (name, category) VALUES
+        ('Writer', 'Writing'), ('Researcher', 'Research'), ('Blue team', 'Defense');
+    INSERT INTO new_skills (name, category) VALUES
+        ('Plain language', 'Writing'), ('Source checking', 'Research'),
+        ('Phishing triage', 'Defense');
+"
+    };
+}
+
+/// One seeding migration: `$starters`, which fills the temporary tables `listing_tables!`
+/// makes, between that SQL and the SQL that copies them in and drops them.
+///
+/// A playbook or skill already saved under a starter's name is the person's own, so it's kept as
+/// it is, and that playbook isn't given the starter's tools or skills. No request is served until
+/// every migration has run, so a skill with no category is one a person saved before categories
+/// existed, and no starter includes it. These migrations ran before starters had a flag; a
+/// seeding migration after `FLAG_MIGRATION` links only skills flagged as starters.
+macro_rules! seeding {
+    ($starters:expr) => {
+        concat!(
+            listing_tables!(),
             $starters,
             "
     CREATE TEMP TABLE own_playbooks AS
@@ -45,12 +84,9 @@ macro_rules! seeding {
         FROM new_links
         WHERE playbook NOT IN (SELECT name FROM own_playbooks)
           AND skill IN (SELECT name FROM skills WHERE category <> '');
-    DROP TABLE new_playbooks;
-    DROP TABLE new_skills;
-    DROP TABLE new_tools;
-    DROP TABLE new_links;
     DROP TABLE own_playbooks;
-"
+",
+            listing_dropped!()
         )
     };
 }
@@ -61,19 +97,68 @@ pub(super) mod review;
 pub(super) mod web;
 
 /// A category for every playbook and skill, empty for the ones a person saved, and the first
-/// starters filed by name: Writer and Plain language under Writing, Researcher and Source
-/// checking under Research, and Blue team and Phishing triage under Defense.
-pub(super) const CATEGORY_MIGRATION: &str = "
+/// starters filed by name, as `first_starters!` lists them.
+pub(super) const CATEGORY_MIGRATION: &str = concat!(
+    "
     ALTER TABLE playbooks ADD COLUMN category TEXT NOT NULL DEFAULT '';
     ALTER TABLE skills ADD COLUMN category TEXT NOT NULL DEFAULT '';
-    UPDATE playbooks SET category = CASE name
-        WHEN 'Writer' THEN 'Writing'
-        WHEN 'Researcher' THEN 'Research'
-        ELSE 'Defense' END
-    WHERE name IN ('Writer', 'Researcher', 'Blue team');
-    UPDATE skills SET category = CASE name
-        WHEN 'Plain language' THEN 'Writing'
-        WHEN 'Source checking' THEN 'Research'
-        ELSE 'Defense' END
-    WHERE name IN ('Plain language', 'Source checking', 'Phishing triage');
+",
+    listing_tables!(),
+    first_starters!(),
+    "
+    UPDATE playbooks SET category =
+        (SELECT category FROM new_playbooks WHERE new_playbooks.name = playbooks.name)
+    WHERE name IN (SELECT name FROM new_playbooks);
+    UPDATE skills SET category =
+        (SELECT category FROM new_skills WHERE new_skills.name = skills.name)
+    WHERE name IN (SELECT name FROM new_skills);
+",
+    listing_dropped!()
+);
+
+/// Migration 18: a `starter` flag on every playbook and skill, set on each starter still filed
+/// where its migration filed it. The starters were seeded only under free names, so a person's
+/// own playbook or skill under a starter's name kept its own category and stays unflagged, as
+/// does a starter a person filed elsewhere. Every starter is listed again to find them, and
+/// every playbook or skill a person saves from now on starts unflagged.
+pub(super) const FLAG_MIGRATION: &str = concat!(
+    "
+    ALTER TABLE playbooks ADD COLUMN starter INTEGER NOT NULL DEFAULT 0 CHECK (starter IN (0, 1));
+    ALTER TABLE skills ADD COLUMN starter INTEGER NOT NULL DEFAULT 0 CHECK (starter IN (0, 1));
+",
+    listing_tables!(),
+    first_starters!(),
+    general::listing!(),
+    recon::listing!(),
+    web::listing!(),
+    review::listing!(),
+    "
+    UPDATE playbooks SET starter = 1
+    WHERE (name, category) IN (SELECT name, category FROM new_playbooks);
+    UPDATE skills SET starter = 1 WHERE (name, category) IN (SELECT name, category FROM new_skills);
+",
+    listing_dropped!()
+);
+
+/// Migration 23: the ten categories the starters were seeded under, folded into five. Reporting
+/// joins Writing, Configuration Review and Reconnaissance join Defense, and Network Assessment,
+/// Web Application Testing and API Testing become Security Testing. Every playbook and skill
+/// under one of them moves, a person's own included, matched trimmed and without case as a
+/// level's categories are, so a playbook gated before keeps its gate. A starter keeps its flag.
+pub(super) const MERGE_MIGRATION: &str = "
+    CREATE TEMP TABLE merged (old TEXT PRIMARY KEY, new TEXT NOT NULL);
+    INSERT INTO merged VALUES
+        ('reporting', 'Writing'),
+        ('configuration review', 'Defense'),
+        ('reconnaissance', 'Defense'),
+        ('network assessment', 'Security Testing'),
+        ('web application testing', 'Security Testing'),
+        ('api testing', 'Security Testing');
+    UPDATE playbooks SET category =
+        (SELECT new FROM merged WHERE old = lower(trim(playbooks.category)))
+    WHERE lower(trim(category)) IN (SELECT old FROM merged);
+    UPDATE skills SET category =
+        (SELECT new FROM merged WHERE old = lower(trim(skills.category)))
+    WHERE lower(trim(category)) IN (SELECT old FROM merged);
+    DROP TABLE merged;
 ";

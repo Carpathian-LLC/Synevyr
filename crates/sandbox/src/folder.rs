@@ -13,7 +13,7 @@ use std::time::UNIX_EPOCH;
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, Metadata};
-use lookup::{locate, walk};
+use lookup::{MAX_WALKED, locate, walk};
 
 use crate::SandboxError;
 use crate::path::{joined, refuse, split_path};
@@ -177,7 +177,10 @@ impl Folder {
     pub fn over_limits(&self) -> Result<Option<String>, SandboxError> {
         let usage = self.usage()?;
         let Limits { files, bytes, .. } = self.limits;
-        if usage.more || usage.files > files {
+        if usage.more {
+            return Ok(Some(format!("more than {MAX_WALKED} files and folders")));
+        }
+        if usage.files > files {
             return Ok(Some(format!("more than {files} files")));
         }
         Ok((usage.bytes > bytes).then(|| format!("more than {bytes} bytes")))
@@ -309,7 +312,13 @@ impl Folder {
         let usage = self.usage_in(dir)?;
         let Limits { files, bytes, .. } = self.limits;
         let count = usage.files.saturating_add(usize::from(replaced.is_none()));
-        if usage.more || count > files {
+        if usage.more {
+            return refuse(format!(
+                "The workspace holds more than {MAX_WALKED} files and folders. Delete what it \
+                 no longer needs first."
+            ));
+        }
+        if count > files {
             return refuse(format!(
                 "The workspace would hold more than {files} files. Delete files it no longer \
                  needs first."

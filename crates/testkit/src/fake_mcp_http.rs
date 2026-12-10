@@ -181,8 +181,9 @@ impl FakeMcpHttp {
         wait_for(&self.state.listing_held, missing, why).await;
     }
 
-    /// Answers the `tools/list` held open, and holds no more, as a slow server that answers
-    /// at last does.
+    /// Answers one `tools/list` held open, as a slow server that answers at last does, and
+    /// holds none that comes after. A second listing held open at the same time stays held,
+    /// so a test that holds one listing at a time is the one this releases.
     pub fn release_tool_listings(&self) {
         self.state.holds_listings.store(false, Ordering::SeqCst);
         self.state.listing_released.notify_one();

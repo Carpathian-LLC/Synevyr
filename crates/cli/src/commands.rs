@@ -25,7 +25,7 @@ use synevyr_protocol::methods::{
     AddProviderParams, ChatMessage, CompleteParams, Role, ToolCallInfo,
 };
 use toolkit::Cursor;
-pub use toolkit::{decide_call, grade_tool, parse_grade, tools};
+pub use toolkit::{auto_tool, decide_call, grade_tool, parse_auto, parse_grade, tools};
 pub use workspaces::{
     clear_workspace, delete_workspace_file, read_workspace_file, workspace_files, workspaces,
 };
@@ -181,6 +181,7 @@ pub async fn ask(
         model,
         messages: vec![ChatMessage { role: Role::User, content: prompt.to_owned(), echo: None }],
         playbook,
+        conversation: None,
     };
     let terminal = toolkit::terminal_lines();
     let cursor = Cell::new(Cursor::LineStart);

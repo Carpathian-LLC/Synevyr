@@ -1,22 +1,26 @@
 //! What the window's commands run against: the daemon for this user, reached the way every
 //! client reaches it, and started inside the app when none is running.
 
+mod accounts;
+mod hooks;
 mod integrations;
 mod runs;
 mod streams;
+mod suggestions;
 #[cfg(test)]
 mod tests;
+mod workspaces;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use synevyr_client::{Client, ClientError};
-use synevyr_daemon::{Daemon, PythonRuntime, SecretStore};
+use synevyr_daemon::{Daemon, Issuer, PythonRuntime, SecretStore};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{
-    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, Grade, KeepMemoryParams,
-    ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo, SavePlaybookParams,
-    SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo, ToolInfo,
-    WorkflowInfo, WriteMemoryParams,
+    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, DecideCallParams, Grade,
+    KeepMemoryParams, ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo,
+    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
+    ToolInfo, WorkflowInfo, WriteMemoryParams,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -168,13 +172,17 @@ impl Backend {
         Ok(self.client().await?.grade_tool(tool, grade).await?)
     }
 
-    /// Runs or declines a waiting tool call, from a chat or a run.
+    /// Puts `tool` on Auto, so its calls run without asking at any grade, or takes it off.
+    pub async fn auto_tool(&self, tool: &str, auto: bool) -> Result<ToolInfo, CommandError> {
+        Ok(self.client().await?.auto_tool(tool, auto).await?)
+    }
+
+    /// Runs or declines a waiting tool call, from a chat or a run, as `params` asks.
     pub async fn decide_call(
         &self,
-        call: &str,
-        approve: bool,
+        params: &DecideCallParams,
     ) -> Result<ToolCallInfo, CommandError> {
-        Ok(self.client().await?.decide_call(call, approve).await?)
+        Ok(self.client().await?.decide_call_with(params).await?)
     }
 
     /// Every workflow with its most recent run.
@@ -298,7 +306,7 @@ async fn embed(
     secrets: Arc<dyn SecretStore>,
     python: PythonRuntime,
 ) -> Result<Embedded, AppError> {
-    let daemon = Daemon::bind_with(home, secrets, python).await?;
+    let daemon = Daemon::bind_with(home, secrets, python, Issuer::carpathian()).await?;
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
         // It serves until `stop` sends, since a connection the system refuses never stops it.

@@ -2,11 +2,13 @@
 covers:
   - synevyr tool list
   - synevyr tool grade
+  - synevyr tool auto
   - synevyr tool decide
   - synevyr ask
   - synevyr models
   - tool.list
   - tool.grade
+  - tool.auto
   - tool.decide
   - session.tool
 ---
@@ -15,7 +17,7 @@ covers:
 
 A tool is something a model can do besides write: read the clock, work out a sum, read what a workflow run produced, fetch a web page, suggest a fact for its playbook to remember, or keep files and run Python code in its workspace. When you ask a question, the model decides whether it needs a tool and calls it, Synevyr runs the call on your machine, and the model answers with the result in hand. Ask "What's 17.5% of 2,340?" and the model hands the sum to `math.calculate` instead of guessing at it.
 
-Some calls only read, so they run at once. Others reach past your machine, so they wait for you to say yes first. By the end of this tutorial you'll know which is which, how to change it, and how to answer a call that waits: in the app first, then from a terminal.
+Some calls only read, so they run at once. Others reach past your machine, so they wait for you to say yes first. By the end of this tutorial you'll know which is which, how to change it, how to let a tool you trust run without asking, and how to answer a call that waits: in the app first, then from a terminal.
 
 You need:
 
@@ -33,7 +35,7 @@ Select **Toolkit**, under **Library** in the sidebar. Synevyr has these ten tool
 - `memory.search` searches the facts you kept for the playbook in use.
 - `memory.suggest` suggests a fact for the playbook to remember. It waits for you to keep it.
 - `runs.read_output` reads what a workflow run produced, step by step. Asked for a step the run doesn't have, it tells the model which steps there are, or that the run has none.
-- `time.now` reads the current date and time, in UTC.
+- `time.now` reads the current date and time, in UTC and in your computer's time zone, with that zone's name, such as `America/New_York`.
 - `web.fetch` fetches a web page and gives the model its text. It won't fetch an address on your machine or your private network.
 - `workspace.list` lists the files in the model's workspace, with each one's size and when it last changed.
 - `workspace.read` reads a text file in the workspace.
@@ -45,20 +47,23 @@ A tool from an MCP server you connected gets a card too, which names the integra
 
 A model you ask without a playbook is offered every one of them but the two memory tools, since memories belong to a playbook. A model you ask with a playbook is offered only the tools the playbook lists, as [Playbooks](playbooks.md) shows, and [Memories](memories.md) shows the memory tools at work.
 
-A tool's grade says how hard its call is to take back. The **Grade** list on each card puts it in plain words:
+A tool's level decides whether its calls ask you first. Four levels are grades, G0 to G3, which say how hard a call is to take back, and the fifth is Auto. The **Level** list on each card puts them in plain words:
 
-- **G0**, Runs at once, only reads: nothing changes.
-- **G1**, Runs at once, makes a change on your machine you can undo.
-- **G2**, Asks you first, reaches outside your machine: other people or other systems can see it, or undoing it is costly. Fetching a page counts, since the site sees the request.
-- **G3**, Asks you first, can't be undone.
+- **G0 · Only reads, never asks**: nothing changes.
+- **G1 · Changes this computer, can be undone, never asks**, such as a file in the model's workspace.
+- **G2 · Reaches outside this computer, asks first**: other people or other systems can see it, or undoing it is costly. Fetching a page counts, since the site sees the request.
+- **G3 · Can't be undone, asks first**, every time: unlike G2, no playbook or **Approve and Let It Run** skips it.
+- **Auto · Never asks**, at any grade, as step 5 shows.
 
-Calls at G0 and G1 run without asking. Calls at G2 and G3 wait until you approve them. A tool's floor is the lowest grade it can be set to, and each of these ten starts at its floor. Three start at G1, since each changes only files on your machine: `memory.suggest` adds a suggestion to your list, which you can discard, and `workspace.write` and `code.run` change files in a workspace, which you can delete or clear. A write replaces what a file held, and Synevyr keeps no earlier copy, so raise either one to G2 if you'd rather approve each. The Toolkit gets its list from `tool.list`.
+Select the question mark at the end of the page's opening line, **How levels work**, and a window titled **Tool levels** explains each level and the ways a call skips asking. Press Esc or select **Close** to go back to the Toolkit.
 
-### 2. Change a tool's grade
+Calls at G0 and G1 run without asking. Calls at G2 and G3 wait until you approve them, unless the tool is on Auto. A tool's floor is the lowest grade it can be set to, and each of these ten starts at its floor. Three start at G1, since each changes only files on your machine: `memory.suggest` adds a suggestion to your list, which you can discard, and `workspace.write` and `code.run` change files in a workspace, which you can delete or clear. A write replaces what a file held, and Synevyr keeps no earlier copy, so raise either one to G2 if you'd rather approve each. The Toolkit gets its list from `tool.list`.
 
-Say you'd rather approve each time a model reads the clock. On the `time.now` card, pick **G2 · Asks you first, reaches outside your machine** from **Grade**. It's saved as soon as you pick it, through `tool.grade`, and Synevyr keeps it across restarts. From now on a `time.now` call waits for you, like the fetch in step 3. Pick **G0** to put it back.
+### 2. Change a tool's level
 
-The list starts at the tool's floor, so `web.fetch` offers only G2 and G3, and its card says "The lowest it can go is G2." If Synevyr turns a grade down, the list turns red with the reason under it and goes back to the grade the tool had.
+Say you'd rather approve each time a model reads the clock. On the `time.now` card, pick **G2 · Reaches outside this computer, asks first** from **Level**. It's saved as soon as you pick it, through `tool.grade`, and Synevyr keeps it across restarts. From now on a `time.now` call waits for you, like the fetch in step 3. Pick **G0** to put it back.
+
+The grades start at the tool's floor, so `web.fetch` offers only G2 and G3, then Auto, and its card says "The lowest it can go is G2." If Synevyr turns a level down, the list turns red with the reason under it and goes back to the level the tool had.
 
 ### 3. Approve a call in Chat
 
@@ -70,21 +75,34 @@ A declined call reads Declined. The model hears that you declined it, and it ans
 
 A call waits as long as it takes you to decide. Select **Stop** while it waits, or leave Chat, and the whole answer stops: the call never runs, and its card reads Stopped when you come back. A call that already ran keeps its own ending, Done or Failed, whether the answer finished or you stopped it.
 
-You don't have to approve every call. When a model will call the same tool again and again, such as fetching one page after another, select **Approve and Let It Run** instead of **Approve**. Chat sends `tool.decide` with `standing` set: the call runs, and this answer's later calls of the same tool go ahead without asking, up to 16 of them. Each of those cards reads **Ran on your standing approval**.
+You don't have to approve every call. When a model will call the same tool again and again, such as fetching one page after another, select **Approve and Let It Run** instead of **Approve**. Chat sends `tool.decide` with `standing` set: the call runs, and this chat's later calls of the same tool go ahead without asking, up to 16 of them, in this answer and the ones after it. Each of those cards reads "Ran without asking, on your standing approval."
 
 Some calls still ask:
 
-- A tool at G3 asks every time, so its card has no **Approve and Let It Run**. An integration's tools start at G3. Raise a tool to G3 while the answer goes, and its next call asks again.
+- A tool at G3 asks every time, unless it's on Auto, so its card has no **Approve and Let It Run**. An integration's tools start at G3. Raise a tool to G3 while the answer goes, and its next call asks again.
 - A call of another tool asks the first time, as any call would.
 - After 16 calls of the tool, the next one asks again. Approve it the same way for 16 more.
 
-A standing approval lasts only for this answer. It's gone when the answer finishes, when you select **Stop** or leave Chat, or when Synevyr quits, so your next message asks again. If the answer stops before your approval reaches the call, nothing stands. To stop a tool from asking at all, lower its grade below G2 where its floor allows, as in step 2.
+A standing approval lasts for this chat. Each message you send carries the chat's conversation id in `session.complete`, so an approval given in one answer still stands in the next. It's gone when you select **New Chat**, when Synevyr quits, or once you've given standing approvals in 64 other chats since you last used this one, and then the tool asks again. If the answer stops before your approval reaches the call, nothing stands. To stop a tool from asking at all, lower its grade below G2 where its floor allows, as in step 2, or put it on Auto, as in step 5.
 
 ### 4. Approve a run's call in Approvals
 
 A model step in a workflow calls tools the same way a chat does. When one of its calls waits, the run waits with it, and it keeps waiting if Synevyr restarts. The count beside **Approvals** in the sidebar goes up by one, and **Approvals** shows the call's card with **Approve** and **Decline**, alongside any approval steps that are waiting. Once you decide, the count goes down at once, and keyboard focus moves to the same button on the next card waiting, as it does for an approval step in [Workflows](workflows.md). The run's page under **Runs** shows every call each step made, with its result on request, and you can decide a waiting call there too: focus moves once the page shows your decision, to the same button on the next call waiting or the one above, else to the page's heading, the workflow's name. If your decision went through but the page couldn't load the run again, it says "Couldn't reload the run." and why, and tries again every two seconds until it can, as it does whenever the page loses touch with Synevyr, such as while Synevyr restarts. If a decision doesn't go through, such as when the run moved on before it arrived, the card says so, and that note stays with that call: the next call waiting gets a clean card. **Approve and Let It Run** works on a run's call too, and lasts for the rest of that run, as [Workflows](workflows.md) shows.
 
-### 5. Spot a model that takes no tools
+### 5. Let a tool run on Auto
+
+Say a workflow fetches pages through the night while you're away, and you trust `web.fetch` with whatever page its model picks. On the `web.fetch` card, pick **Auto · Never asks** from **Level**. `web.fetch` reaches outside this computer, so the card asks first: "Let web.fetch run without asking? It reaches outside this computer, and it won't wait for you." Select **Set to Auto** to go ahead, or **Cancel** to keep the level it had. A tool at G0 or G1 goes on Auto as soon as you pick it, since it never asked.
+
+It's saved through `tool.auto`, and Synevyr keeps it across restarts. From now on every `web.fetch` call runs without asking, in Chat and in runs, at any grade: G3, and a tool from an integration, included. Its card reads "Ran without asking (Auto)." Auto skips the question and nothing else:
+
+- The tool keeps its grade, and each call is still recorded with it, so a run's page shows a G2 call that ran on Auto.
+- **Stop** in Chat and **Stop Run** on a run still stop a call that's running.
+- A playbook that needs an access level still won't run without it.
+- A call that was already waiting when you picked Auto keeps waiting for you. Calls after it don't ask.
+
+Only you set Auto, from the app or the `synevyr` command. Synevyr refuses it from any other program connected to it, such as an agent's harness, and no model can call it. To take a tool off Auto, pick one of its grades from **Level**, and its calls ask again from the next one.
+
+### 6. Spot a model that takes no tools
 
 Some models take no tools, and their server says so when Synevyr offers them. Synevyr then asks again without tools, so you still get an answer, and the answer carries a **No tools** pill. Synevyr remembers the model from then on: the **Model** list in Chat and in a workflow step reads "No tools" after its name, and so does its row on the **Models** tab under **Connections**.
 
@@ -92,27 +110,27 @@ Some models take no tools, and their server says so when Synevyr offers them. Sy
 
 The `synevyr` command does everything the app does here.
 
-### 6. See the tools
+### 7. See the tools
 
 ```console
 $ synevyr tool list
-TOOL              GRADE  FLOOR
-code.run          G1     G1
-math.calculate    G0     G0
-memory.search     G0     G0
-memory.suggest    G1     G1
-runs.read_output  G0     G0
-time.now          G0     G0
-web.fetch         G2     G2
-workspace.list    G0     G0
-workspace.read    G0     G0
-workspace.write   G1     G1
-Calls at G2 and G3 wait for you to approve them.
+TOOL              GRADE  FLOOR  AUTO
+code.run          G1     G1     off
+math.calculate    G0     G0     off
+memory.search     G0     G0     off
+memory.suggest    G1     G1     off
+runs.read_output  G0     G0     off
+time.now          G0     G0     off
+web.fetch         G2     G2     off
+workspace.list    G0     G0     off
+workspace.read    G0     G0     off
+workspace.write   G1     G1     off
+Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.
 ```
 
-This calls `tool.list`, the same list the Toolkit shows, with each tool's grade and floor.
+This calls `tool.list`, the same list the Toolkit shows, with each tool's grade, its floor and whether it's on Auto.
 
-### 7. Let a model use a tool
+### 8. Let a model use a tool
 
 ```console
 $ synevyr ask --model ollama/llama3.2 "What's 17.5% of 2,340?"
@@ -124,7 +142,7 @@ The model called `math.calculate`, which runs at G0, so `ask` didn't stop to ask
 
 The model decides whether to call a tool. If it answers from what it already knows, no tool runs.
 
-### 8. Approve a call that waits
+### 9. Approve a call that waits
 
 Ask for something only a web page can tell you:
 
@@ -160,7 +178,7 @@ I can't open the page without the fetch, so I can't say what it holds.
 
 A call waits as long as it takes you to decide. There's no time limit.
 
-### 9. Raise a tool's grade
+### 10. Raise a tool's grade
 
 Say you'd rather approve each time a model reads the clock. Raise `time.now` to G2:
 
@@ -169,7 +187,7 @@ $ synevyr tool grade time.now G2
 time.now runs at G2 now. Its calls wait for you to approve them.
 ```
 
-This calls `tool.grade`. From now on, a `time.now` call waits like the fetch in step 8. Synevyr keeps the grade you set, across restarts. The grade works in either case, so `g2` does the same.
+This calls `tool.grade`. From now on, a `time.now` call waits like the fetch in step 9. Synevyr keeps the grade you set, across restarts. The grade works in either case, so `g2` does the same.
 
 Put it back the same way:
 
@@ -190,7 +208,25 @@ A name no tool has stops with `error: There's no tool named` and the name, and t
 
 A tool from an MCP server you connected doesn't start at its floor. It starts at G3 and can go down to G1, as [Integrations](integrations.md) shows.
 
-### 10. Decide a call from somewhere else
+### 11. Put a tool on Auto
+
+To let a tool you trust run without asking at any grade, as in step 5, put it on Auto:
+
+```console
+$ synevyr tool auto web.fetch on
+web.fetch is on Auto now. Its calls run without asking, at any grade.
+```
+
+This calls `tool.auto`. `web.fetch` keeps its grade, so `synevyr tool list` shows its row as `web.fetch  G2  G2  on`, and `ask` runs its calls without stopping to ask you. The command asks for no confirmation, since you typed what you meant. Take it off the same way, and its calls ask again:
+
+```console
+$ synevyr tool auto web.fetch off
+web.fetch is off Auto now and runs at G2. Its calls wait for you to approve them.
+```
+
+`on` and `off` work in either case. Grading a tool that's on Auto keeps it on Auto, and says so: `synevyr tool grade web.fetch G3` prints `web.fetch runs at G3 now. It's on Auto, so its calls run without asking.` A name no tool has stops with the same error as `synevyr tool grade`.
+
+### 12. Decide a call from somewhere else
 
 A call that waits in a run, as in step 4, can be decided from a terminal too. Any program connected to Synevyr can see the call's id: a chat gets it in `session.tool`, and `run.get` lists every call a run's model step made. Give that id to `synevyr tool decide`:
 
@@ -208,9 +244,9 @@ $ synevyr tool decide r12-1-0-0 --decline
 error: No tool call r12-1-0-0 is waiting for a decision. It was decided already, or its chat or run stopped.
 ```
 
-### 11. Spot a model that takes no tools
+### 13. Spot a model that takes no tools
 
-A model that takes no tools, as in step 5, still gets you an answer, and the last line marks it:
+A model that takes no tools, as in step 6, still gets you an answer, and the last line marks it:
 
 ```console
 $ synevyr ask --model ollama/gemma:2b "Hi"
@@ -243,4 +279,4 @@ error: The model called tools for 16 rounds without answering, so it was stopped
 
 ## Keywords
 
-tutorial, tools, tool calls, models call tools, Toolkit, Library, Grade list, Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, Ctrl-C, no terminal, tool.list, tool.grade, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings
+tutorial, tools, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings

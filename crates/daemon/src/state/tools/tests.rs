@@ -170,3 +170,19 @@ async fn update_call_grant_reads_back_on_the_run_and_in_the_steps_rounds() {
     let rounds = store.step_rounds(run, 0).await.unwrap();
     assert_eq!(rounds[0].calls[0].info.grant, Some(standing));
 }
+
+/// A call Auto let run says so, and one that asked after it says nothing.
+#[tokio::test]
+async fn update_call_grant_auto_reads_back_and_a_later_update_without_one_clears_it() {
+    let (store, run) = running().await;
+    recorded(&store, run).await;
+    let at = |seq| CallAt { run, position: 0, round: 0, seq };
+    store.update_call(at(0), CallStatus::Running, None, Some(CallGrant::Auto)).await.unwrap();
+    store.update_call(at(1), CallStatus::Running, None, Some(CallGrant::Auto)).await.unwrap();
+    store.update_call(at(1), CallStatus::Waiting, None, None).await.unwrap();
+    let calls = store.run_info(run).await.unwrap().unwrap().steps[0].calls.clone();
+    let grants: Vec<_> = calls.into_iter().map(|call| call.grant).collect();
+    assert_eq!(grants, [Some(CallGrant::Auto), None]);
+    let rounds = store.step_rounds(run, 0).await.unwrap();
+    assert_eq!(rounds[0].calls[0].info.grant, Some(CallGrant::Auto));
+}

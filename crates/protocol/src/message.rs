@@ -125,6 +125,8 @@ impl ErrorCode {
     pub const WORKFLOW_EXISTS: Self = Self(1_203);
     /// The run has finished, so there's nothing left to steer.
     pub const RUN_FINISHED: Self = Self(1_204);
+    /// No hook has that id.
+    pub const HOOK_NOT_FOUND: Self = Self(1_205);
     /// No tool with that name exists.
     pub const TOOL_NOT_FOUND: Self = Self(1_300);
     /// No tool call with that id is waiting for a decision: it was decided, or it stopped.
@@ -141,6 +143,11 @@ impl ErrorCode {
     pub const PLAYBOOK_IN_USE: Self = Self(1_402);
     /// The playbook offers tools and the model can't call them.
     pub const PLAYBOOK_NEEDS_TOOLS: Self = Self(1_403);
+    /// No playbook suggestion has that id: it was kept, discarded, or never made.
+    pub const SUGGESTION_NOT_FOUND: Self = Self(1_404);
+    /// The playbook changed after the suggestion was made, so keeping it would undo that
+    /// change.
+    pub const SUGGESTION_STALE: Self = Self(1_405);
     /// Another integration is already connected under that name.
     pub const INTEGRATION_EXISTS: Self = Self(1_500);
     /// No integration with that name is connected.
@@ -162,6 +169,19 @@ impl ErrorCode {
     pub const MEMORY_NOT_FOUND: Self = Self(1_700);
     /// No file is at that path in the workspace.
     pub const WORKSPACE_FILE_NOT_FOUND: Self = Self(1_800);
+    /// The person isn't signed in to a Carpathian account.
+    pub const NOT_SIGNED_IN: Self = Self(1_900);
+    /// Signing in to Carpathian didn't finish: the person declined, the time limit passed, or
+    /// Carpathian's answer broke the sign-in's rules.
+    pub const SIGN_IN_FAILED: Self = Self(1_901);
+    /// Carpathian couldn't be reached, and what the daemon last heard is too old to trust.
+    pub const CARPATHIAN_UNREACHABLE: Self = Self(1_902);
+    /// The playbook needs an access level the person doesn't hold. The data names the level.
+    pub const ACCESS_REQUIRED: Self = Self(1_903);
+    /// No access level has that id.
+    pub const LEVEL_NOT_FOUND: Self = Self(1_904);
+    /// Carpathian refused the application, with its reason as the message.
+    pub const APPLICATION_REFUSED: Self = Self(1_905);
 
     /// The constant's name, as the method index and SDKs spell it.
     #[must_use]
@@ -188,6 +208,7 @@ impl ErrorCode {
             Self::RUN_NOT_WAITING => "RUN_NOT_WAITING",
             Self::WORKFLOW_EXISTS => "WORKFLOW_EXISTS",
             Self::RUN_FINISHED => "RUN_FINISHED",
+            Self::HOOK_NOT_FOUND => "HOOK_NOT_FOUND",
             Self::TOOL_NOT_FOUND => "TOOL_NOT_FOUND",
             Self::CALL_NOT_WAITING => "CALL_NOT_WAITING",
             Self::GRADE_BELOW_FLOOR => "GRADE_BELOW_FLOOR",
@@ -196,6 +217,8 @@ impl ErrorCode {
             Self::PLAYBOOK_EXISTS => "PLAYBOOK_EXISTS",
             Self::PLAYBOOK_IN_USE => "PLAYBOOK_IN_USE",
             Self::PLAYBOOK_NEEDS_TOOLS => "PLAYBOOK_NEEDS_TOOLS",
+            Self::SUGGESTION_NOT_FOUND => "SUGGESTION_NOT_FOUND",
+            Self::SUGGESTION_STALE => "SUGGESTION_STALE",
             Self::INTEGRATION_EXISTS => "INTEGRATION_EXISTS",
             Self::INTEGRATION_NOT_FOUND => "INTEGRATION_NOT_FOUND",
             Self::INTEGRATION_FAILED => "INTEGRATION_FAILED",
@@ -206,6 +229,12 @@ impl ErrorCode {
             Self::SKILL_IN_USE => "SKILL_IN_USE",
             Self::MEMORY_NOT_FOUND => "MEMORY_NOT_FOUND",
             Self::WORKSPACE_FILE_NOT_FOUND => "WORKSPACE_FILE_NOT_FOUND",
+            Self::NOT_SIGNED_IN => "NOT_SIGNED_IN",
+            Self::SIGN_IN_FAILED => "SIGN_IN_FAILED",
+            Self::CARPATHIAN_UNREACHABLE => "CARPATHIAN_UNREACHABLE",
+            Self::ACCESS_REQUIRED => "ACCESS_REQUIRED",
+            Self::LEVEL_NOT_FOUND => "LEVEL_NOT_FOUND",
+            Self::APPLICATION_REFUSED => "APPLICATION_REFUSED",
             Self(_) => "UNKNOWN",
         }
     }

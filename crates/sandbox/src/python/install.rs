@@ -20,6 +20,10 @@ const MARKER: &str = ".installed";
 /// The compiled program kept beside the runtime.
 const COMPILED: &str = "python.cwasm";
 
+/// The file a load locks while it installs, so one load at a time, in this process or
+/// another, unpacks the runtime or replaces a folder an unfinished install left.
+const LOCK: &str = ".installing";
+
 /// What the folder a load unpacks into is named before its [`scratch`] suffix.
 const UNPACKING: &str = ".unpacking";
 
@@ -35,23 +39,36 @@ pub(super) fn installed(archive: &Path, runtimes: &Path) -> Result<PathBuf, Sand
         return Ok(home);
     }
     verify(archive)?;
+    let _held = locked(runtimes)?;
+    // Another load may have finished it while this one waited for the lock.
+    if finished(&home) {
+        return Ok(home);
+    }
     sweep(runtimes, UNPACKING);
     let staging = runtimes.join(scratch(UNPACKING));
     unpack(archive, &staging)?;
     let marker = staging.join(MARKER);
     fs::write(&marker, SHA256).map_err(SandboxError::io("write", &marker))?;
-    if fs::rename(&staging, &home).is_ok() {
-        return Ok(home);
-    }
-    // Another load finished the same install while this one unpacked, or one that never
-    // finished left its folder behind.
-    if finished(&home) {
-        remove(&staging)?;
-        return Ok(home);
-    }
+    // A load that never finished may have left its folder behind. With the lock held, no
+    // other load is unpacking or replacing it.
     remove(&home)?;
     fs::rename(&staging, &home).map_err(SandboxError::io("move into place", &home))?;
     Ok(home)
+}
+
+/// Waits for the install lock in `runtimes`, held until the returned file is dropped. The
+/// system lets it go when a load is killed, so a stopped load never leaves it held.
+fn locked(runtimes: &Path) -> Result<File, SandboxError> {
+    fs::create_dir_all(runtimes).map_err(SandboxError::io("make", runtimes))?;
+    let path = runtimes.join(LOCK);
+    let file = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(SandboxError::io("open", &path))?;
+    file.lock().map_err(SandboxError::io("lock", &path))?;
+    Ok(file)
 }
 
 /// Removes each file or folder in `folder` whose name starts with `prefix` and that hasn't
@@ -81,9 +98,11 @@ fn finished(home: &Path) -> bool {
     marked && home.join(PROGRAM).is_file()
 }
 
-/// Checks that `archive` is there and holds the pinned bytes.
+/// Checks that `archive` is there and holds the pinned bytes. A relative path, as when the
+/// folder Synevyr's files sit in couldn't be found, counts as missing, so the folder the
+/// program started in is never searched.
 pub(super) fn verify(archive: &Path) -> Result<(), SandboxError> {
-    if !archive.is_file() {
+    if !archive.is_absolute() || !archive.is_file() {
         return Err(SandboxError::RuntimeMissing(archive.to_path_buf()));
     }
     let found = python::digest(archive).map_err(SandboxError::io("read", archive))?;

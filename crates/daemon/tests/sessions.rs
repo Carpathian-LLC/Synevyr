@@ -20,6 +20,7 @@ fn ask(model: Option<&str>) -> CompleteParams {
         model: model.map(str::to_owned),
         messages: vec![ChatMessage { role: Role::User, content: "hello".into(), echo: None }],
         playbook: None,
+        conversation: None,
     }
 }
 
@@ -119,7 +120,7 @@ async fn session_complete_reply_cut_off_mid_stream_is_provider_failed() {
 async fn session_complete_empty_conversation_is_invalid_params() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
-    let empty = CompleteParams { model: None, messages: vec![], playbook: None };
+    let empty = CompleteParams { messages: vec![], ..ask(None) };
     assert_eq!(code(client.complete(&empty, |_| {}, pending()).await), ErrorCode::INVALID_PARAMS);
 }
 

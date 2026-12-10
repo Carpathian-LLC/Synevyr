@@ -1,5 +1,5 @@
-//! A daemon with a fake provider added and a client of it: where a test of a chat or a run
-//! starts.
+//! A daemon with a fake provider or a fake Carpathian and a client of it: where a test of a
+//! chat, a run or a Carpathian account starts.
 
 #![expect(
     clippy::unwrap_used,
@@ -11,7 +11,20 @@ use synevyr_client::Client;
 use synevyr_protocol::methods::Wire;
 
 use crate::fake_provider::PRESET;
-use crate::{FakeProvider, Reply, TestDaemon};
+use crate::{FakeCarpathian, FakeProvider, Reply, TestDaemon};
+
+/// A fresh daemon that signs in at a new [`FakeCarpathian`], a client of it, and the fake.
+/// Bind the daemon to a name such as `_daemon`, not `_`, or it stops at once.
+///
+/// # Panics
+///
+/// When the daemon or the fake can't start.
+pub async fn carpathian_daemon() -> (TestDaemon, Client, FakeCarpathian) {
+    let carpathian = FakeCarpathian::start().await.unwrap();
+    let daemon = TestDaemon::start_with_carpathian(carpathian.issuer()).await.unwrap();
+    let client = daemon.client().await.unwrap();
+    (daemon, client, carpathian)
+}
 
 /// A fresh daemon, a client of it, and a fake that speaks OpenAI's format, lists `models` and
 /// answers with `reply`, added as [`FakeProvider::add_to`] adds one. Bind the daemon to a

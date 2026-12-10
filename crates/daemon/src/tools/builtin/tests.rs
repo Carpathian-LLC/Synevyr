@@ -26,6 +26,7 @@ fn run(outputs: &[&str]) -> RunInfo {
         error: None,
         started_at: 0,
         finished_at: Some(1),
+        started_by: None,
     };
     let step = |(position, output): (usize, &&str)| RunStepInfo {
         name: format!("Step {position}"),
@@ -40,6 +41,7 @@ fn run(outputs: &[&str]) -> RunInfo {
         finished_at: None,
         calls: Vec::new(),
         playbook: None,
+        goal_check: None,
     };
     RunInfo {
         summary,
@@ -144,6 +146,18 @@ fn time_now_returns_utc_text_and_unix_seconds_for_the_same_instant() {
     // The text carries fractions of a second; the seconds count stops at the whole second.
     assert_eq!(utc[..19], seconds[..19]);
     assert!(utc.ends_with('Z'), "{utc}");
+}
+
+#[test]
+fn time_now_returns_local_time_in_the_systems_zone_for_the_same_instant() {
+    let now = parsed(&time_now(&json!({})).unwrap());
+    let utc: jiff::Timestamp = now["utc"].as_str().unwrap().parse().unwrap();
+    let local = now["local"].as_str().unwrap();
+    assert_eq!(local.parse::<jiff::Timestamp>().unwrap(), utc, "{local}");
+    let zone = jiff::tz::TimeZone::system();
+    let clock: jiff::civil::DateTime = local.parse().unwrap();
+    assert_eq!(clock, zone.to_datetime(utc), "{local}");
+    assert_eq!(now["zone"].as_str(), zone.iana_name(), "{now}");
 }
 
 #[test]

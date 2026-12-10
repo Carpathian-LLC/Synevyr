@@ -126,8 +126,38 @@ fn installed_over_a_folder_an_unfinished_install_left_replaces_it() {
     assert_eq!(home, left);
     assert!(home.join("python.wasm").is_file());
     assert!(!home.join("half.txt").exists());
-    let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, [left.file_name().unwrap()]);
+    let mut names: Vec<_> =
+        fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, [".installing", &format!("python-{VERSION}")]);
+}
+
+#[test]
+fn verify_of_a_relative_archive_path_says_missing_without_looking_in_the_working_folder() {
+    let relative = Path::new("../..").join(FETCHED_IN).join(ARCHIVE);
+    assert!(relative.is_file(), "{}", relative.display());
+    let refused = install::verify(&relative);
+    assert!(matches!(refused, Err(SandboxError::RuntimeMissing(_))), "{refused:?}");
+}
+
+#[test]
+fn installed_by_loads_racing_over_an_unfinished_folder_all_get_one_finished_runtime() {
+    const LOADS: usize = 8;
+    let dir = tempfile::tempdir().unwrap();
+    let left = dir.path().join(format!("python-{VERSION}"));
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("half.txt"), "x").unwrap();
+    let homes: Vec<_> = std::thread::scope(|scope| {
+        let loads: Vec<_> = (0..LOADS)
+            .map(|_| scope.spawn(|| install::installed(&archive(), dir.path())))
+            .collect();
+        loads.into_iter().map(|load| load.join().unwrap()).collect()
+    });
+    for home in homes {
+        assert_eq!(home.unwrap(), left);
+    }
+    assert!(left.join("python.wasm").is_file());
+    assert!(!left.join("half.txt").exists());
 }
 
 #[tokio::test]

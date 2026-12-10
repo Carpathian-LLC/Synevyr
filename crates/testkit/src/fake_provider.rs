@@ -67,6 +67,8 @@ struct Script {
     refuses_listings: Mutex<Option<(u16, String)>>,
     refuses_tools: AtomicBool,
     thought: Mutex<Option<String>>,
+    without_tools: Mutex<Option<Reply>>,
+    reply_held: Notify,
 }
 
 /// A running fake provider. It stops when dropped.
@@ -97,6 +99,8 @@ impl FakeProvider {
             refuses_listings: Mutex::default(),
             refuses_tools: AtomicBool::new(false),
             thought: Mutex::default(),
+            without_tools: Mutex::default(),
+            reply_held: Notify::new(),
         });
         let serving = Arc::clone(&script);
         let task = tokio::spawn(async move {
@@ -175,8 +179,8 @@ impl FakeProvider {
         client.add_provider(&params).await.map(drop)
     }
 
-    /// Waits until a client hangs up on a held reply: the proof a cancellation reached the
-    /// provider.
+    /// Waits until a client hangs up on a held reply or model listing: the proof a
+    /// cancellation reached the provider.
     ///
     /// # Panics
     ///
@@ -186,6 +190,17 @@ impl FakeProvider {
         let missing = "no client hung up on the fake provider";
         let why = "the daemon never called it, or kept its call open after the cancel";
         wait_for(&self.script.hung_up, missing, why).await;
+    }
+
+    /// Waits until a [`Reply::Hold`] reply has streamed its pieces and is being held open.
+    ///
+    /// # Panics
+    ///
+    /// When no reply is held in time, so the test fails instead of hanging.
+    pub async fn reply_held(&self) {
+        let missing = "the fake provider held no reply";
+        let why = "the daemon never sent it the request that holds";
+        wait_for(&self.script.reply_held, missing, why).await;
     }
 
     /// From now on, holds every model listing open without answering until the client hangs
@@ -225,6 +240,13 @@ impl FakeProvider {
     pub fn thinks(&self, thought: &str) {
         let thought = Some(thought.to_owned());
         *self.script.thought.lock().unwrap_or_else(PoisonError::into_inner) = thought;
+    }
+
+    /// From now on, answers every completion that offers no tools with `reply`, as a model
+    /// asked once for a verdict or a review answers, while completions that offer tools keep
+    /// the reply the fake started with.
+    pub fn without_tools(&self, reply: Reply) {
+        *self.script.without_tools.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
     }
 }
 
@@ -279,7 +301,9 @@ async fn stream_reply(stream: &mut TcpStream, script: &Script, request: &Value) 
     if refuses_tools && events::offers_tools(request) {
         return http::respond(stream, NO_TOOLS_STATUS, "application/json", NO_TOOLS_BODY).await;
     }
-    let (body, ending, called) = match &script.reply {
+    let toolless = script.without_tools.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let reply = toolless.filter(|_| !events::offers_tools(request));
+    let (body, ending, called) = match reply.as_ref().unwrap_or(&script.reply) {
         Reply::Status(status, body) => {
             return http::respond(stream, *status, "text/plain", body).await;
         }
@@ -312,6 +336,7 @@ async fn stream_reply(stream: &mut TcpStream, script: &Script, request: &Value) 
     }
     match ending {
         Ending::Hold => {
+            script.reply_held.notify_one();
             wait_for_hang_up(stream, script).await;
             return Ok(());
         }

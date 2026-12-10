@@ -63,6 +63,39 @@ describe("Confirm kinds", () => {
   );
 });
 
+describe("Confirm opened asking", () => {
+  const asked = () => {
+    const canceled: string[] = [];
+    render(() => (
+      <Confirm
+        label="Auto"
+        confirm="Set to Auto"
+        asking
+        onCancel={() => canceled.push("canceled")}
+        onConfirm={() => undefined}
+      />
+    ));
+    return canceled;
+  };
+
+  it("confirm_opened_asking_shows_its_confirm_and_cancel_at_once", () => {
+    asked();
+    expect([
+      screen.queryByRole("button", { name: "Set to Auto" }) !== null,
+      screen.queryByRole("button", { name: "Auto" }),
+    ]).toEqual([true, null]);
+  });
+
+  it("confirm_cancel_with_on_cancel_hands_what_shows_next_to_the_caller", () => {
+    const canceled = asked();
+    fireEvent.click(cancel());
+    expect([canceled, screen.queryByRole("button", { name: "Set to Auto" }) !== null]).toEqual([
+      ["canceled"],
+      true,
+    ]);
+  });
+});
+
 describe("Confirm pressed twice", () => {
   it.each([
     ["the second click of a double click", 1, 2],

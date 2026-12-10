@@ -3,8 +3,11 @@
 //! Every table is in Boyce-Codd normal form. A provider's wire format is not stored, since the
 //! catalog entry determines it. Keys are never stored here; they live in the OS keychain.
 
+mod auto;
 mod columns;
 mod echoes;
+mod goal_checks;
+mod hooks;
 mod integrations;
 mod memories;
 mod playbooks;
@@ -12,16 +15,19 @@ mod runs;
 mod skills;
 mod starters;
 mod steering;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 mod tools;
 mod workflows;
 mod workspaces;
 
+pub use hooks::{Firing, HookSave};
 pub use integrations::{IntegrationRow, ServerRow, ToolRow};
 pub use memories::Suggestion;
 pub use playbooks::{PlaybookSave, Removal};
 pub use runs::{INTERRUPTED, RunPlan, StepResult};
+pub use suggestions::{Keep, SuggestionDraft, editable_text};
 pub use tools::{CallAt, StoredCall, StoredRound};
 pub use workflows::WorkflowSave;
 pub use workspaces::Numbered;
@@ -154,6 +160,12 @@ const MIGRATIONS: &[&str] = &[
     starters::review::MIGRATION,
     steering::MIGRATION,
     workspaces::MIGRATION,
+    starters::FLAG_MIGRATION,
+    goal_checks::MIGRATION,
+    suggestions::MIGRATION,
+    hooks::MIGRATION,
+    auto::MIGRATION,
+    starters::MERGE_MIGRATION,
 ];
 
 /// The state store failed.

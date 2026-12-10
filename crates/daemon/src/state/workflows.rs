@@ -48,11 +48,13 @@ impl Store {
                 if taken {
                     return Ok(WorkflowSave::NameTaken);
                 }
-                if let Some(old) = &replaces {
-                    transaction.execute("DELETE FROM workflows WHERE name = ?1", [old])?;
-                }
             }
             let info = write_workflow(&transaction, &spec)?;
+            // A rename writes the new name first, so the old one's hooks have somewhere to go.
+            if let Some(old) = replaces.filter(|old| *old != spec.name) {
+                super::hooks::follow_rename(&transaction, &old, &spec.name)?;
+                transaction.execute("DELETE FROM workflows WHERE name = ?1", [&old])?;
+            }
             transaction.commit()?;
             Ok(WorkflowSave::Saved(info))
         })

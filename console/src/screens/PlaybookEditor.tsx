@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal, untrack } from "solid-js";
 
 import * as api from "../api";
+import { AccessLock } from "../components/AccessLock";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { CategoryField, categoriesIn } from "../components/Categories";
@@ -13,17 +14,24 @@ import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
 import { SkillPicker } from "../components/SkillPicker";
+import { Tabs } from "../components/Stat";
 import { createFormFailure } from "../failure";
 import { useNav } from "../nav";
 import { gradeLabel, plainLine } from "../tools";
+import { Suggestions } from "./Suggestions";
+
+type Tab = "settings" | "suggestions";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "settings", label: "Settings" },
+  { key: "suggestions", label: "Suggestions" },
+];
 
 const ANY_MODEL = { value: "", label: "Any model" };
 const FIELDS = ["/name", "/description", "/category", "/instructions"];
 const GONE = "Synevyr has no tool by this name now. Turn it off to take it off this playbook.";
 const ALLOWED = `While this playbook works, this tool's calls run without asking you, even at G2, up to ${api.MAX_PREAUTHORIZED_CALLS} in one answer. A call past that waits for you.`;
-const LOCKED = "Runs at G3, so every call waits for you. A playbook can't pre-authorize it.";
-const KEPT =
-  "Runs at G3, so every call waits for you. This playbook's pre-authorization is kept and works again once the tool is below G3.";
+const LOCKED = "Runs at G3, and a playbook can't pre-authorize a tool at G3.";
+const KEPT = `${LOCKED} This playbook's pre-authorization is kept and works again once the tool is below G3.`;
 
 export interface PlaybookEditorProps {
   name: string | null;
@@ -79,6 +87,12 @@ function Editor(props: EditorProps) {
   const [included, setIncluded] = createSignal(original?.skills ?? []);
   const [sent, setSent] = createSignal<api.SavePlaybook>();
   const [busy, setBusy] = createSignal(false);
+  const [tab, setTab] = createSignal<Tab>("settings");
+  const kept = (saved: api.Playbook) => {
+    setDescription(saved.description);
+    setInstructions(saved.instructions);
+    setIncluded(saved.skills);
+  };
 
   const choices = () => {
     const listed = api.loaded(tools);
@@ -189,93 +203,110 @@ function Editor(props: EditorProps) {
       }
     >
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      <Card>
-        <div class="form-pair">
-          <TextField
-            label="Name"
-            value={name()}
-            onInput={typed("/name", setName)}
-            placeholder="Researcher"
-            error={failure.errorAt("/name")}
-          />
-          <TextField
-            label="What it's for (optional)"
-            value={description()}
-            onInput={typed("/description", setDescription)}
-            placeholder="Finds sources and sums up what they say"
-            error={failure.errorAt("/description")}
-          />
-        </div>
-        <CategoryField
-          value={category()}
-          inUse={categoriesIn(api.loaded(playbooks) ?? [])}
-          hint="The Playbooks page groups playbooks by it. Pick one below or type a new one."
-          error={failure.errorAt("/category")}
-          onChange={typed("/category", setCategory)}
-        />
-        <TextField
-          label="Instructions"
-          multiline
-          value={instructions()}
-          onInput={typed("/instructions", setInstructions)}
-          placeholder="Search before you answer. Name the source of every fact."
-          hint="Sent to the model before every conversation or step it works on."
-          error={failure.errorAt("/instructions")}
-        />
-        <ModelField
-          models={api.loaded(models)?.models ?? []}
-          value={model()}
-          first={ANY_MODEL}
-          onChange={setModel}
-        />
-      </Card>
-      <Card
-        title="Skills"
-        detail="Know-how this playbook includes. The model gets each one after the instructions, in this order."
-      >
-        <Show when={api.loaded(skills)}>
-          {(listed) => (
-            <SkillPicker
-              skills={listed()}
-              saved={original?.skills ?? []}
-              chosen={included()}
-              errorFor={(name) => errorFor("skills", name)}
-              onChange={include}
-            />
-          )}
-        </Show>
-        <Show when={skills.error}>
-          {(error) => (
-            <Notice kind="error">Couldn't load the skills. {api.failureOf(error()).message}</Notice>
-          )}
-        </Show>
-      </Card>
-      <Card title="Tools" detail="The tools a model may call while it works in this role.">
-        <For each={choices()}>
-          {(choice) => (
-            <ToolChoice
-              choice={choice}
-              offered={offered().includes(choice.name)}
-              allowed={allowed().includes(choice.name)}
-              offerError={errorFor("tools", choice.name)}
-              allowError={errorFor("preauthorized", choice.name)}
-              onOffer={(on) => offer(choice.name, on)}
-              onAllow={(on) => allow(choice.name, on)}
-            />
-          )}
-        </For>
-        <Show when={tools.error}>
-          {(error) => (
-            <Notice kind="error">Couldn't load the tools. {api.failureOf(error()).message}</Notice>
-          )}
-        </Show>
-      </Card>
       <Show when={original}>
-        <DeleteCard
-          thing="Playbook"
-          detail="What it remembered goes with it. A playbook a workflow step uses stays until that step picks another."
-          onDelete={remove}
-        />
+        {(saved) => (
+          <>
+            <Tabs tabs={TABS} current={tab()} onSelect={setTab} />
+            <Show when={tab() === "suggestions"}>
+              <Suggestions playbook={saved().name} onKept={kept} />
+            </Show>
+          </>
+        )}
+      </Show>
+      <Show when={tab() === "settings"}>
+        <Card>
+          <AccessLock gate={original?.gate} />
+          <div class="form-pair">
+            <TextField
+              label="Name"
+              value={name()}
+              onInput={typed("/name", setName)}
+              placeholder="Researcher"
+              error={failure.errorAt("/name")}
+            />
+            <TextField
+              label="What it's for (optional)"
+              value={description()}
+              onInput={typed("/description", setDescription)}
+              placeholder="Finds sources and sums up what they say"
+              error={failure.errorAt("/description")}
+            />
+          </div>
+          <CategoryField
+            value={category()}
+            inUse={categoriesIn(api.loaded(playbooks) ?? [])}
+            hint="The Playbooks page groups playbooks by it. Pick one below or type a new one."
+            error={failure.errorAt("/category")}
+            onChange={typed("/category", setCategory)}
+          />
+          <TextField
+            label="Instructions"
+            multiline
+            value={instructions()}
+            onInput={typed("/instructions", setInstructions)}
+            placeholder="Search before you answer. Name the source of every fact."
+            hint="Sent to the model before every conversation or step it works on."
+            error={failure.errorAt("/instructions")}
+          />
+          <ModelField
+            models={api.loaded(models)?.models ?? []}
+            value={model()}
+            first={ANY_MODEL}
+            onChange={setModel}
+          />
+        </Card>
+        <Card
+          title="Skills"
+          detail="Know-how this playbook includes. The model gets each one after the instructions, in this order."
+        >
+          <Show when={api.loaded(skills)}>
+            {(listed) => (
+              <SkillPicker
+                skills={listed()}
+                saved={original?.skills ?? []}
+                chosen={included()}
+                errorFor={(name) => errorFor("skills", name)}
+                onChange={include}
+              />
+            )}
+          </Show>
+          <Show when={skills.error}>
+            {(error) => (
+              <Notice kind="error">
+                Couldn't load the skills. {api.failureOf(error()).message}
+              </Notice>
+            )}
+          </Show>
+        </Card>
+        <Card title="Tools" detail="The tools a model may call while it works in this role.">
+          <For each={choices()}>
+            {(choice) => (
+              <ToolChoice
+                choice={choice}
+                offered={offered().includes(choice.name)}
+                allowed={allowed().includes(choice.name)}
+                offerError={errorFor("tools", choice.name)}
+                allowError={errorFor("preauthorized", choice.name)}
+                onOffer={(on) => offer(choice.name, on)}
+                onAllow={(on) => allow(choice.name, on)}
+              />
+            )}
+          </For>
+          <Show when={tools.error}>
+            {(error) => (
+              <Notice kind="error">
+                Couldn't load the tools. {api.failureOf(error()).message}
+              </Notice>
+            )}
+          </Show>
+        </Card>
+        <Show when={original}>
+          <DeleteCard
+            thing="Playbook"
+            detail="What it remembered goes with it. A playbook a workflow step uses stays until that step picks another."
+            onDelete={remove}
+          />
+        </Show>
       </Show>
     </Page>
   );

@@ -26,9 +26,10 @@ This is the documentation for using Synevyr. Every feature gets a guided tutoria
 - [Memories](tutorials/memories.md): keep facts a playbook carries into later answers, and decide which facts a model suggests are worth keeping.
 - [Integrations](tutorials/integrations.md): connect your own MCP servers, on your machine or at an address, so models can call their tools once you approve.
 - [Workspaces](tutorials/workspaces.md): let models keep files and run the Python they write, in a folder for each playbook, and see, read and clear what they left there.
+- [Your Carpathian account](tutorials/carpathian-account.md): sign in to Carpathian from the app, apply for the Defense Team or Red Team level, and see which playbooks a level opens.
 
 The other sections are added with the first feature they describe.
 
 ## Keywords
 
-using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements, tools, tool calls, approvals, playbooks, roles, skills, know-how, memories, facts a playbook keeps, integrations, MCP servers, workspaces, run code, Python
+using Synevyr, user documentation, Synevyr agent, Synevyr core, bring your own agent, getting started, install, guides, tutorials, guided tutorials, visuals, diagrams, routing, daemon, packs, engagements, tools, tool calls, approvals, playbooks, roles, skills, know-how, memories, facts a playbook keeps, integrations, MCP servers, workspaces, run code, Python, Carpathian account, sign in, access levels, apply, locked playbooks

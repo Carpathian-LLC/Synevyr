@@ -115,6 +115,8 @@ fn error_code_playbook_codes_are_named_and_sit_in_the_1400_range() {
         (ErrorCode::PLAYBOOK_EXISTS, "PLAYBOOK_EXISTS"),
         (ErrorCode::PLAYBOOK_IN_USE, "PLAYBOOK_IN_USE"),
         (ErrorCode::PLAYBOOK_NEEDS_TOOLS, "PLAYBOOK_NEEDS_TOOLS"),
+        (ErrorCode::SUGGESTION_NOT_FOUND, "SUGGESTION_NOT_FOUND"),
+        (ErrorCode::SUGGESTION_STALE, "SUGGESTION_STALE"),
     ];
     for (code, name) in codes {
         assert_eq!(code.name(), name);
@@ -157,6 +159,12 @@ fn error_code_run_finished_is_named_and_sits_with_the_run_codes() {
 }
 
 #[test]
+fn error_code_hook_not_found_is_named_and_sits_with_the_workflow_codes() {
+    assert_eq!(ErrorCode::HOOK_NOT_FOUND.name(), "HOOK_NOT_FOUND");
+    assert!((1_200..1_300).contains(&ErrorCode::HOOK_NOT_FOUND.0));
+}
+
+#[test]
 fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
     assert_eq!(ErrorCode::MEMORY_NOT_FOUND.name(), "MEMORY_NOT_FOUND");
     assert!((1_700..1_800).contains(&ErrorCode::MEMORY_NOT_FOUND.0));
@@ -166,6 +174,22 @@ fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
 fn error_code_workspace_codes_are_named_and_sit_in_the_1800_range() {
     assert_eq!(ErrorCode::WORKSPACE_FILE_NOT_FOUND.name(), "WORKSPACE_FILE_NOT_FOUND");
     assert!((1_800..1_900).contains(&ErrorCode::WORKSPACE_FILE_NOT_FOUND.0));
+}
+
+#[test]
+fn error_code_account_codes_are_named_and_sit_in_the_1900_range() {
+    let codes = [
+        (ErrorCode::NOT_SIGNED_IN, "NOT_SIGNED_IN"),
+        (ErrorCode::SIGN_IN_FAILED, "SIGN_IN_FAILED"),
+        (ErrorCode::CARPATHIAN_UNREACHABLE, "CARPATHIAN_UNREACHABLE"),
+        (ErrorCode::ACCESS_REQUIRED, "ACCESS_REQUIRED"),
+        (ErrorCode::LEVEL_NOT_FOUND, "LEVEL_NOT_FOUND"),
+        (ErrorCode::APPLICATION_REFUSED, "APPLICATION_REFUSED"),
+    ];
+    for (code, name) in codes {
+        assert_eq!(code.name(), name);
+        assert!((1_900..2_000).contains(&code.0), "{name} is {}", code.0);
+    }
 }
 
 #[test]

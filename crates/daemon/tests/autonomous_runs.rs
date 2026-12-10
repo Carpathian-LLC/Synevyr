@@ -150,7 +150,7 @@ async fn workflow_run_with_a_turn_limit_ends_the_step_on_the_models_goal_report(
     );
     assert_eq!(reported.arguments, json!({ "summary": "It is 42." }));
     let bodies = fake.completions();
-    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies.len(), 2, "the step's request and the check of its report");
     assert!(offers_goal(&bodies[0]), "{}", bodies[0]);
 }
 
@@ -163,7 +163,7 @@ async fn workflow_run_with_a_turn_limit_runs_the_calls_beside_the_goal_report() 
     assert_eq!(statuses, [CallStatus::Done, CallStatus::Done]);
     assert_eq!(calls(&run)[0].result.as_deref(), Some("42"));
     assert_eq!(run.steps[0].output, "Worked it out.");
-    assert_eq!(fake.completions().len(), 1);
+    assert_eq!(fake.completions().len(), 2, "the step's request and the check of its report");
 }
 
 #[tokio::test]

@@ -32,6 +32,45 @@ export function skill(change: Partial<api.Skill> = {}): api.Skill {
   };
 }
 
+export function level(change: Partial<api.Level> = {}): api.Level {
+  return {
+    id: "defense-team",
+    name: "Defense Team",
+    description: "Defends and reviews the systems you run.",
+    rank: 1,
+    open: false,
+    categories: ["Defense"],
+    status: "not_requested",
+    ...change,
+  };
+}
+
+export const redTeam = (change: Partial<api.Level> = {}) =>
+  level({
+    id: "red-team",
+    name: "Red Team",
+    description: "Tests systems you're authorized to attack.",
+    rank: 2,
+    categories: ["Security Testing"],
+    ...change,
+  });
+
+export const ladder = (red: Partial<api.Level> = {}, defense: Partial<api.Level> = {}) => [
+  level({
+    id: "basic",
+    name: "Basic",
+    description: "Everyday work for everyone.",
+    rank: 0,
+    open: true,
+    categories: ["Research", "Writing", "Data"],
+    status: "included",
+  }),
+  level(defense),
+  redTeam(red),
+];
+
+export const ACCOUNT = { name: "Ada Lovelace", email: "ada@example.com" };
+
 export const noteOf = (field: HTMLElement) =>
   document.getElementById(field.getAttribute("aria-describedby") ?? "")?.textContent;
 
@@ -100,6 +139,7 @@ export function settingsDaemon(opensAtLogin: boolean) {
   }));
   answer("runs_its_own_daemon", () => true);
   answer("opens_at_login", () => opensAtLogin);
+  answer("account_status", () => ({ signed_in: false }));
 }
 
 export const sidebarFooter = () =>

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Direction, MethodSpec, PLAYBOOK_LIST, PLAYBOOK_REMOVE, PLAYBOOK_SAVE};
+use super::{Direction, MethodSpec, PLAYBOOK_LIST, PLAYBOOK_REMOVE, PLAYBOOK_SAVE, PlaybookGate};
 use crate::ErrorCode;
 
 /// A playbook, as `playbook.save` takes it.
@@ -15,7 +15,7 @@ pub struct PlaybookSpec {
     /// One line on what it's for.
     #[serde(default)]
     pub description: String,
-    /// The group it's listed under, such as `Reconnaissance` (protocol 1.6). Empty leaves it
+    /// The group it's listed under, such as `Defense` (protocol 1.6). Empty leaves it
     /// uncategorized, and a client from before categories sends none.
     #[serde(default)]
     pub category: String,
@@ -59,6 +59,10 @@ pub struct PlaybookInfo {
     pub playbook: PlaybookSpec,
     /// When it was last saved, in seconds since the Unix epoch.
     pub updated_at: u64,
+    /// The access level its category needs, on `playbook.list` only, or `None` for a category
+    /// no level gates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<PlaybookGate>,
 }
 
 /// Result of `playbook.list`.

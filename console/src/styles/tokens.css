@@ -30,6 +30,7 @@
   --running-tint: rgba(77, 182, 247, 0.12);
   --quiet-tint: rgba(255, 255, 255, 0.05);
   --sidebar-ground: #0c121e;
+  --scrim: rgba(12, 18, 30, 0.8);
 
   --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -70,6 +71,7 @@
   --output-max-height: 22rem;
   --stat-min-width: 11rem;
   --card-min-width: 20rem;
+  --dialog-width: 34rem;
   --mark-size: 1.75rem;
   --switch-width: 2.25rem;
   --switch-height: 1.25rem;

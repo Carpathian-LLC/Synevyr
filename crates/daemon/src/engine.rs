@@ -4,6 +4,7 @@
 //! waiting for a person, at an approval step or on a model step's tool call, outlives the
 //! daemon too: it stays waiting when the daemon stops, and the next start picks it back up.
 
+mod hooks;
 mod model_step;
 mod steering;
 #[cfg(test)]
@@ -15,7 +16,8 @@ use std::time::Duration;
 
 use synevyr_protocol::RpcError;
 use synevyr_protocol::methods::{
-    CallStatus, ChatMessage, Role, RunInfo, RunStatus, StepKind, StepSpec, StepStatus,
+    CallStatus, ChatMessage, HookEvent, HookNotice, Role, RunInfo, RunStatus, StepKind, StepSpec,
+    StepStatus,
 };
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -31,10 +33,12 @@ const PARTIAL_EVERY: Duration = Duration::from_millis(200);
 /// How many change announcements a slow watcher may fall behind before it reloads.
 const CHANGE_BUFFER: usize = 256;
 
-/// The runs in progress, and a channel announcing every change to any run.
+/// The runs in progress, a channel announcing every change to any run, and one carrying every
+/// notice a hook sends.
 pub struct Engine {
     active: Mutex<HashMap<u64, Active>>,
     changes: broadcast::Sender<u64>,
+    notices: broadcast::Sender<HookNotice>,
 }
 
 /// One run being driven.
@@ -75,7 +79,11 @@ enum Pending {
 
 impl Default for Engine {
     fn default() -> Self {
-        Self { active: Mutex::default(), changes: broadcast::channel(CHANGE_BUFFER).0 }
+        Self {
+            active: Mutex::default(),
+            changes: broadcast::channel(CHANGE_BUFFER).0,
+            notices: broadcast::channel(CHANGE_BUFFER).0,
+        }
     }
 }
 
@@ -194,13 +202,21 @@ fn drive_in_background(shared: &Arc<Shared>, plan: RunPlan, entry: Entry) {
         let max_turns = max_turns.map(|turns| usize::try_from(turns).unwrap_or(usize::MAX));
         let controller = controller.as_str();
         let driver = Driver { shared: &shared, id, controller, cancel: &cancel, max_turns };
-        let ended = driver.drive(&steps, from, input, pending).await;
-        if let Some((status, error)) = ending(ended) {
+        let ended = ending(driver.drive(&steps, from, input, pending).await);
+        if let Some((status, error)) = ended.clone() {
             // A store that can't record the end leaves the run for the next start to repair.
             let _ = shared.store.finish_run(id, status, error).await;
         }
         shared.engine.lock().remove(&id);
         shared.engine.announce(id);
+        let event = match ended {
+            Some((RunStatus::Succeeded, _)) => Some(HookEvent::Finished),
+            Some((RunStatus::Failed, _)) => Some(HookEvent::Failed),
+            _ => None,
+        };
+        if let Some(event) = event {
+            hooks::fire(&shared, id, event).await;
+        }
     });
 }
 
@@ -218,7 +234,7 @@ fn ending(ended: Result<Option<End>, StateError>) -> Option<(RunStatus, Option<S
 
 /// One run being driven: what every step needs to record its progress and notice a stop.
 struct Driver<'a> {
-    shared: &'a Shared,
+    shared: &'a Arc<Shared>,
     id: u64,
     /// The client that started the run, which the model log names for each step.
     controller: &'a str,
@@ -277,6 +293,7 @@ impl Driver<'_> {
         }
         shared.store.begin_step(id, position, StepStatus::Waiting).await?;
         shared.engine.announce(id);
+        hooks::fire(shared, id, HookEvent::Waiting).await;
         self.decided(position, step, input, decision).await
     }
 

@@ -8,7 +8,8 @@ use tokio::sync::Mutex;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
 use super::{
-    Cursor, Lines, answer_piece, approves, decision, end_line, line_end, parse_grade, shown,
+    Cursor, Lines, answer_piece, approves, decision, end_line, line_end, parse_auto, parse_grade,
+    shown,
 };
 use crate::output;
 
@@ -51,6 +52,17 @@ fn parse_grade_reads_each_grade_in_either_case() {
 #[test]
 fn parse_grade_of_no_grade_names_the_grades_there_are() {
     assert_eq!(parse_grade("G4"), Err("Give G0, G1, G2 or G3.".to_owned()));
+}
+
+#[test]
+fn parse_auto_reads_on_and_off_in_either_case() {
+    let read = ["on", "ON", "off", "Off"].map(parse_auto);
+    assert_eq!(read, [Ok(true), Ok(true), Ok(false), Ok(false)]);
+}
+
+#[test]
+fn parse_auto_of_anything_else_asks_for_on_or_off() {
+    assert_eq!(parse_auto("yes"), Err("Give on or off.".to_owned()));
 }
 
 #[test]

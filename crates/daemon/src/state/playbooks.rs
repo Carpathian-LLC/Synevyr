@@ -78,7 +78,7 @@ pub(super) const MIGRATION: &str = "
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaybookSave {
     /// It's saved, as the store now holds it.
-    Saved(PlaybookInfo),
+    Saved(Box<PlaybookInfo>),
     /// Another playbook holds the name.
     NameTaken,
     /// The playbook includes this skill, which isn't saved. It carries no index, since the
@@ -168,7 +168,7 @@ impl Store {
             }
             let info = write_playbook(&transaction, &spec)?;
             transaction.commit()?;
-            Ok(PlaybookSave::Saved(info))
+            Ok(PlaybookSave::Saved(Box::new(info)))
         })
         .await
     }
@@ -237,7 +237,8 @@ fn write_playbook(
     playbook_info(transaction, &spec.name)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
 }
 
-fn playbook_info(
+/// The playbook called `name`, or `None` when there's none.
+pub(super) fn playbook_info(
     connection: &Connection,
     name: &str,
 ) -> Result<Option<PlaybookInfo>, rusqlite::Error> {
@@ -270,5 +271,5 @@ fn playbook_info(
         tools: tools.into_iter().map(|(tool, _)| tool).collect(),
         model,
     };
-    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at) }))
+    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at), gate: None }))
 }
