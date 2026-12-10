@@ -297,6 +297,7 @@ export interface Run extends RunSummary {
 }
 
 export const CANCELLED = 1002;
+export const CARPATHIAN_UNREACHABLE = 1902;
 export const MAX_TURNS = 64;
 export const GOAL_TOOL = "run.goal_met";
 
@@ -315,6 +316,11 @@ export function failureOf(error: unknown): Failure {
     return typeof field === "string" ? { ...failure, field } : failure;
   }
   return { code: 0, message: String(failed) };
+}
+
+export function failureLine(lead: string, error: unknown): string {
+  const failure = failureOf(error);
+  return failure.code === CARPATHIAN_UNREACHABLE ? failure.message : `${lead} ${failure.message}`;
 }
 
 export function loaded<T>(resource: Resource<T>): T | undefined {

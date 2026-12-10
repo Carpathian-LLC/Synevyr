@@ -44,6 +44,7 @@ function createSidebarGroups(
       label: "Work",
       items: [
         { key: "home", label: "Home", icon: "home" },
+        { key: "workspaces", label: "Workspaces", icon: "workspaces" },
         { key: "chat", label: "Chat", icon: "chat" },
         {
           key: "approvals",
@@ -71,7 +72,6 @@ function createSidebarGroups(
             return suggested();
           },
         },
-        { key: "workspaces", label: "Workspaces", icon: "workspaces" },
       ],
     },
     {

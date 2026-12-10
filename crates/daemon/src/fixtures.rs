@@ -30,10 +30,9 @@ pub(crate) fn shared_in(folder: &Path) -> Result<Arc<Shared>, DaemonError> {
     let background = TaskTracker::new();
     let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
     let http = crate::providers::http_client().map_err(DaemonError::Http)?;
-    let carpathian = Carpathian::new(http.clone(), Issuer::on_this_machine(NOWHERE));
     Ok(Arc::new(Shared {
         store: Store::in_memory()?,
-        account: Account::new(carpathian, Arc::clone(&secrets)),
+        account: signed_out(http.clone(), Arc::clone(&secrets)),
         secrets,
         http,
         model_log: ModelLog::new(folder.join("model-calls.jsonl"), background.clone()),
@@ -45,4 +44,19 @@ pub(crate) fn shared_in(folder: &Path) -> Result<Arc<Shared>, DaemonError> {
         stopping: CancellationToken::new(),
         background,
     }))
+}
+
+/// An account that never signed in and can't reach Carpathian, so it holds only the levels
+/// anyone holds.
+///
+/// # Errors
+///
+/// Fails when the HTTP client can't be built.
+pub(crate) fn signed_out_account() -> Result<Account, DaemonError> {
+    let http = crate::providers::http_client().map_err(DaemonError::Http)?;
+    Ok(signed_out(http, Arc::new(MemoryStore::default())))
+}
+
+fn signed_out(http: reqwest::Client, secrets: Arc<dyn SecretStore>) -> Account {
+    Account::new(Carpathian::new(http, Issuer::on_this_machine(NOWHERE)), secrets)
 }

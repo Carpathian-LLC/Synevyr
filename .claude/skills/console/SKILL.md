@@ -57,6 +57,10 @@ The edit hook keeps `console/` closed whenever `palette.md` has no `Approved:` l
 - Every check runs in the daemon. The console may check input to help the user, never as the only check.
 - `cargo xtask check` runs Prettier's check, ESLint, `tsc --noEmit` and the Vitest tests, then writes the bundle. `cargo xtask console` writes the bundle alone. `cargo tauri dev` from `crates/app` serves the screens through `cargo xtask console --dev` and reloads them on save, so the user can watch a change land. Never run npm by hand.
 - Copy follows the user's shipped product voice: short functional leads, Title Case card headings, "No X yet" empty states, and errors that say what could not be done. Pluralize with `plural` and show times with `duration` from `src/text.ts`.
+- Copy is plain, everyday words. A page lead is one short sentence, such as "Work that's waiting for your OK." The user rejects lines that read as machine-written:
+  - a list after a colon;
+  - paired clauses that mirror each other, such as "General chats share one, and each playbook keeps its own";
+  - inside words such as grade, controller or entitlement.
 
 ## Keywords
 

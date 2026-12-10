@@ -17,7 +17,7 @@ export function Connections() {
   return (
     <Page
       title="Connections"
-      lead="The AI platforms your workflows use. Keys are stored in your system keychain."
+      lead="The AI services you use. Your keys are kept in your system keychain."
     >
       <Tabs tabs={TABS} current={tab()} onSelect={setTab} />
       <Switch>

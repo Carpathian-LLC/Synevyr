@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use serde_json::json;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::ApplyParams;
 use synevyr_testkit::FakeCarpathian;
@@ -77,13 +76,11 @@ fn checked_application_is_trimmed_to_what_carpathian_receives() {
 }
 
 #[tokio::test]
-async fn require_signed_out_refuses_a_gated_category_naming_the_level() {
+async fn require_signed_out_refuses_a_gated_category_without_naming_a_level() {
     let error = require(&signed_out(), " Security Testing ").await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::ACCESS_REQUIRED);
-    assert_eq!(error.data, Some(json!({ "level": "red-team" })));
-    let expected = "Security Testing playbooks need the Red Team level from Carpathian. Sign in \
-                    under Settings, then apply for it under Access.";
-    assert_eq!(error.message, expected);
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+    assert_eq!(error.data, None);
+    assert_eq!(error.message, "Security Testing isn't open to this person.");
 }
 
 #[tokio::test]
@@ -99,9 +96,7 @@ async fn require_signed_in_with_carpathian_unreachable_refuses_as_stale() {
     secrets.set(REFRESH, &Secret::new("kept-refresh".to_owned())).unwrap();
     let error = require(&unreachable_with(secrets), "Defense").await.unwrap_err();
     assert_eq!(error.code, ErrorCode::CARPATHIAN_UNREACHABLE);
-    assert!(
-        error.message.starts_with("Synevyr's last check of your access is over 10 minutes old.")
-    );
+    assert_eq!(error.message, super::UNREACHABLE);
 }
 
 #[tokio::test]

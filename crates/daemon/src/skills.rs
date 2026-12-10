@@ -96,8 +96,9 @@ fn not_found(field: &str, name: &str) -> RpcError {
     RpcError::with_field(ErrorCode::SKILL_NOT_FOUND, field, why)
 }
 
-/// `skill` as it's saved, or an error pointing at what's wrong with it.
-fn checked(skill: &SkillSpec) -> Result<SkillSpec, RpcError> {
+/// `skill` as it's saved, or an error pointing at what's wrong with it. `skill.create` checks a
+/// skill a model makes the same way.
+pub(crate) fn checked(skill: &SkillSpec) -> Result<SkillSpec, RpcError> {
     let name = crate::workflows::named(&skill.name, "The skill")
         .map_err(|why| RpcError::invalid_field("/name", why))?;
     let description = crate::playbooks::described(&skill.description)?;

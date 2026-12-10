@@ -12,7 +12,7 @@ use super::{Conversation, DECLINED, Halt, Host, Place, pass_on};
 use crate::model_log::Recording;
 use crate::providers::{CallTurn, Completion, ToolCall, ToolOutcome, Turn};
 use crate::state::{StoredCall, StoredRound};
-use crate::tools::Waiting;
+use crate::tools::{Calling, Waiting};
 
 /// Whether a call runs without asking a person, and the grant that lets it when its grade
 /// needs one.
@@ -127,12 +127,17 @@ impl<H: Host> Conversation<'_, H> {
                 }
             }
         }
+        let shared = self.shared;
+        let at = Calling {
+            store: &shared.store,
+            account: &shared.account,
+            playbook: self.role.playbook(),
+            made_in: self.host.made_in(),
+        };
         let ran = tokio::select! {
             biased;
             () = self.ask.cancel.cancelled() => return Err(Halt::Interrupted),
-            ran = self.shared.tools.run(
-                &self.shared.store, tool, &info.arguments, self.role.playbook(),
-            ) => ran,
+            ran = shared.tools.run(&at, tool, &info.arguments) => ran,
         };
         let (status, result) = match ran {
             Ok(output) => (CallStatus::Done, output),

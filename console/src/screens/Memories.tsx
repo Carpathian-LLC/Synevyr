@@ -63,7 +63,7 @@ export function Memories() {
   return (
     <Page
       title="Memories"
-      lead="Facts a playbook keeps for later answers. What a model suggests waits here until you keep or discard it."
+      lead="Things a playbook remembers. A model's suggestions wait here for your OK."
       actions={
         <Button kind="primary" icon="plus" onClick={write}>
           Write a Memory
@@ -79,7 +79,7 @@ export function Memories() {
               <Card
                 icon="playbooks"
                 title="No playbooks yet"
-                detail="Each memory belongs to a playbook. Make one, then write the memories it keeps."
+                detail="Memories belong to a playbook. Create a playbook first."
                 actions={
                   <Button kind="primary" onClick={() => go({ to: "playbooks" })}>
                     Open Playbooks
@@ -90,7 +90,7 @@ export function Memories() {
           >
             <Card
               title="Write a Memory"
-              detail="One short fact the playbook keeps, such as who reads its answers or which tools the team runs."
+              detail="One short fact, like who reads the answers or which tools your team uses."
             >
               <MemoryForm
                 text=""
@@ -113,7 +113,7 @@ export function Memories() {
       <Show when={suggested().length > 0}>
         <Card
           title="Suggestions"
-          detail="A model suggested these while it worked. No answer sees one until you keep it."
+          detail="A model suggested these. They aren't used until you keep them."
         >
           <RowList>
             <For each={suggested()}>

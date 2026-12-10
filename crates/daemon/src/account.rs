@@ -12,13 +12,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use synevyr_protocol::methods::{
-    AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo, PlaybookGate,
-};
+use synevyr_protocol::methods::{AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::access::{Decision, Ladder, fresh};
+use crate::access::{Decision, Ladder, Level, fresh};
 use crate::carpathian::{Carpathian, CarpathianError, Entitlements, Metadata, SignedIn};
 use crate::context::lock;
 use crate::secrets::{Secret, SecretStore};
@@ -199,30 +197,39 @@ impl Account {
         lock(&self.known).ladder.find(id).cloned()
     }
 
-    /// The gate a playbook in `category` has, from what the daemon holds, never fetching.
+    /// Whether the person may see and use a playbook, skill or tool in `category`, sent by
+    /// Carpathian for the level `level` names or saved on this computer when `level` is `None`.
+    /// It answers from what the daemon holds, never fetching. Something that needs a level
+    /// beyond the open ones is admitted only while Carpathian confirmed it within
+    /// [`ENTITLEMENT_MAX_AGE`](crate::access::ENTITLEMENT_MAX_AGE), so it's hidden while
+    /// Carpathian can't be reached.
     #[must_use]
-    pub fn gate(&self, category: &str) -> Option<PlaybookGate> {
+    pub fn admitted(&self, category: &str, level: Option<&str>) -> bool {
         let known = lock(&self.known);
-        let level = known.ladder.gate(category)?;
-        let granted = known.ladder.grants(decisions(&known), level, Timestamp::now());
-        Some(PlaybookGate { level: level.id.clone(), level_name: level.name.clone(), granted })
+        match needs(&known.ladder, category, level) {
+            Needs::Nothing => true,
+            Needs::Unknown => false,
+            Needs::Levels(levels) => {
+                let now = Timestamp::now();
+                let held = |level: &&Level| known.ladder.grants(decisions(&known), level, now);
+                fresh(known.fetched, Instant::now()) && levels.iter().all(held)
+            }
+        }
     }
 
-    /// Fetches the entitlements when they're older than the maximum age, then answers with the
-    /// gate on `category`. A gate held only by entitlements Carpathian couldn't confirm is
-    /// `Err`, so the caller refuses the run.
+    /// Like [`Account::admitted`], but asks Carpathian first when something gated is judged
+    /// on entitlements older than the maximum age. Something open never waits on Carpathian.
     ///
     /// # Errors
     ///
-    /// Fails with what made the entitlements impossible to refresh, other than a sign-out.
-    pub async fn checked_gate(
-        &self,
-        category: &str,
-    ) -> Result<Option<PlaybookGate>, CarpathianError> {
-        if self.gate(category).is_none() {
-            return Ok(None);
-        }
-        if !self.entitlements_fresh() {
+    /// Fails with what made the entitlements impossible to refresh, other than a sign-out, so
+    /// the caller refuses rather than trust an answer Carpathian couldn't confirm.
+    pub async fn admit(&self, category: &str, level: Option<&str>) -> Result<bool, CarpathianError> {
+        let gated = {
+            let known = lock(&self.known);
+            matches!(needs(&known.ladder, category, level), Needs::Levels(_))
+        };
+        if gated && !self.entitlements_fresh() {
             let mut session = self.session.lock().await;
             if !self.entitlements_fresh() {
                 match self.fetch(&mut session).await {
@@ -231,7 +238,7 @@ impl Account {
                 }
             }
         }
-        Ok(self.gate(category))
+        Ok(self.admitted(category, level))
     }
 
     /// Fetches the levels and entitlements and keeps both. Reads the access token first, so a
@@ -272,6 +279,30 @@ impl Account {
 /// The decisions in `known`, or none before the first fetch.
 fn decisions(known: &Known) -> &[Decision] {
     known.entitlements.as_ref().map_or(&[], |held| &held.levels)
+}
+
+/// What using something needs from the ladder.
+enum Needs<'a> {
+    /// Nothing beyond the open levels.
+    Nothing,
+    /// A level the ladder doesn't list, which no one holds, so it's never admitted.
+    Unknown,
+    /// Every one of these levels, none of them open.
+    Levels(Vec<&'a Level>),
+}
+
+/// What something in `category`, sent by Carpathian for the level `level` names, needs from
+/// `ladder`: the level gating its category, and the level it was sent for.
+fn needs<'a>(ladder: &'a Ladder, category: &str, level: Option<&str>) -> Needs<'a> {
+    let mut levels: Vec<&Level> = ladder.gate(category).into_iter().collect();
+    if let Some(id) = level {
+        match ladder.find(id) {
+            Some(sent_for) if !sent_for.open => levels.push(sent_for),
+            Some(_) => {}
+            None => return Needs::Unknown,
+        }
+    }
+    if levels.is_empty() { Needs::Nothing } else { Needs::Levels(levels) }
 }
 
 /// Logs that Carpathian couldn't be reached for `error`, and says the answer is stale.

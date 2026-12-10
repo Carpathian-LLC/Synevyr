@@ -7,14 +7,15 @@
 mod tests;
 
 use rusqlite::{Connection, Transaction, params};
-use synevyr_protocol::methods::{SkillInfo, SkillSpec};
+use synevyr_protocol::methods::{MadeIn, SkillInfo, SkillSpec};
 
-use super::columns::{now, unsigned};
+use super::columns::{key, now, unsigned};
 use super::{Removal, StateError, Store};
 
-/// The skill tables, and the starters: Plain language for Writer, Source checking for
-/// Researcher and Phishing triage for Blue team, each included only where that playbook is
-/// still saved.
+/// The skill tables, and the starters Plain language for Writer and Source checking for
+/// Researcher, each included only where that playbook is still saved. A third, Phishing
+/// triage, now comes from Carpathian, and `starters::retired` takes it out of a store that
+/// has it.
 pub(super) const MIGRATION: &str = "
     CREATE TABLE skills (
         name        TEXT PRIMARY KEY NOT NULL,
@@ -52,27 +53,29 @@ pub(super) const MIGRATION: &str = "
      || 'with no author, no date or a reason to sell you something as weak, and say so when '
      || 'it''s all you found. When sources disagree, give each side with its source, and say '
      || 'which is stronger and why.',
-     CAST(strftime('%s', 'now') AS INTEGER)),
-    ('Phishing triage', 'Works out whether an email is phishing, and what the team does next.',
-     'Ask for the full headers and the message as received, not a screenshot. Check the '
-     || 'sender: does the From domain match the Return-Path and the Reply-To, and do SPF, DKIM '
-     || 'and DMARC pass in the Authentication-Results header? Check each link''s target '
-     || 'against its text, and look for lookalike domains, URL shorteners and newly registered '
-     || 'domains. Treat attachments as hostile: name their type and hash, and never open them. '
-     || 'Note pressure in the wording, such as urgency, secrecy or a request for credentials '
-     || 'or payment. Give a verdict of phishing, suspicious or legitimate, with how sure you '
-     || 'are and the evidence for it. For phishing, recommend the next steps: report it, block '
-     || 'the sender and the link domains, search every mailbox for the same message and pull '
-     || 'it, and reset credentials and check sign-ins for anyone who clicked or replied. Map '
-     || 'what you find to MITRE ATT&CK, such as T1566.002 Spearphishing Link.',
      CAST(strftime('%s', 'now') AS INTEGER));
     INSERT INTO playbook_skills (playbook, position, skill)
-    SELECT name, 0, CASE name
-        WHEN 'Writer' THEN 'Plain language'
-        WHEN 'Researcher' THEN 'Source checking'
-        ELSE 'Phishing triage' END
-    FROM playbooks WHERE name IN ('Writer', 'Researcher', 'Blue team');
+    SELECT name, 0, CASE name WHEN 'Writer' THEN 'Plain language' ELSE 'Source checking' END
+    FROM playbooks WHERE name IN ('Writer', 'Researcher');
 ";
+
+/// Where a model was working when it made a skill: `made_in` is `run` or `chat`, with the run's
+/// number or the chat's conversation id beside it. All three stay empty for a skill a person
+/// saved. A person's edit or rename leaves them as they were.
+pub(super) const MADE_IN_MIGRATION: &str = "
+    ALTER TABLE skills ADD COLUMN made_in TEXT CHECK (made_in IN ('run', 'chat'));
+    ALTER TABLE skills ADD COLUMN made_in_run INTEGER REFERENCES runs(id)
+        CHECK (made_in_run IS NULL OR made_in = 'run');
+    ALTER TABLE skills ADD COLUMN made_in_chat TEXT
+        CHECK (made_in_chat IS NULL OR made_in = 'chat');
+";
+
+/// The columns `skill_info` reads, in its order.
+macro_rules! skill_columns {
+    () => {
+        "name, description, category, text, updated_at, made_in, made_in_run, made_in_chat"
+    };
+}
 
 impl Store {
     /// Every skill, by name.
@@ -83,12 +86,49 @@ impl Store {
     pub async fn skills(&self) -> Result<Vec<SkillInfo>, StateError> {
         self.run(|connection| {
             connection
-                .prepare(
-                    "SELECT name, description, category, text, updated_at FROM skills
-                     ORDER BY name",
-                )?
+                .prepare(concat!("SELECT ", skill_columns!(), " FROM skills ORDER BY name"))?
                 .query_map([], skill_info)?
                 .collect()
+        })
+        .await
+    }
+
+    /// Saves `spec` as a new skill a model made while working in `made_in`, in no playbook.
+    /// Returns `None`, having changed nothing, when a skill already holds its name.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written, or `made_in` names a run that wasn't recorded.
+    pub async fn create_skill(
+        &self,
+        spec: SkillSpec,
+        made_in: MadeIn,
+    ) -> Result<Option<SkillInfo>, StateError> {
+        let (place, run, chat) = match made_in {
+            MadeIn::Run(run) => ("run", Some(key(run)), None),
+            MadeIn::Chat(chat) => ("chat", None, chat),
+        };
+        self.run(move |connection| {
+            let created = connection.execute(
+                "INSERT INTO skills (name, description, category, text, updated_at, made_in,
+                 made_in_run, made_in_chat) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT (name) DO NOTHING",
+                params![
+                    spec.name,
+                    spec.description,
+                    spec.category,
+                    spec.text,
+                    now(),
+                    place,
+                    run,
+                    chat
+                ],
+            )?;
+            if created == 0 {
+                return Ok(None);
+            }
+            let sql = concat!("SELECT ", skill_columns!(), " FROM skills WHERE name = ?1");
+            connection.query_row(sql, [&spec.name], skill_info).map(Some)
         })
         .await
     }
@@ -102,12 +142,12 @@ impl Store {
         let playbook = playbook.to_owned();
         self.run(move |connection| {
             connection
-                .prepare(
-                    "SELECT skills.name, skills.description, skills.category, skills.text,
-                     skills.updated_at
-                     FROM playbook_skills JOIN skills ON skills.name = playbook_skills.skill
+                .prepare(concat!(
+                    "SELECT ",
+                    skill_columns!(),
+                    " FROM playbook_skills JOIN skills ON skills.name = playbook_skills.skill
                      WHERE playbook_skills.playbook = ?1 ORDER BY playbook_skills.position",
-                )?
+                ))?
                 .query_map([&playbook], |row| skill_info(row).map(|info| info.skill))?
                 .collect()
         })
@@ -153,7 +193,7 @@ impl Store {
                 params![spec.name, spec.description, spec.category, spec.text, now()],
             )?;
             let info = transaction.query_row(
-                "SELECT name, description, category, text, updated_at FROM skills WHERE name = ?1",
+                concat!("SELECT ", skill_columns!(), " FROM skills WHERE name = ?1"),
                 [&spec.name],
                 skill_info,
             )?;
@@ -232,7 +272,7 @@ pub(super) fn include(
     Ok(())
 }
 
-/// The skill a row of `name, description, category, text, updated_at` holds.
+/// The skill a row of the columns `skill_columns!` lists holds.
 fn skill_info(row: &rusqlite::Row<'_>) -> Result<SkillInfo, rusqlite::Error> {
     let skill = SkillSpec {
         name: row.get(0)?,
@@ -240,5 +280,12 @@ fn skill_info(row: &rusqlite::Row<'_>) -> Result<SkillInfo, rusqlite::Error> {
         category: row.get(2)?,
         text: row.get(3)?,
     };
-    Ok(SkillInfo { skill, updated_at: unsigned(row.get(4)?) })
+    let made_in = match row.get::<_, Option<String>>(5)?.as_deref() {
+        Some("run") => row.get::<_, Option<i64>>(6)?.map(|run| MadeIn::Run(unsigned(run))),
+        Some("chat") => Some(MadeIn::Chat(row.get(7)?)),
+        // The table's CHECK constraint allows only the two, and none for a person's skill.
+        Some(_) | None => None,
+    };
+    let updated_at = unsigned(row.get(4)?);
+    Ok(SkillInfo { skill, updated_at, made_in, carpathian_level: None })
 }

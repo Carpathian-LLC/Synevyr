@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use synevyr_protocol::methods::{GoalCheck, ToolCallInfo};
+use synevyr_protocol::methods::{GoalCheck, MadeIn, ToolCallInfo};
 
 use crate::state::{StateError, StoredRound};
 
@@ -28,6 +28,18 @@ pub trait Host: Send {
 
     /// The run the calls belong to, or `None` for a chat.
     fn run(&self) -> Option<u64>;
+
+    /// The conversation a chat belongs to, by the id its client sent, or `None` for a run or a
+    /// chat whose client sent none.
+    fn conversation(&self) -> Option<&str> {
+        None
+    }
+
+    /// Where the answer is given, which a skill the model makes records.
+    fn made_in(&self) -> MadeIn {
+        let chat = || MadeIn::Chat(self.conversation().map(str::to_owned));
+        self.run().map_or_else(chat, MadeIn::Run)
+    }
 
     /// Records `tools`, by the names clients use, as the tools the answer offers in every
     /// round, before its first round's calls are recorded. Only an answer that can be picked

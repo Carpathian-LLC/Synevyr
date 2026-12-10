@@ -1,12 +1,15 @@
-//! Conformance: `access.list` and `access.apply` against a fake Carpathian, and the gate a
-//! level puts on playbooks. A gated playbook is refused without its level, in a chat and in a
-//! workflow step, and when entitlements are too old and Carpathian can't confirm them.
+//! Conformance: `access.list` and `access.apply` against a fake Carpathian, and how a level
+//! hides playbooks. A playbook in a gated category is hidden without its level: the list leaves
+//! it out, and a chat, a workflow step, a save or a removal that names it fails as an unknown
+//! name does. When entitlements are too old and Carpathian can't confirm them, a gated playbook
+//! is refused and a Basic one still runs.
 
 #![expect(
     clippy::unwrap_used,
     reason = "test code may panic, because a panic is how a test fails (coding.md section 2)"
 )]
 
+use std::fmt::Debug;
 use std::future::pending;
 use std::time::Duration;
 
@@ -16,12 +19,17 @@ use synevyr_daemon::ENTITLEMENT_MAX_AGE;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     AccessResult, ApplyParams, ChatMessage, CompleteParams, CompleteResult, LevelStatus,
-    PlaybookGate, Role, RunStatus, SaveWorkflowParams, StepKind, StepSpec, Wire, WorkflowSpec,
+    PlaybookSpec, Role, RunStatus, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec,
+    Wire, WorkflowSpec,
 };
 use synevyr_testkit::{
-    FakeCarpathian, FakeProvider, Reply, TestDaemon, carpathian_daemon, code, refusal,
+    FakeCarpathian, FakeProvider, Reply, TestDaemon, at, carpathian_daemon, refusal,
     refusal_with_message, watched,
 };
+
+/// The one sentence a person reads whenever Carpathian can't be reached.
+const UNREACHABLE: &str =
+    "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 
 /// A complete application for `level`.
 fn application(level: &str) -> ApplyParams {
@@ -63,10 +71,63 @@ async fn chat(client: &mut Client, playbook: &str) -> Result<CompleteResult, Cli
     client.complete(&params, |_| {}, pending()).await
 }
 
-/// The gate `playbook.list` shows on the playbook `name`.
-async fn gate_of(client: &mut Client, name: &str) -> Option<PlaybookGate> {
-    let listed = client.playbooks().await.unwrap().playbooks;
-    listed.into_iter().find(|info| info.playbook.name == name).unwrap().gate
+/// A Defense playbook of the person's own.
+fn firewall_review() -> PlaybookSpec {
+    PlaybookSpec {
+        name: "Firewall review".into(),
+        description: "Reviews firewall rules.".into(),
+        category: "Defense".into(),
+        instructions: "Check each rule against the written policy.".into(),
+        skills: vec![],
+        tools: vec!["time.now".into()],
+        preauthorized: vec![],
+        model: None,
+    }
+}
+
+/// A workflow called `review` of one step that uses `playbook`.
+fn reviewing(playbook: &str) -> SaveWorkflowParams {
+    let step = StepSpec {
+        name: "Review".into(),
+        kind: StepKind::Model,
+        model: None,
+        instruction: "Review the rules.".into(),
+        playbook: Some(playbook.to_owned()),
+    };
+    let workflow =
+        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
+    SaveWorkflowParams { workflow, replaces: None }
+}
+
+/// Signs in holding Defense Team and saves [`firewall_review`].
+async fn saved_while_held(client: &mut Client, carpathian: &FakeCarpathian) {
+    carpathian.approve_level("defense-team");
+    carpathian.sign_in(client).await.unwrap();
+    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None };
+    client.save_playbook(&save).await.unwrap();
+}
+
+/// The names `playbook.list` shows.
+async fn listed(client: &mut Client) -> Vec<String> {
+    let playbooks = client.playbooks().await.unwrap().playbooks;
+    playbooks.into_iter().map(|info| info.playbook.name).collect()
+}
+
+/// `result`'s refusal, with `name` in its message written as `NAME`, so the refusal of a hidden
+/// playbook can be compared with that of a name nothing has.
+fn refused_naming<T: Debug>(
+    result: Result<T, ClientError>,
+    name: &str,
+) -> (ErrorCode, Option<String>, String) {
+    let (code, field, message) = refusal_with_message(result);
+    (code, field, message.replace(name, "NAME"))
+}
+
+/// Lets the entitlements the daemon holds grow older than the maximum age.
+async fn outlive_entitlements() {
+    tokio::time::pause();
+    tokio::time::advance(ENTITLEMENT_MAX_AGE + Duration::from_secs(1)).await;
+    tokio::time::resume();
 }
 
 #[tokio::test]
@@ -108,6 +169,17 @@ async fn access_list_with_a_level_denied_gives_carpathian_s_reason() {
     let access = client.access().await.unwrap();
     let red_team = access.levels.iter().find(|level| level.id == "red-team").unwrap();
     assert_eq!((red_team.status, red_team.reason.as_deref()), (LevelStatus::Denied, Some(reason)));
+}
+
+/// An approval that ended is told apart from a denial, with the day it ended.
+#[tokio::test]
+async fn access_list_with_an_approval_that_ended_shows_it_ended_on_its_day() {
+    let (_daemon, mut client, fake) = carpathian_daemon().await;
+    fake.approve_level_until("defense-team", "2026-01-01T00:00:00.000000Z");
+    fake.sign_in(&mut client).await.unwrap();
+    let access = client.access().await.unwrap();
+    let defense = access.levels.iter().find(|level| level.id == "defense-team").unwrap();
+    assert_eq!((defense.status, defense.reason.as_deref()), (LevelStatus::Ended, Some("2026-01-01")));
 }
 
 #[tokio::test]
@@ -183,65 +255,74 @@ async fn access_apply_a_second_time_gives_carpathian_s_refusal() {
     assert!(message.contains("pending, or you already hold it"), "{message}");
 }
 
+/// The person reads one plain sentence, whatever went wrong on the way to Carpathian.
 #[tokio::test]
-async fn access_apply_with_carpathian_offline_fails_with_carpathian_unreachable() {
+async fn access_apply_with_carpathian_offline_fails_with_the_one_unreachable_sentence() {
     let (_daemon, mut client, fake) = carpathian_daemon().await;
     fake.sign_in(&mut client).await.unwrap();
     fake.configure(|settings| settings.offline = true);
-    let result = client.apply_for_level(&application("red-team")).await;
-    assert_eq!(code(result), ErrorCode::CARPATHIAN_UNREACHABLE);
+    let (code, _, message) = refusal_with_message(client.apply_for_level(&application("red-team")).await);
+    assert_eq!((code, message.as_str()), (ErrorCode::CARPATHIAN_UNREACHABLE, UNREACHABLE));
 }
 
 #[tokio::test]
-async fn playbook_list_carries_each_gated_playbook_s_level_and_whether_it_is_held() {
-    let (_daemon, mut client, fake) = carpathian_daemon().await;
-    let refused = PlaybookGate {
-        level: "defense-team".into(),
-        level_name: "Defense Team".into(),
-        granted: false,
-    };
-    assert_eq!(gate_of(&mut client, "Blue team").await, Some(refused.clone()));
-    assert_eq!(gate_of(&mut client, "Writer").await, None);
-    fake.approve_level("defense-team");
-    fake.sign_in(&mut client).await.unwrap();
-    let granted = PlaybookGate { granted: true, ..refused };
-    assert_eq!(gate_of(&mut client, "Blue team").await, Some(granted));
+async fn playbook_list_hides_a_gated_playbook_until_its_level_is_held() {
+    let (_daemon, mut client, carpathian) = carpathian_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    assert!(listed(&mut client).await.contains(&"Firewall review".to_owned()));
+    client.sign_out().await.unwrap();
+    let signed_out = listed(&mut client).await;
+    assert!(!signed_out.contains(&"Firewall review".to_owned()), "{signed_out:?}");
+    assert!(signed_out.contains(&"Writer".to_owned()), "{signed_out:?}");
+    carpathian.sign_in(&mut client).await.unwrap();
+    assert!(listed(&mut client).await.contains(&"Firewall review".to_owned()));
 }
 
+/// Without its level, a gated playbook can't be told from a name nothing has.
 #[tokio::test]
-async fn session_complete_with_a_gated_playbook_signed_out_is_refused_naming_the_level() {
-    let (_daemon, mut client, _carpathian, provider) = gated_daemon().await;
-    let error = chat(&mut client, "Blue team").await.unwrap_err();
-    let error = error.rpc().unwrap();
-    assert_eq!(error.code, ErrorCode::ACCESS_REQUIRED);
-    assert_eq!(error.data, Some(json!({ "level": "defense-team" })));
-    assert!(error.message.contains("the Defense Team level from Carpathian"), "{}", error.message);
+async fn session_complete_with_a_hidden_playbook_fails_as_an_unknown_name_does() {
+    let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    client.sign_out().await.unwrap();
+    let hidden = refused_naming(chat(&mut client, "Firewall review").await, "Firewall review");
+    let unknown = refused_naming(chat(&mut client, "Gone").await, "Gone");
+    assert_eq!(hidden, unknown);
+    assert_eq!(hidden.0, ErrorCode::PLAYBOOK_NOT_FOUND);
     assert_eq!(provider.completions(), Vec::<Value>::new());
     chat(&mut client, "Writer").await.unwrap();
 }
 
 #[tokio::test]
-async fn session_complete_with_a_gated_playbook_runs_once_the_level_is_approved() {
-    let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
-    carpathian.approve_level("defense-team");
+async fn playbook_save_and_remove_of_a_hidden_playbook_fail_as_an_unknown_name_does() {
+    let (_daemon, mut client, carpathian) = carpathian_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    client.sign_out().await.unwrap();
+    let edit = |replaces: &str| SavePlaybookParams {
+        playbook: PlaybookSpec { category: "Writing".into(), ..firewall_review() },
+        replaces: Some(replaces.to_owned()),
+    };
+    let hidden = refused_naming(client.save_playbook(&edit("Firewall review")).await, "Firewall review");
+    let unknown = refused_naming(client.save_playbook(&edit("Gone")).await, "Gone");
+    assert_eq!(hidden, unknown);
+    assert_eq!((hidden.0, hidden.1.as_deref()), (ErrorCode::PLAYBOOK_NOT_FOUND, Some("/replaces")));
+    let hidden = refused_naming(client.remove_playbook("Firewall review").await, "Firewall review");
+    let unknown = refused_naming(client.remove_playbook("Gone").await, "Gone");
+    assert_eq!(hidden, unknown);
     carpathian.sign_in(&mut client).await.unwrap();
-    chat(&mut client, "Blue team").await.unwrap();
-    assert_eq!(provider.completions().len(), 1);
+    let kept = client.playbooks().await.unwrap().playbooks;
+    let kept = kept.into_iter().find(|info| info.playbook.name == "Firewall review").unwrap();
+    assert_eq!(kept.playbook, firewall_review());
 }
 
 #[tokio::test]
-async fn session_complete_with_a_gated_playbook_is_refused_once_its_approval_has_ended() {
-    let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
-    carpathian.approve_level_until("defense-team", "2026-01-01T00:00:00.000000Z");
+async fn playbook_save_in_a_gated_category_without_its_level_is_refused_at_the_category() {
+    let (_daemon, mut client, carpathian) = carpathian_daemon().await;
+    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None };
+    assert_eq!(refusal(client.save_playbook(&save).await), at(ErrorCode::INVALID_PARAMS, "/category"));
+    assert!(!listed(&mut client).await.contains(&"Firewall review".to_owned()));
+    carpathian.approve_level("defense-team");
     carpathian.sign_in(&mut client).await.unwrap();
-    let (code, _) = refusal(chat(&mut client, "Blue team").await);
-    assert_eq!(code, ErrorCode::ACCESS_REQUIRED);
-    assert_eq!(provider.completions(), Vec::<Value>::new());
-    let access = client.access().await.unwrap();
-    let defense = access.levels.iter().find(|level| level.id == "defense-team").unwrap();
-    assert_eq!(defense.status, LevelStatus::Denied);
-    let reason = defense.reason.as_deref().unwrap_or_default();
-    assert!(reason.starts_with("Your access ended on 2026-01-01."), "{reason}");
+    client.save_playbook(&save).await.unwrap();
 }
 
 #[tokio::test]
@@ -249,43 +330,61 @@ async fn session_complete_with_a_gated_playbook_runs_while_its_approval_lasts() 
     let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
     carpathian.approve_level_until("defense-team", "2999-01-01T00:00:00.000000Z");
     carpathian.sign_in(&mut client).await.unwrap();
-    chat(&mut client, "Blue team").await.unwrap();
+    chat(&mut client, "Incident Response").await.unwrap();
     assert_eq!(provider.completions().len(), 1);
 }
 
+/// An approval that ends while the person works hides the playbook at the next check.
 #[tokio::test]
-async fn workflow_run_step_with_a_gated_playbook_fails_the_step_naming_the_level() {
-    let (_daemon, mut client, _carpathian, provider) = gated_daemon().await;
-    let step = StepSpec {
-        name: "Review".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Review the rules.".into(),
-        playbook: Some("Blue team".into()),
-    };
-    let workflow =
-        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
-    client.save_workflow(&SaveWorkflowParams { workflow, replaces: None }).await.unwrap();
-    let run = client.run_workflow("review", "the rules").await.unwrap();
-    let failed = watched(&mut client, run.id).await;
-    assert_eq!(failed.summary.status, RunStatus::Failed);
-    let error = failed.steps[0].error.as_deref().unwrap_or_default();
-    assert!(error.contains("the Defense Team level from Carpathian"), "{error}");
+async fn session_complete_with_a_gated_playbook_is_hidden_once_its_approval_has_ended() {
+    let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    carpathian.approve_level_until("defense-team", "2026-01-01T00:00:00.000000Z");
+    outlive_entitlements().await;
+    let (code, field) = refusal(chat(&mut client, "Firewall review").await);
+    assert_eq!((code, field.as_deref()), (ErrorCode::PLAYBOOK_NOT_FOUND, Some("/playbook")));
     assert_eq!(provider.completions(), Vec::<Value>::new());
 }
 
 #[tokio::test]
-async fn session_complete_with_stale_entitlements_and_carpathian_offline_is_refused() {
+async fn workflow_run_step_with_a_hidden_playbook_fails_as_an_unknown_name_would() {
     let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
-    carpathian.approve_level("defense-team");
-    carpathian.sign_in(&mut client).await.unwrap();
+    saved_while_held(&mut client, &carpathian).await;
+    client.save_workflow(&reviewing("Firewall review")).await.unwrap();
+    client.sign_out().await.unwrap();
+    let run = client.run_workflow("review", "the rules").await.unwrap();
+    let failed = watched(&mut client, run.id).await;
+    assert_eq!(failed.summary.status, RunStatus::Failed);
+    let error = failed.steps[0].error.as_deref().unwrap_or_default();
+    assert!(error.contains("No playbook is called Firewall review."), "{error}");
+    assert_eq!(provider.completions(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn workflow_save_with_a_step_naming_a_hidden_playbook_fails_as_an_unknown_name_does() {
+    let (_daemon, mut client, carpathian) = carpathian_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    client.sign_out().await.unwrap();
+    let hidden = refused_naming(client.save_workflow(&reviewing("Firewall review")).await, "Firewall review");
+    let unknown = refused_naming(client.save_workflow(&reviewing("Gone")).await, "Gone");
+    assert_eq!(hidden, unknown);
+    assert_eq!(hidden.0, ErrorCode::PLAYBOOK_NOT_FOUND);
+}
+
+/// Defense and Security Testing wait on Carpathian once what the daemon knows is old; Basic
+/// playbooks never do.
+#[tokio::test]
+async fn session_complete_with_stale_entitlements_and_carpathian_offline_refuses_only_gated() {
+    let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
     carpathian.configure(|settings| settings.offline = true);
-    chat(&mut client, "Blue team").await.unwrap();
-    tokio::time::pause();
-    tokio::time::advance(ENTITLEMENT_MAX_AGE + Duration::from_secs(1)).await;
-    tokio::time::resume();
-    let (code, _, message) = refusal_with_message(chat(&mut client, "Blue team").await);
-    assert_eq!(code, ErrorCode::CARPATHIAN_UNREACHABLE);
-    assert!(message.starts_with("Synevyr's last check of your access is over 10 minutes old"));
-    assert_eq!(provider.completions().len(), 1);
+    chat(&mut client, "Firewall review").await.unwrap();
+    outlive_entitlements().await;
+    let (code, _, message) = refusal_with_message(chat(&mut client, "Firewall review").await);
+    assert_eq!((code, message.as_str()), (ErrorCode::CARPATHIAN_UNREACHABLE, UNREACHABLE));
+    let shown = listed(&mut client).await;
+    assert!(!shown.contains(&"Firewall review".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"Writer".to_owned()), "{shown:?}");
+    chat(&mut client, "Writer").await.unwrap();
+    assert_eq!(provider.completions().len(), 2);
 }

@@ -41,7 +41,7 @@ export function Home() {
   return (
     <Page
       title="Home"
-      lead="What needs you, what's running, and the workflows you use."
+      lead="What's waiting on you and what's running."
       actions={
         <Button kind="primary" icon="plus" onClick={() => go({ to: "workflow", name: null })}>
           New Workflow
@@ -53,7 +53,7 @@ export function Home() {
         <Card
           icon="connections"
           title="Connect a Provider First"
-          detail="Workflows send their steps to models. Connect OpenAI, Anthropic, Ollama or any other platform to start."
+          detail="Connect OpenAI, Anthropic, Ollama or another AI service to get started."
           actions={
             <Button kind="primary" onClick={() => go({ to: "connections" })}>
               Connect a Provider

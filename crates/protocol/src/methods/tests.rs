@@ -286,27 +286,22 @@ fn playbook_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
 fn playbook_info_carries_the_category_at_the_top_level() {
     let wire = json!({"name": "Recon", "category": "Defense", "instructions": "Map it."});
     let playbook: PlaybookSpec = decode(super::PLAYBOOK_SAVE, wire).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10, gate: None };
+    let info = PlaybookInfo { playbook, updated_at: 10, carpathian_level: None };
     let value = serde_json::to_value(&info).unwrap();
     assert_eq!(value["category"], json!("Defense"));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
 }
 
 #[test]
-fn playbook_info_gate_is_optional_and_left_off_the_wire_when_absent() {
+fn playbook_info_carpathian_level_is_optional_and_left_off_the_wire_when_absent() {
     let wire = json!({"name": "Notes", "instructions": "Write.", "updated_at": 10});
     let info: PlaybookInfo = serde_json::from_value(wire.clone()).unwrap();
-    assert_eq!(info.gate, None);
-    assert_eq!(serde_json::to_value(&info).unwrap()["gate"], serde_json::Value::Null);
-    let gate = super::PlaybookGate {
-        level: "red-team".into(),
-        level_name: "Red Team".into(),
-        granted: true,
-    };
-    let gated = PlaybookInfo { gate: Some(gate), ..info };
-    let value = serde_json::to_value(&gated).unwrap();
-    assert_eq!(value["gate"]["level"], json!("red-team"));
-    assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), gated);
+    assert_eq!(info.carpathian_level, None);
+    assert_eq!(serde_json::to_value(&info).unwrap()["carpathian_level"], serde_json::Value::Null);
+    let delivered = PlaybookInfo { carpathian_level: Some("red-team".into()), ..info };
+    let value = serde_json::to_value(&delivered).unwrap();
+    assert_eq!(value["carpathian_level"], json!("red-team"));
+    assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), delivered);
 }
 
 #[test]
@@ -326,7 +321,7 @@ fn save_playbook_params_carry_replaces_beside_the_playbook_fields() {
 fn playbook_info_carries_the_playbook_fields_at_the_top_level() {
     let playbook: PlaybookSpec =
         decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10, gate: None };
+    let info = PlaybookInfo { playbook, updated_at: 10, carpathian_level: None };
     let value = serde_json::to_value(&info).unwrap();
     assert_eq!((value["name"].clone(), value["updated_at"].clone()), (json!("Writer"), json!(10)));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);

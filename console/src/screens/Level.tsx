@@ -23,17 +23,16 @@ const FIELDS = [
 ];
 
 const STANDING: Record<api.LevelStatus, string> = {
-  included: "You hold a higher level, and it includes this one.",
-  not_requested: "You haven't applied for this level yet.",
-  pending:
-    "Carpathian is reviewing your application. Open this page again later to see its answer.",
-  approved: "Carpathian approved your application, so its playbooks are open to you.",
-  denied: "Carpathian denied your last application. You can apply again below.",
+  included: "A higher level you have includes this one.",
+  not_requested: "You haven't applied yet.",
+  pending: "Your application is being reviewed.",
+  approved: "You have this level.",
+  denied: "Your application wasn't approved. You can apply again below.",
 };
 
-const OPEN = "Everyone holds this level, so it needs no application.";
+const OPEN = "Everyone has this level, so there's no need to apply.";
 const SENT =
-  "Synevyr sends exactly this with your sign-in, so Carpathian knows who applied. Nothing else from this computer goes with it.";
+  "Synevyr sends what's listed below with your sign-in, so Carpathian knows who's applying. Nothing else on this computer is sent.";
 
 const name = `in up to ${api.MAX_APPLICATION_NAME_CHARS} characters`;
 const text = `in up to ${api.MAX_APPLICATION_TEXT_CHARS} characters`;
@@ -71,7 +70,7 @@ function Level(props: { level: api.Level }) {
       <SignInUnderSettings />
       <Card
         icon="lock"
-        title="Where You Stand"
+        title="Status"
         detail={level().open ? OPEN : STANDING[level().status]}
         actions={<LevelStatusPill level={level()} />}
       >
@@ -207,7 +206,7 @@ function Application(props: { level: api.Level; onSent: (level: api.Level) => vo
         />
       </Card>
       <Card
-        title="What Carpathian Receives"
+        title="Shared With Carpathian"
         detail={SENT}
         actions={
           <Button kind="primary" disabled={sending()} onClick={() => void send()}>

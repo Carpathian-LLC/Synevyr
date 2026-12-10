@@ -176,12 +176,14 @@ impl ErrorCode {
     pub const SIGN_IN_FAILED: Self = Self(1_901);
     /// Carpathian couldn't be reached, and what the daemon last heard is too old to trust.
     pub const CARPATHIAN_UNREACHABLE: Self = Self(1_902);
-    /// The playbook needs an access level the person doesn't hold. The data names the level.
-    pub const ACCESS_REQUIRED: Self = Self(1_903);
+    // 1_903 meant a playbook needed a level the person didn't hold. Such a playbook is now
+    // hidden and answers as not found, so the code is retired and never reused.
     /// No access level has that id.
     pub const LEVEL_NOT_FOUND: Self = Self(1_904);
     /// Carpathian refused the application, with its reason as the message.
     pub const APPLICATION_REFUSED: Self = Self(1_905);
+    /// The playbook or skill came from Carpathian, so it can be used but not changed or deleted.
+    pub const READ_ONLY: Self = Self(1_906);
 
     /// The constant's name, as the method index and SDKs spell it.
     #[must_use]
@@ -232,9 +234,9 @@ impl ErrorCode {
             Self::NOT_SIGNED_IN => "NOT_SIGNED_IN",
             Self::SIGN_IN_FAILED => "SIGN_IN_FAILED",
             Self::CARPATHIAN_UNREACHABLE => "CARPATHIAN_UNREACHABLE",
-            Self::ACCESS_REQUIRED => "ACCESS_REQUIRED",
             Self::LEVEL_NOT_FOUND => "LEVEL_NOT_FOUND",
             Self::APPLICATION_REFUSED => "APPLICATION_REFUSED",
+            Self::READ_ONLY => "READ_ONLY",
             Self(_) => "UNKNOWN",
         }
     }

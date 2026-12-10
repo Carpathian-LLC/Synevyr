@@ -1,6 +1,6 @@
 //! Conformance: Auto (`tool.auto`), which a person sets from the app or the command line so a
 //! tool's calls run without asking at any grade, and which every other client is refused. Auto
-//! never lifts the level a playbook needs, and Stop still stops a call it let run.
+//! never shows a playbook the person's level hides, and Stop still stops a call it let run.
 
 #![expect(
     clippy::unwrap_used,
@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    AddIntegrationParams, CallGrant, CallStatus, ChatMessage, CompleteParams, Grade, Role,
-    RunStatus, RunWorkflowParams, SaveWorkflowParams, ServerSpec, StepKind, StepSpec, ToolCallInfo,
-    Wire, WorkflowSpec,
+    AddIntegrationParams, CallGrant, CallStatus, ChatMessage, CompleteParams, Grade, PlaybookSpec,
+    Role, RunStatus, RunWorkflowParams, SavePlaybookParams, SaveWorkflowParams, ServerSpec,
+    StepKind, StepSpec, ToolCallInfo, Wire, WorkflowSpec,
 };
 use synevyr_testkit::{
     FakeMcpHttp, FakeProvider, HttpEra, Reply, TestDaemon, at, call, carpathian_daemon,
@@ -117,22 +117,36 @@ async fn tool_auto_of_a_tool_that_does_not_exist_is_refused_at_the_tool() {
     assert_eq!(refusal(set), at(ErrorCode::TOOL_NOT_FOUND, "/tool"));
 }
 
-/// Auto lets a call skip asking, never the level a playbook needs: a chat with a gated
-/// playbook, every tool of it on Auto, is refused before the model is asked.
+/// Auto lets a call skip asking, never the level a playbook needs: a chat with a Defense
+/// playbook saved while the person held Defense Team, every tool of it on Auto, finds no such
+/// playbook once they've signed out, and the model is never asked.
 #[tokio::test]
-async fn session_complete_with_a_gated_playbook_whose_tools_are_on_auto_is_still_refused() {
-    let (daemon, mut client, _carpathian) = carpathian_daemon().await;
+async fn session_complete_with_a_hidden_playbook_whose_tools_are_on_auto_is_still_refused() {
+    let (daemon, mut client, carpathian) = carpathian_daemon().await;
     let fake = FakeProvider::start(Wire::OpenAi, &["m1"], Reply::six_sevens()).await.unwrap();
     fake.add_to(&mut client).await.unwrap();
-    let listed = client.playbooks().await.unwrap().playbooks;
-    let gated = listed.into_iter().find(|info| info.playbook.name == "Blue team").unwrap();
+    carpathian.approve_level("defense-team");
+    carpathian.sign_in(&mut client).await.unwrap();
+    let playbook = PlaybookSpec {
+        name: "Clock watch".into(),
+        description: "Keeps time on an incident.".into(),
+        category: "Defense".into(),
+        instructions: "Note the time of each step.".into(),
+        skills: vec![],
+        tools: vec!["time.now".into(), "math.calculate".into()],
+        preauthorized: vec![],
+        model: None,
+    };
+    let tools = playbook.tools.clone();
+    client.save_playbook(&SavePlaybookParams { playbook, replaces: None }).await.unwrap();
     let mut app = daemon.client_named(APP).await.unwrap();
-    for tool in &gated.playbook.tools {
+    for tool in &tools {
         app.auto_tool(tool, true).await.unwrap();
     }
-    let params = CompleteParams { playbook: Some("Blue team".into()), ..ask() };
+    client.sign_out().await.unwrap();
+    let params = CompleteParams { playbook: Some("Clock watch".into()), ..ask() };
     let refused = client.complete(&params, |_| {}, pending()).await;
-    assert_eq!(refused.unwrap_err().rpc().unwrap().code, ErrorCode::ACCESS_REQUIRED);
+    assert_eq!(refused.unwrap_err().rpc().unwrap().code, ErrorCode::PLAYBOOK_NOT_FOUND);
     assert_eq!(fake.completions(), Vec::<Value>::new());
 }
 

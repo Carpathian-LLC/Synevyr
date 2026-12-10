@@ -23,7 +23,7 @@ export function Skills() {
   return (
     <Page
       title="Skills"
-      lead="Know-how a playbook can include: steps to follow and checks to make, written once and shared."
+      lead="Step-by-step instructions any playbook can use."
       actions={
         <Button kind="primary" icon="plus" onClick={create}>
           New Skill

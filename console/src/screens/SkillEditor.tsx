@@ -74,7 +74,7 @@ function Editor(props: { original: api.Skill | undefined }) {
   return (
     <Page
       title={original ? original.name : "New Skill"}
-      lead="Know-how a playbook includes: the steps to follow and the checks to make."
+      lead="Step-by-step instructions for one task."
       actions={
         <>
           <Button icon="back" onClick={() => go({ to: "skills" })}>
@@ -107,7 +107,7 @@ function Editor(props: { original: api.Skill | undefined }) {
         <CategoryField
           value={category()}
           inUse={categoriesIn(api.loaded(skills) ?? [])}
-          hint="The Skills page groups skills by it. Pick one below or type a new one."
+          hint="Skills with the same category are listed together. Pick one below or type a new one."
           error={failure.errorAt("/category")}
           onChange={typed(["/category"], setCategory)}
         />

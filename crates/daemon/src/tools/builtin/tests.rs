@@ -79,17 +79,27 @@ async fn store_with_a_run() -> (Store, u64) {
 
 #[test]
 fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores() {
-    let names: Vec<&str> = Builtin::ALL.into_iter().map(Builtin::name).collect();
+    let names: Vec<&str> = Builtin::all().into_iter().map(Builtin::name).collect();
     let mut sorted = names.clone();
     sorted.sort_unstable();
     assert_eq!(names, sorted);
-    let model_names: Vec<String> = Builtin::ALL.into_iter().map(Builtin::model_name).collect();
+    let model_names: Vec<String> = Builtin::all().into_iter().map(Builtin::model_name).collect();
     let expected = [
         "code_run",
         "math_calculate",
         "memory_search",
         "memory_suggest",
         "runs_read_output",
+        "skill_create",
+        "skill_list",
+        "skill_read",
+        "text_decode",
+        "text_diff",
+        "text_encode",
+        "text_hash",
+        "text_regex_find",
+        "text_regex_replace",
+        "text_stats",
         "time_now",
         "web_fetch",
         "workspace_list",
@@ -101,9 +111,10 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
 
 #[test]
 fn builtin_floor_is_g2_for_web_fetch_g1_for_what_writes_here_and_g0_for_the_rest() {
-    let floors: Vec<Grade> = Builtin::ALL.into_iter().map(Builtin::floor).collect();
+    let floors: Vec<Grade> = Builtin::all().into_iter().map(Builtin::floor).collect();
     let (g0, g1, g2) = (Grade::G0, Grade::G1, Grade::G2);
-    assert_eq!(floors, [g1, g0, g0, g1, g0, g0, g2, g0, g0, g1]);
+    let (first, text, last) = ([g1, g0, g0, g1, g0, g1, g0, g0], [g0; 7], [g0, g2, g0, g0, g1]);
+    assert_eq!(floors, [first.as_slice(), &text, &last].concat());
 }
 
 #[test]
@@ -117,14 +128,14 @@ fn description_of_code_run_names_the_limits_a_run_keeps_to() {
 
 #[test]
 fn builtin_needs_playbook_only_for_the_memory_tools() {
-    let needing: Vec<&str> =
-        Builtin::ALL.into_iter().filter(|tool| tool.needs_playbook()).map(Builtin::name).collect();
+    let all = Builtin::all().into_iter();
+    let needing: Vec<&str> = all.filter(|tool| tool.needs_playbook()).map(Builtin::name).collect();
     assert_eq!(needing, ["memory.search", "memory.suggest"]);
 }
 
 #[test]
 fn input_schema_of_every_tool_is_a_closed_object_whose_required_fields_it_describes() {
-    for tool in Builtin::ALL {
+    for tool in Builtin::all() {
         let schema = tool.input_schema();
         assert_eq!(
             (&schema["type"], &schema["additionalProperties"]),

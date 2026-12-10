@@ -126,7 +126,7 @@ function Editor(props: { original: api.Workflow | undefined }) {
   return (
     <Page
       title={props.original ? props.original.name : "New Workflow"}
-      lead="Steps run top to bottom. Each model step works on what the step above produced."
+      lead="Steps run in order. Each one gets the result of the step before it."
       actions={
         <>
           <Button icon="back" onClick={() => go({ to: "workflows" })}>
@@ -289,7 +289,7 @@ function ApprovalCheckpoint(props: StepEditProps) {
         label="Name"
         value={props.step.name}
         onInput={(name) => props.onChange({ name })}
-        hint="Approvals and the run's page show it while the run waits here."
+        hint="Shown on Approvals and the run's page while the run waits."
         error={props.errorAt("name")}
       />
     </Card>
@@ -341,7 +341,7 @@ function StepCard(props: StepCardProps) {
         value={props.step.instruction}
         onInput={(instruction) => props.onChange({ instruction })}
         placeholder="Pull out every date, amount and party."
-        hint="What this step should achieve. The model gets it with the step's input."
+        hint="What this step should get done. The model sees it along with the step's input."
         error={props.errorAt("instruction")}
       />
     </Card>

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::Value;
-use synevyr_protocol::methods::{Grade, ToolInfo};
+use synevyr_protocol::methods::{Grade, MadeIn, ToolInfo};
 use tokio::sync::OnceCell;
 
 use super::builtin::{Builtin, math_calculate, runs_read_output, time_now, web_fetch};
@@ -16,7 +16,9 @@ use super::code::code_run;
 use super::integrated::{self, Integrated, IntegratedTool};
 use super::web_fetch::{FetchLimits, NetworkGuard, WebClient};
 use super::workspace::workspace_of;
-use super::{memory, workspace};
+use super::{memory, skill, workspace};
+use crate::account::Account;
+use crate::account_admin;
 use crate::providers::ToolSpec;
 use crate::secrets::SecretStore;
 use crate::state::{StateError, Store};
@@ -42,6 +44,20 @@ pub struct Registry {
     workspaces: Workspaces,
 }
 
+/// Where a call runs: the store, the person's account, whose levels gate some tools, the
+/// playbook the answer is given in, or none, and where the answer is given, which a skill the
+/// model makes records.
+pub struct Calling<'a> {
+    /// The state store.
+    pub store: &'a Store,
+    /// The person's Carpathian account.
+    pub account: &'a Account,
+    /// The playbook the answer is given in, or `None` without one.
+    pub playbook: Option<&'a str>,
+    /// The run or chat the answer is given in.
+    pub made_in: MadeIn,
+}
+
 /// A registry whose workspaces sit in a folder no test writes to. A test that runs a
 /// workspace tool or code gives the registry its own folder with [`Registry::working_in`].
 #[cfg(test)]
@@ -64,7 +80,8 @@ impl Registry {
         keychain: Arc<dyn SecretStore>,
         workspaces: Workspaces,
     ) -> Self {
-        Self { guard, web: OnceCell::new(), integrated: Integrated::new(keychain), workspaces }
+        let integrated = Integrated::new(keychain);
+        Self { guard, web: OnceCell::new(), integrated, workspaces }
     }
 
     /// A registry whose workspaces sit in `folder`, running code on the runtime this
@@ -103,7 +120,7 @@ impl Registry {
 
     /// Every tool: the built-in ones, then each integration's.
     fn tools(&self) -> Vec<Tool> {
-        let builtin = Builtin::ALL.into_iter().map(Tool::Builtin);
+        let builtin = Builtin::all().into_iter().map(Tool::Builtin);
         builtin.chain(self.integrated.tools().into_iter().map(Tool::Integrated)).collect()
     }
 
@@ -124,18 +141,24 @@ impl Registry {
         self.tools().iter().map(Tool::spec).collect()
     }
 
-    /// Runs a call of `tool` with `arguments`, in an answer given with `playbook` or with none,
-    /// and returns what goes back to the model: the tool's output, or why it failed. Dropping
+    /// Runs a call of `tool` with `arguments`, where `at` says, and returns what goes back to
+    /// the model: the tool's output, or why it failed. A tool whose category needs a level the
+    /// person doesn't hold is refused, through the same check a playbook's run takes. Dropping
     /// the future stops the call.
     pub async fn run(
         &self,
-        store: &Store,
+        at: &Calling<'_>,
         tool: Tool,
         arguments: &Value,
-        playbook: Option<&str>,
     ) -> Result<String, String> {
+        if let Some(category) = tool.category() {
+            account_admin::require(at.account, category).await.map_err(|e| e.message)?;
+        }
+        let (store, playbook) = (at.store, at.playbook);
         let folder = || workspace_of(&self.workspaces, store, playbook);
         match tool {
+            Tool::Builtin(Builtin::Skill(skill)) => skill::run(skill, at, arguments).await,
+            Tool::Builtin(Builtin::Text(text)) => text.run(arguments),
             Tool::Builtin(Builtin::CodeRun) => {
                 code_run(&self.workspaces, &folder().await?, arguments).await
             }
@@ -162,11 +185,15 @@ impl Registry {
         }
     }
 
-    /// Runs a `web.fetch` call through the one web client, built on the first fetch.
+    /// Runs a `web.fetch` call through the one web client.
     async fn run_web_fetch(&self, arguments: &Value) -> Result<String, String> {
+        web_fetch(self.web().await?, arguments).await
+    }
+
+    /// The one web client, built on the first call that needs it.
+    async fn web(&self) -> Result<&WebClient, String> {
         let build = || async { WebClient::new(self.guard, FetchLimits::default()) };
-        let client = self.web.get_or_try_init(build).await.map_err(|e| e.to_string())?;
-        web_fetch(client, arguments).await
+        self.web.get_or_try_init(build).await.map_err(|e| e.to_string())
     }
 }
 
@@ -203,6 +230,24 @@ impl Tool {
     #[must_use]
     pub fn needs_playbook(&self) -> bool {
         matches!(self, Self::Builtin(builtin) if builtin.needs_playbook())
+    }
+
+    /// The category whose level a person needs to use it, such as Security Testing, or `None`
+    /// when anyone may.
+    #[must_use]
+    pub fn category(&self) -> Option<&'static str> {
+        match self {
+            Self::Builtin(builtin) => builtin.category(),
+            Self::Integrated(_) => None,
+        }
+    }
+
+    /// Whether the person holds the level its category needs, from what the daemon holds,
+    /// never fetching. A tool they don't hold is left out of the Toolkit and never offered to
+    /// a model.
+    #[must_use]
+    pub fn held(&self, account: &Account) -> bool {
+        self.category().is_none_or(|category| super::holds(account, category))
     }
 
     /// The grade it runs at until a person sets another: a built-in tool's floor, and G3 for

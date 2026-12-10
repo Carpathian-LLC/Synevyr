@@ -1,5 +1,5 @@
 //! The fake's Synevyr API: a person's entitlements, and the applications they send, checked
-//! as the contract says Carpathian checks them.
+//! as the contract says Carpathian checks them. `content` serves what their levels include.
 
 use serde_json::{Value, json};
 
@@ -82,13 +82,13 @@ fn invalid(field: &str, description: &str) -> Answer {
 }
 
 /// Whether `visit` carries an access token the fake issued and hasn't revoked.
-fn bearer(state: &State, visit: &CarpathianVisit) -> bool {
+pub(super) fn bearer(state: &State, visit: &CarpathianVisit) -> bool {
     let token = visit.headers.get("authorization").and_then(|value| value.strip_prefix("Bearer "));
     token.is_some_and(|token| state.access.contains(token))
 }
 
 /// A 401 as RFC 6750 writes one.
-fn unauthorized() -> Answer {
+pub(super) fn unauthorized() -> Answer {
     let mut answer = Answer::error(401, "invalid_token", "The access token is expired or revoked.");
     let challenge = ("www-authenticate".to_owned(), "Bearer error=\"invalid_token\"".to_owned());
     answer.headers.push(challenge);

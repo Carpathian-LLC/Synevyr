@@ -16,8 +16,10 @@ mod integrated;
 mod math;
 mod memory;
 mod registry;
+mod skill;
 #[cfg(test)]
 mod tests;
+mod text;
 pub mod web_fetch;
 mod workspace;
 
@@ -26,8 +28,10 @@ pub(crate) use gate::{Decision, Gate, Waiting};
 pub(crate) use integrated::{
     Conflict, Connection, Integrated, IntegratedTool, close_client, named,
 };
-pub(crate) use registry::{Registry, Tool};
+pub(crate) use registry::{Calling, Registry, Tool};
 use synevyr_protocol::methods::Grade;
+
+use crate::account::Account;
 
 /// The most rounds one answer may take: each round asks the model once and runs the tools it
 /// called. Room for a long task done one call at a time, while a model that never stops
@@ -77,4 +81,10 @@ impl Preauthorized {
         *ran = ran.saturating_add(1);
         true
     }
+}
+
+/// Whether the person holds the level `category` needs, from what the daemon holds, never
+/// fetching: a tool or skill in a category they don't hold stays out of a model's reach.
+pub(crate) fn holds(account: &Account, category: &str) -> bool {
+    account.admitted(category, None)
 }

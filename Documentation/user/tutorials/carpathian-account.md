@@ -54,11 +54,11 @@ Carpathian may approve a level until a set date. Once that date passes, the leve
 
 If you're signed out, the top of the page says so, and **Open Settings** takes you to the **Carpathian Account** card to sign in.
 
-Synevyr checks with Carpathian when you open the page, at most every ten minutes. If Carpathian can't be reached, the page shows the last answer it had, with a note saying so, and playbooks that need a level stay locked until Carpathian answers again.
+Synevyr checks with Carpathian when you open the page, at most every ten minutes. If Carpathian can't be reached, the page shows the last answer it had under the note "Synevyr couldn't reach Carpathian's servers. Check your connection and try again." Playbooks that need a level stay locked until Carpathian answers.
 
 ### 3. Apply for a level
 
-Select **Apply** on the **Defense Team** or **Red Team** card. The level's own page opens, with **Where You Stand** at the top and **Your Application** below it. If you aren't signed in yet, the page reads "You're signed out. Sign in under Settings to apply for a level." Select **Open Settings**, sign in, then come back to **Access**.
+Select **Apply** on the **Defense Team** or **Red Team** card. The level's own page opens, with **Status** at the top and **Your Application** below it. If you aren't signed in yet, the page reads "You're signed out. Sign in under Settings to apply for a level." Select **Open Settings**, sign in, then come back to **Access**.
 
 Fill in the form:
 
@@ -68,7 +68,7 @@ Fill in the form:
 - Turn on **I'll use it only on systems I own or have permission to test**. Carpathian grants a level for authorized work only.
 - Read Carpathian's **Acceptable Use Policy**, which the link in the card opens in your browser, then turn on **I accept Carpathian's Acceptable Use Policy**.
 
-The **What Carpathian Receives** card below the form shows, field by field, exactly what Synevyr sends, and it changes as you type. That's everything: Synevyr sends no device details, logs, playbooks or prompts with it. Select **Send Application**. The level's status turns to **Pending**.
+The **Shared With Carpathian** card below the form shows, field by field, exactly what Synevyr sends, and it changes as you type. That's everything: Synevyr sends no device details, logs, playbooks or prompts with it. Select **Send Application**. The level's status turns to **Pending**.
 
 If a field is empty or too long, the field says so and nothing is sent. Open the level's page again later to see Carpathian's answer.
 
@@ -90,4 +90,4 @@ The lock keeps people from using gated playbooks by mistake or without asking, a
 
 ## Keywords
 
-Carpathian account, sign in, sign out, Carpathian Account card, Settings, Open Settings, your level, second step, authenticator code, two-factor, browser sign-in, Cancel sign-in, keychain, access ended, renew access, end date, access, Access page, access levels, levels, ladder, Basic, Defense Team, Red Team, Open to Everyone, Not Requested, Pending, Approved, Included, Denied, reason, apply, application, Organization, Role, Intended use, Scope, authorized work, Acceptable Use Policy, What Carpathian Receives, Send Application, locked playbook, lock, Request Access, gated playbooks, Security Testing, Defense, could not reach Carpathian, last answer, ten minutes, account.status, account.sign_in, account.progress, account.sign_out, access.list, access.apply
+Carpathian account, sign in, sign out, Carpathian Account card, Settings, Open Settings, your level, second step, authenticator code, two-factor, browser sign-in, Cancel sign-in, keychain, access ended, renew access, end date, access, Access page, access levels, levels, ladder, Basic, Defense Team, Red Team, Open to Everyone, Not Requested, Pending, Approved, Included, Denied, reason, apply, application, Organization, Role, Intended use, Scope, authorized work, Acceptable Use Policy, Shared With Carpathian, Status, Send Application, locked playbook, lock, Request Access, gated playbooks, Security Testing, Defense, could not reach Carpathian, last answer, ten minutes, account.status, account.sign_in, account.progress, account.sign_out, access.list, access.apply

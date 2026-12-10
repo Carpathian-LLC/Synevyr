@@ -235,7 +235,7 @@ function Editor(props: EditorProps) {
           <CategoryField
             value={category()}
             inUse={categoriesIn(api.loaded(playbooks) ?? [])}
-            hint="The Playbooks page groups playbooks by it. Pick one below or type a new one."
+            hint="Playbooks with the same category are listed together. Pick one below or type a new one."
             error={failure.errorAt("/category")}
             onChange={typed("/category", setCategory)}
           />

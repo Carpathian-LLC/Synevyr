@@ -69,7 +69,7 @@ export function Workspaces() {
   return (
     <Page
       title="Workspaces"
-      lead="Folders where models write and run code. General chats share one, and each playbook keeps its own."
+      lead="Folders where models save files and run code."
     >
       <Show when={problem()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
       <Show when={workspaces.error}>

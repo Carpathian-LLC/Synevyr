@@ -267,8 +267,8 @@ describe("Sidebar", () => {
       return buttons.map((button) => button.textContent);
     });
     expect(groups).toEqual([
-      ["Home", "Chat", "Approvals", "Workflows", "Runs"],
-      ["Playbooks", "Toolkit", "Skills", "Memories", "Workspaces"],
+      ["Home", "Workspaces", "Chat", "Approvals", "Workflows", "Runs"],
+      ["Playbooks", "Toolkit", "Skills", "Memories"],
       ["Agents", "Connections", "Integrations", "Access", "Settings"],
     ]);
   });
@@ -1834,7 +1834,7 @@ describe("Agents", () => {
     render(() => <Agents />);
     await settle();
     expect(
-      screen.getByText("The controllers that start runs: this app and any agent you connect."),
+      screen.getByText("Apps and agents that can start runs."),
     ).toBeTruthy();
     expect(screen.queryByText(/synevyr command/)).toBeNull();
   });
@@ -2389,7 +2389,7 @@ describe("WorkflowEditor", () => {
     render(() => <WorkflowEditor name={null} />);
     await settle();
     expect(noteOf(screen.getByLabelText("Goal"))).toBe(
-      "What this step should achieve. The model gets it with the step's input.",
+      "What this step should get done. The model sees it along with the step's input.",
     );
   });
 

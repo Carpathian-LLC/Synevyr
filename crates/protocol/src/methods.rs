@@ -24,7 +24,7 @@ mod workspaces;
 pub use accounts::{
     ACCEPTABLE_USE_POLICY, ACCESS_APPLY, ACCESS_LIST, ACCOUNT_PROGRESS, ACCOUNT_SIGN_IN,
     ACCOUNT_SIGN_OUT, ACCOUNT_STATUS, AccessResult, AccountInfo, AccountResult, ApplyParams,
-    LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS, MAX_APPLICATION_TEXT_CHARS, PlaybookGate,
+    LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS, MAX_APPLICATION_TEXT_CHARS,
     SignInProgressParams,
 };
 pub use daemon::{StatusResult, VersionParams, VersionResult};
@@ -53,8 +53,8 @@ pub use providers::{
 };
 pub use sessions::{CancelParams, ChatMessage, CompleteParams, CompleteResult, DeltaParams, Role};
 pub use skills::{
-    RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo, SkillSpec,
-    SkillsResult,
+    MadeIn, RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo,
+    SkillSpec, SkillsResult,
 };
 pub use spec::{Direction, MethodSpec};
 pub use suggestions::{

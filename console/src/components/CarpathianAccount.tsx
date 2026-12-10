@@ -122,7 +122,7 @@ export function CarpathianAccount() {
       <Show when={account() ? access.error : undefined}>
         {(error) => (
           <Notice kind="error">
-            Couldn't check your access level. {api.failureOf(error()).message}
+            {api.failureLine("Couldn't check your access level.", error())}
           </Notice>
         )}
       </Show>

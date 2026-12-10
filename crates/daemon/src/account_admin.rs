@@ -1,20 +1,24 @@
 //! `account.status`, `account.sign_in`, `account.sign_out`, `access.list` and
 //! `access.apply`: signing in to Carpathian from the app, seeing the access levels, and
-//! applying for one. Also the gate a run start checks before it loads a gated playbook.
+//! applying for one. Also the check that hides a playbook, skill or tool whose level the
+//! person doesn't hold.
 
 #[cfg(test)]
 mod tests;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use synevyr_protocol::methods::{
     self, ApplyParams, MAX_APPLICATION_NAME_CHARS, MAX_APPLICATION_TEXT_CHARS, SignInProgressParams,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
-use crate::access::ENTITLEMENT_MAX_AGE;
 use crate::account::Account;
 use crate::carpathian::CarpathianError;
 use crate::context::{Call, cancelled, internal, result, send_notification};
+
+/// What a person reads whenever Carpathian can't be reached or its answer can't be trusted.
+pub const UNREACHABLE: &str =
+    "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 
 /// Who's signed in.
 ///
@@ -77,30 +81,37 @@ pub async fn apply(call: &Call, params: ApplyParams) -> Result<Value, RpcError> 
     result(methods::ACCESS_APPLY, &level)
 }
 
-/// Refuses to go on with a playbook in `category` unless the person holds the level it
-/// needs, asking Carpathian first when the entitlements held are too old to trust.
+/// Whether the person may use a playbook, skill or tool in `category`, sent by Carpathian for
+/// `level` or saved on this computer when `level` is `None`, asking Carpathian first when
+/// what the daemon holds is too old to trust. A caller answers `false` with the same
+/// not-found error an unknown name gets, so something hidden can't be told from something
+/// missing.
 ///
 /// # Errors
 ///
-/// Fails with `ACCESS_REQUIRED`, naming the level in its data, or with
-/// `CARPATHIAN_UNREACHABLE` when the entitlements are stale and can't be fetched.
+/// Fails with `CARPATHIAN_UNREACHABLE` when something gated is judged on entitlements older
+/// than the maximum age and Carpathian can't be asked again.
+pub async fn admit(
+    account: &Account,
+    category: &str,
+    level: Option<&str>,
+) -> Result<bool, RpcError> {
+    account.admit(category, level).await.map_err(|error| failed(&error))
+}
+
+/// Refuses a tool's work in `category` unless the person may use that category, as
+/// [`admit`] judges. A model calls tools by category, so there's no name to answer as unknown.
+///
+/// # Errors
+///
+/// Fails with `INVALID_PARAMS` when the person doesn't hold the level `category` needs, and
+/// with `CARPATHIAN_UNREACHABLE` when Carpathian can't confirm it.
 pub async fn require(account: &Account, category: &str) -> Result<(), RpcError> {
-    let gate = account.checked_gate(category).await.map_err(|error| {
-        let minutes = ENTITLEMENT_MAX_AGE.as_secs() / 60;
-        let stale = format!("Synevyr's last check of your access is over {minutes} minutes old");
-        RpcError::new(ErrorCode::CARPATHIAN_UNREACHABLE, format!("{stale}. {error}"))
-    })?;
-    let Some(gate) = gate.filter(|gate| !gate.granted) else {
+    if admit(account, category, None).await? {
         return Ok(());
-    };
+    }
     let category = category.trim();
-    let message = format!(
-        "{category} playbooks need the {} level from Carpathian. Sign in under Settings, then \
-         apply for it under Access.",
-        gate.level_name
-    );
-    Err(RpcError::new(ErrorCode::ACCESS_REQUIRED, message)
-        .with_data(json!({ "level": gate.level })))
+    Err(RpcError::new(ErrorCode::INVALID_PARAMS, format!("{category} isn't open to this person.")))
 }
 
 /// `params` trimmed, when every field holds what Carpathian accepts and the level is one a
@@ -148,7 +159,9 @@ fn within(field: &str, text: &str, most: usize) -> Result<String, RpcError> {
     Ok(text.to_owned())
 }
 
-/// `error` from a sign-in, sign-out or listing, as the protocol names it.
+/// `error` from a sign-in, sign-out or listing, as the protocol names it. A failure to reach
+/// Carpathian or trust its answer reads the same one sentence everywhere, and its detail goes
+/// to the daemon log. No variant holds a token.
 fn failed(error: &CarpathianError) -> RpcError {
     let message = error.to_string();
     match error {
@@ -156,7 +169,8 @@ fn failed(error: &CarpathianError) -> RpcError {
         CarpathianError::Unreachable(_)
         | CarpathianError::Unexpected(_)
         | CarpathianError::Unauthorized => {
-            RpcError::new(ErrorCode::CARPATHIAN_UNREACHABLE, message)
+            tracing::warn!(%error, "Carpathian couldn't be reached or answered wrongly");
+            RpcError::new(ErrorCode::CARPATHIAN_UNREACHABLE, UNREACHABLE)
         }
         CarpathianError::Refused { .. }
         | CarpathianError::SignIn(_)

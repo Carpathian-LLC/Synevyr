@@ -36,10 +36,11 @@ jiff = "=1.0.3"
 keyring = "=4.2.0"
 process-wrap = { version = "=10.0.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop", "creation-flags"] }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
-reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "query", "form", "http2", "gzip", "brotli"] }
+regex = "=1.13.2"
+reqwest ={ version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "query", "form", "http2", "gzip", "brotli"] }
 rfd = { version = "=0.18.0", default-features = false }
 rpassword = "=7.5.5"
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.43.0", features = ["bundled", "functions"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"

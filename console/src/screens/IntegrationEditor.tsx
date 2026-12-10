@@ -112,7 +112,7 @@ function NewIntegration() {
   return (
     <Page
       title="New Integration"
-      lead="Connect an MCP server. Nothing is kept until it lists its tools."
+      lead="Add an MCP server. Synevyr saves it once it can reach the server."
       actions={
         <>
           <Button icon="back" onClick={() => go({ to: "integrations" })}>
@@ -186,7 +186,7 @@ function NewIntegration() {
               secret
               namePlaceholder="TRACKER_TOKEN"
               valuePlaceholder="Your shell's value"
-              hint="Values the program reads, such as a token. Leave a value blank to use the one your shell has. Kept in your system keychain."
+              hint="Settings the server needs, such as a token. Leave one blank to use your shell's value. Kept in your system keychain."
               error={failure.errorAt(ENV)}
               errorFor={(variable) => failure.errorAt(variableAt(variable))}
               onChange={(next) => {

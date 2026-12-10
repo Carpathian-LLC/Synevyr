@@ -37,7 +37,7 @@ export function Workflows(props: WorkflowsProps) {
   return (
     <Page
       title="Workflows"
-      lead="Reusable chains of model steps and approvals. Any agent connected to Synevyr can run them."
+      lead="Steps you save and run again. Agents you connect can run them too."
       actions={
         <Button kind="primary" icon="plus" onClick={() => go({ to: "workflow", name: null })}>
           New Workflow

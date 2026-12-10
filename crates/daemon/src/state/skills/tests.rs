@@ -1,6 +1,7 @@
-use synevyr_protocol::methods::{SkillInfo, SkillSpec};
+use synevyr_protocol::methods::{MadeIn, SkillInfo, SkillSpec, StepKind};
 
 use super::MIGRATION;
+use crate::state::workflows::tests::spec;
 use crate::state::{MIGRATIONS, Removal, Store};
 
 fn skill(name: &str) -> SkillSpec {
@@ -104,6 +105,55 @@ async fn remove_skill_a_playbook_includes_is_in_use_and_names_the_playbooks() {
     }
     assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::Removed);
     assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::NotFound);
+}
+
+/// The number of a run of a one-step workflow, so a skill can name the run it was made in.
+async fn a_run(store: &Store) -> u64 {
+    store.save_workflow(spec("Draft", &[("Write", StepKind::Model)])).await.unwrap();
+    store.start_run_of("Draft", "cli", "the input", None).await.unwrap().unwrap().0.id
+}
+
+fn listed<'a>(skills: &'a [SkillInfo], name: &str) -> &'a SkillInfo {
+    skills.iter().find(|info| info.skill.name == name).unwrap()
+}
+
+#[tokio::test]
+async fn create_skill_lists_it_with_the_run_or_chat_that_made_it_in_no_playbook() {
+    let store = Store::in_memory().unwrap();
+    let run = a_run(&store).await;
+    let made = store.create_skill(skill("Logs"), MadeIn::Run(run)).await.unwrap().unwrap();
+    assert_eq!((made.skill, made.made_in), (skill("Logs"), Some(MadeIn::Run(run))));
+    let chat = MadeIn::Chat(Some("c-1".into()));
+    store.create_skill(skill("Notes"), chat.clone()).await.unwrap().unwrap();
+    store.create_skill(skill("Lists"), MadeIn::Chat(None)).await.unwrap().unwrap();
+    let skills = store.skills().await.unwrap();
+    assert_eq!(listed(&skills, "Notes").made_in, Some(chat));
+    assert_eq!(listed(&skills, "Lists").made_in, Some(MadeIn::Chat(None)));
+    assert_eq!(listed(&skills, "Plain language").made_in, None);
+    let in_use = store.remove_skill("Logs").await.unwrap();
+    assert_eq!(in_use, Removal::Removed, "a playbook included the skill a model made");
+}
+
+#[tokio::test]
+async fn create_skill_under_a_taken_name_changes_nothing() {
+    let store = Store::in_memory().unwrap();
+    let before = store.skills().await.unwrap();
+    let taken = store.create_skill(skill("Plain language"), MadeIn::Chat(None)).await.unwrap();
+    assert_eq!(taken, None);
+    assert_eq!(store.skills().await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn a_persons_edit_or_rename_of_a_skill_a_model_made_keeps_where_it_was_made() {
+    let store = Store::in_memory().unwrap();
+    let run = a_run(&store).await;
+    store.create_skill(skill("Logs"), MadeIn::Run(run)).await.unwrap().unwrap();
+    let mut edited = skill("Log reading");
+    edited.text = "Read the newest line first.".into();
+    let saved = store.save_skill_over(edited, Some("Logs".into())).await.unwrap().unwrap();
+    assert_eq!(saved.made_in, Some(MadeIn::Run(run)));
+    let own = store.save_skill_over(skill("Mine"), None).await.unwrap().unwrap();
+    assert_eq!(own.made_in, None);
 }
 
 #[tokio::test]

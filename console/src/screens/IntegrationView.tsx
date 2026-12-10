@@ -105,7 +105,7 @@ export function IntegrationView(props: { integration: api.Integration }) {
         <Match when={tab() === "server"}>
           <Card
             title="Server"
-            detail="Refresh connects to it again and takes the tools it offers now."
+            detail="Refresh to get the server's latest tools."
             actions={
               <Swap
                 when={request() !== undefined}
@@ -128,7 +128,7 @@ export function IntegrationView(props: { integration: api.Integration }) {
           </Card>
           <DeleteCard
             thing="Integration"
-            detail="Its tools leave the Toolkit. While a playbook offers one of them, the integration stays."
+            detail="Its tools are removed from the Toolkit. You can't delete it while a playbook uses one of its tools."
             held={request() === undefined ? undefined : "Delete waits until the refresh ends."}
             onDelete={remove}
           />
@@ -146,7 +146,7 @@ function ToolsCard(props: { tools: api.Tool[]; onToolkit: () => void }) {
         <Card
           icon="toolkit"
           title="No tools yet"
-          detail="Its server offered none when it last connected. Refresh it on the Server tab to ask again."
+          detail="The server had no tools last time. Refresh it on the Server tab to check again."
         />
       }
     >

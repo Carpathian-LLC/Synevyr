@@ -54,7 +54,7 @@ export function Chat(props: ChatProps) {
   return (
     <Page
       title="Chat"
-      lead="Talk to any model you've connected. The chat lasts until you quit Synevyr."
+      lead="Chat with any model you've connected. Chats aren't kept after you quit Synevyr."
       fill
       actions={
         <Button
@@ -74,7 +74,7 @@ export function Chat(props: ChatProps) {
               <Card
                 icon="chat"
                 title="No models connected yet"
-                detail="Connect a provider and its models show up here, ready to talk to."
+                detail="Connect an AI service and its models show up here."
                 actions={
                   <Button kind="primary" onClick={() => go({ to: "connections" })}>
                     Open Connections

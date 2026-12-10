@@ -55,6 +55,26 @@ pub struct SkillInfo {
     pub skill: SkillSpec,
     /// When it was last saved, in seconds since the Unix epoch.
     pub updated_at: u64,
+    /// Where a model was working when it made the skill with `skill.create`, or `None` for a
+    /// skill a person saved or Synevyr ships (protocol 1.6). A person's edit keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_in: Option<MadeIn>,
+    /// The access level Carpathian sent it for, by id, when it came from Carpathian
+    /// (protocol 1.6). Such a skill can be used but not changed or deleted. `None` for one saved
+    /// on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carpathian_level: Option<String>,
+}
+
+/// Where a model was working when it made a skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeIn {
+    /// A step of the workflow run with this number.
+    Run(u64),
+    /// A chat, by the conversation id its client sent, or `None` when it sent none. The daemon
+    /// keeps no chats, so the id only tells one chat's skills from another's.
+    Chat(Option<String>),
 }
 
 /// Result of `skill.list`.
@@ -74,7 +94,8 @@ pub struct RemoveSkillParams {
 pub(super) const LIST: MethodSpec = MethodSpec {
     name: SKILL_LIST,
     direction: Direction::Request,
-    summary: "Lists every skill.",
+    summary: "Lists every skill the person may use. One whose access level they don't hold is \
+              left out.",
     params: "none",
     result: "SkillsResult",
     errors: &[ErrorCode::NOT_NEGOTIATED],
@@ -87,7 +108,13 @@ pub(super) const SAVE: MethodSpec = MethodSpec {
               playbook that includes it.",
     params: "SaveSkillParams",
     result: "SkillInfo",
-    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::SKILL_EXISTS],
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::SKILL_EXISTS,
+        ErrorCode::SKILL_NOT_FOUND,
+        ErrorCode::READ_ONLY,
+        ErrorCode::CARPATHIAN_UNREACHABLE,
+    ],
 };
 
 pub(super) const REMOVE: MethodSpec = MethodSpec {
@@ -96,5 +123,11 @@ pub(super) const REMOVE: MethodSpec = MethodSpec {
     summary: "Deletes a skill no playbook includes.",
     params: "RemoveSkillParams",
     result: "none",
-    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::SKILL_NOT_FOUND, ErrorCode::SKILL_IN_USE],
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::SKILL_NOT_FOUND,
+        ErrorCode::SKILL_IN_USE,
+        ErrorCode::READ_ONLY,
+        ErrorCode::CARPATHIAN_UNREACHABLE,
+    ],
 };

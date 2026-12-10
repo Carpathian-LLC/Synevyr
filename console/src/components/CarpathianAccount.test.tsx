@@ -169,16 +169,16 @@ describe("CarpathianAccount", () => {
     expect(levelShown()).toBe("LevelRed Team");
   });
 
-  it("carpathian_account_levels_that_fail_to_load_say_so_in_the_card", async () => {
+  it("carpathian_account_unreachable_shows_only_the_plain_sentence", async () => {
+    const unreachable =
+      "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
     answer("account_status", () => ({ signed_in: true, account: ACCOUNT }));
     answer("access", () => {
-      throw { code: 1902, message: "Synevyr couldn't reach Carpathian (offline)." };
+      throw { code: 1902, message: unreachable };
     });
     render(() => <CarpathianAccount />);
     await settle();
-    expect(account().getByRole("alert").textContent).toBe(
-      "Couldn't check your access level. Synevyr couldn't reach Carpathian (offline).",
-    );
+    expect(account().getByRole("alert").textContent).toBe(unreachable);
     expect(account().queryByText("Ada Lovelace")).not.toBeNull();
   });
 

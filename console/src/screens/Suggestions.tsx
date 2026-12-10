@@ -39,6 +39,7 @@ export function Suggestions(props: SuggestionsProps) {
   const [request, setRequest] = createSignal<string>();
   const [failure, setFailure] = createSignal<api.Failure>();
   const [problem, setProblem] = createSignal<string>();
+  const [saved, setSaved] = createSignal<string>();
 
   const choices = () => [
     NO_RUN,
@@ -52,6 +53,7 @@ export function Suggestions(props: SuggestionsProps) {
     const id = crypto.randomUUID();
     setRequest(id);
     setFailure();
+    setSaved();
     try {
       await api.suggestPlaybook(id, props.playbook, run() === NO_RUN.value ? null : Number(run()));
       await api.refreshed(refetch);
@@ -72,9 +74,13 @@ export function Suggestions(props: SuggestionsProps) {
     acting.add(id);
     const pass = passFocus();
     setProblem();
+    setSaved();
     try {
-      if (what === "keep") props.onKept(await api.keepSuggestion(id));
-      else await api.discardSuggestion(id);
+      if (what === "keep") {
+        const kept = await api.keepSuggestion(id);
+        props.onKept(kept);
+        setSaved(kept.name);
+      } else await api.discardSuggestion(id);
     } catch (error) {
       setProblem(`Couldn't ${what} the suggestion. ${api.failureOf(error).message}`);
     }
@@ -115,6 +121,13 @@ export function Suggestions(props: SuggestionsProps) {
           </Swap>
           <Show when={request()}>
             <span class="step-meta">The model is reading the playbook.</span>
+          </Show>
+          <Show when={saved()}>
+            {(name) => (
+              <span class="step-meta" role="status">
+                {`Kept and saved to ${name()}.`}
+              </span>
+            )}
           </Show>
         </div>
       </Card>

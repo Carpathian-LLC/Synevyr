@@ -129,7 +129,7 @@ a {
 
 .sidebar-footer {
   margin-top: auto;
-  padding: 0 var(--space-2);
+  padding: var(--space-6) var(--space-2) var(--space-1);
   white-space: nowrap;
   text-align: center;
   font-size: var(--text-xs);

@@ -20,7 +20,7 @@ export function Approvals() {
   return (
     <Page
       title="Approvals"
-      lead="Runs stopped at an approval step or at a tool call that asks first. Nothing goes further until you decide."
+      lead="Work that's waiting for your OK."
     >
       <Show
         when={waiting().length > 0}
@@ -28,7 +28,7 @@ export function Approvals() {
           <Card
             icon="approvals"
             title="Nothing to approve"
-            detail="When a run reaches an approval step or a tool call that asks first, it waits here for you."
+            detail="When a run needs your OK, it shows up here."
           />
         }
       >

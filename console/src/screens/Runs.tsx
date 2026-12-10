@@ -38,7 +38,7 @@ export function Runs() {
   const tabs = () => FILTERS.map((tab) => ({ ...tab, count: counted(tab.key) }));
 
   return (
-    <Page title="Runs" lead="Every run on this machine, newest first, whoever started it.">
+    <Page title="Runs" lead="Every run on this computer, newest first.">
       <StopFailures of={stopFailure} />
       <Tabs tabs={tabs()} current={filter()} onSelect={setFilter} />
       <Card>

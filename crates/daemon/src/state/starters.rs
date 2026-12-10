@@ -5,7 +5,9 @@
 //! flags every starter, so a later migration tells one from a person's own by its flag. The
 //! seeding migrations keep the ten categories they ran with, since a store that ran them before
 //! the flag migration is matched on those names; `MERGE_MIGRATION` then folds the ten into the
-//! five used now: Research, Writing, Data, Defense and Security Testing.
+//! five used now: Research, Writing, Data, Defense and Security Testing. The Defense and Security
+//! Testing starters now come from Carpathian, so none is seeded here, and `retired` takes them
+//! out of a store that has them.
 
 #[cfg(test)]
 mod tests;
@@ -93,6 +95,7 @@ macro_rules! seeding {
 
 pub(super) mod general;
 pub(super) mod recon;
+pub(super) mod retired;
 pub(super) mod review;
 pub(super) mod web;
 
@@ -119,8 +122,9 @@ pub(super) const CATEGORY_MIGRATION: &str = concat!(
 /// Migration 18: a `starter` flag on every playbook and skill, set on each starter still filed
 /// where its migration filed it. The starters were seeded only under free names, so a person's
 /// own playbook or skill under a starter's name kept its own category and stays unflagged, as
-/// does a starter a person filed elsewhere. Every starter is listed again to find them, and
-/// every playbook or skill a person saves from now on starts unflagged.
+/// does a starter a person filed elsewhere. Every starter is listed again to find them, those
+/// that later left by `retired::seeded!`, and every playbook or skill a person saves from now on
+/// starts unflagged.
 pub(super) const FLAG_MIGRATION: &str = concat!(
     "
     ALTER TABLE playbooks ADD COLUMN starter INTEGER NOT NULL DEFAULT 0 CHECK (starter IN (0, 1));
@@ -132,6 +136,7 @@ pub(super) const FLAG_MIGRATION: &str = concat!(
     recon::listing!(),
     web::listing!(),
     review::listing!(),
+    retired::seeded!(),
     "
     UPDATE playbooks SET starter = 1
     WHERE (name, category) IN (SELECT name, category FROM new_playbooks);

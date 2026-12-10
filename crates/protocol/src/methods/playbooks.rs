@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Direction, MethodSpec, PLAYBOOK_LIST, PLAYBOOK_REMOVE, PLAYBOOK_SAVE, PlaybookGate};
+use super::{Direction, MethodSpec, PLAYBOOK_LIST, PLAYBOOK_REMOVE, PLAYBOOK_SAVE};
 use crate::ErrorCode;
 
 /// A playbook, as `playbook.save` takes it.
@@ -59,10 +59,10 @@ pub struct PlaybookInfo {
     pub playbook: PlaybookSpec,
     /// When it was last saved, in seconds since the Unix epoch.
     pub updated_at: u64,
-    /// The access level its category needs, on `playbook.list` only, or `None` for a category
-    /// no level gates.
+    /// The access level Carpathian sent it for, by id, when it came from Carpathian. Such a
+    /// playbook can be used but not changed or deleted. `None` for one saved on this computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate: Option<PlaybookGate>,
+    pub carpathian_level: Option<String>,
 }
 
 /// Result of `playbook.list`.
@@ -82,7 +82,8 @@ pub struct RemovePlaybookParams {
 pub(super) const LIST: MethodSpec = MethodSpec {
     name: PLAYBOOK_LIST,
     direction: Direction::Request,
-    summary: "Lists every playbook.",
+    summary: "Lists every playbook the person may use. One whose access level they don't hold \
+              is left out.",
     params: "none",
     result: "PlaybooksResult",
     errors: &[ErrorCode::NOT_NEGOTIATED],
@@ -91,22 +92,33 @@ pub(super) const LIST: MethodSpec = MethodSpec {
 pub(super) const SAVE: MethodSpec = MethodSpec {
     name: PLAYBOOK_SAVE,
     direction: Direction::Request,
-    summary: "Saves a new or edited playbook, never over another one.",
+    summary: "Saves a new or edited playbook, never over another one, and never over one from \
+              Carpathian.",
     params: "SavePlaybookParams",
     result: "PlaybookInfo",
     errors: &[
         ErrorCode::NOT_NEGOTIATED,
         ErrorCode::PLAYBOOK_EXISTS,
+        ErrorCode::PLAYBOOK_NOT_FOUND,
         ErrorCode::TOOL_NOT_FOUND,
         ErrorCode::SKILL_NOT_FOUND,
+        ErrorCode::READ_ONLY,
+        ErrorCode::CARPATHIAN_UNREACHABLE,
     ],
 };
 
 pub(super) const REMOVE: MethodSpec = MethodSpec {
     name: PLAYBOOK_REMOVE,
     direction: Direction::Request,
-    summary: "Deletes a playbook no saved workflow uses, with its memories.",
+    summary: "Deletes a playbook no saved workflow uses, with its memories. One from Carpathian \
+              can't be deleted.",
     params: "RemovePlaybookParams",
     result: "none",
-    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::PLAYBOOK_NOT_FOUND, ErrorCode::PLAYBOOK_IN_USE],
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::PLAYBOOK_NOT_FOUND,
+        ErrorCode::PLAYBOOK_IN_USE,
+        ErrorCode::READ_ONLY,
+        ErrorCode::CARPATHIAN_UNREACHABLE,
+    ],
 };

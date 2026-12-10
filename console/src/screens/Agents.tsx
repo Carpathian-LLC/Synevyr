@@ -31,12 +31,12 @@ export function Agents() {
   return (
     <Page
       title="Agents"
-      lead="The controllers that start runs: this app and any agent you connect."
+      lead="Apps and agents that can start runs."
     >
       <Card
         icon="agents"
         title="Connect an Agent"
-        detail="Any program you run on this machine can start and watch runs over Synevyr's local socket. It names itself when it connects, and that name shows here."
+        detail="Programs on this computer can connect to Synevyr and start runs. Each one shows up here by name."
       />
       <Card icon="runs" title="Seen from Recent Runs">
         <Show

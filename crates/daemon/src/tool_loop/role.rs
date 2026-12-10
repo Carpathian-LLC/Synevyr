@@ -35,9 +35,9 @@ impl Role {
     ///
     /// # Errors
     ///
-    /// Fails with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has that name, and with
-    /// `ACCESS_REQUIRED` or `CARPATHIAN_UNREACHABLE` when its category is gated and the person
-    /// doesn't hold the level, or Carpathian can't confirm it.
+    /// Fails with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has that name or the
+    /// person doesn't hold the level it needs, and with `CARPATHIAN_UNREACHABLE` when it's
+    /// gated and Carpathian can't confirm the level.
     pub(super) async fn of(
         shared: &Shared,
         name: Option<&str>,
@@ -49,16 +49,13 @@ impl Role {
                 name: None,
                 instructions: None,
                 model: None,
-                tools: offering(&shared.tools, recorded, free),
+                tools: offering(shared, recorded, free),
                 preauthorized: Preauthorized::default(),
             });
         };
-        let found = shared.store.playbook(name).await?;
-        let playbook =
-            found.ok_or_else(|| crate::playbooks::not_found("/playbook", name))?.playbook;
-        crate::account_admin::require(&shared.account, &playbook.category).await?;
+        let playbook = crate::playbooks::usable(shared, "/playbook", name).await?.playbook;
         let listed = |tool: &Tool| playbook.tools.iter().any(|listed| listed == tool.name());
-        let tools = offering(&shared.tools, recorded, listed);
+        let tools = offering(shared, recorded, listed);
         let content = briefed(shared, &playbook.name, &playbook.instructions, &tools).await?;
         let instructions = ChatMessage { role: Speaker::System, content, echo: None };
         Ok(Self {
@@ -121,14 +118,17 @@ impl Role {
 
 /// The tools a model is offered: the ones `recorded` names, such as `web.fetch`, or every tool
 /// `fits` takes when it names none, as for a step recorded before the daemon recorded them.
-fn offering(tools: &Registry, recorded: &[String], fits: impl Fn(&Tool) -> bool) -> Vec<ToolSpec> {
+/// Either way, a tool whose level the person doesn't hold is left out.
+fn offering(shared: &Shared, recorded: &[String], fits: impl Fn(&Tool) -> bool) -> Vec<ToolSpec> {
     let offered = |tool: &Tool| {
-        if recorded.is_empty() {
+        let named = if recorded.is_empty() {
             fits(tool)
         } else {
             recorded.iter().any(|name| name == tool.name())
-        }
+        };
+        named && tool.held(&shared.account)
     };
+    let tools = &shared.tools;
     let specs = tools.specs().into_iter();
     specs.filter(|spec| tools.find(&spec.name).is_some_and(|tool| offered(&tool))).collect()
 }

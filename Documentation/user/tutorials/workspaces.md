@@ -58,7 +58,7 @@ If a call couldn't run, its card says so, such as "Couldn't run code.run." follo
 
 ### 2. See what's in a workspace
 
-Select **Workspaces** under **Library** in the sidebar. **All Workspaces** lists General first, the workspace answers with no playbook share, then each playbook's, with how many files it holds and their size, such as `1 file · 84 bytes`.
+Select **Workspaces** under **Work** in the sidebar. **All Workspaces** lists General first, the workspace answers with no playbook share, then each playbook's, with how many files it holds and their size, such as `1 file · 84 bytes`.
 
 Select **General**. **General Files** lists `squares.py` with its size. Select it to read it: its text shows in a card of its own, and **Close** puts it away. A file that isn't text, such as an image, says so instead, and **Open Folder** shows it in your file manager.
 

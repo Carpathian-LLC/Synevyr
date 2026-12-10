@@ -73,6 +73,8 @@ pub enum LevelStatus {
     Approved,
     /// Denied by Carpathian, with a reason.
     Denied,
+    /// Approved once, and the approval has ended. The reason says when (protocol 1.6).
+    Ended,
 }
 
 /// An access level: a role on Carpathian's ladder, which includes every level below it.
@@ -128,17 +130,6 @@ pub struct ApplyParams {
     /// They accept the [`ACCEPTABLE_USE_POLICY`].
     #[serde(default)]
     pub accepts_policy: bool,
-}
-
-/// The access level a playbook's category needs, on each playbook `playbook.list` returns.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlaybookGate {
-    /// The lowest level that grants the category, by id.
-    pub level: String,
-    /// That level's name.
-    pub level_name: String,
-    /// Whether the person holds it, as the daemon last heard from Carpathian.
-    pub granted: bool,
 }
 
 pub(super) const STATUS: MethodSpec = MethodSpec {

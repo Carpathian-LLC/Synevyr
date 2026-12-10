@@ -73,6 +73,8 @@ struct Chat {
     /// The call last passed on, while it hasn't finished. Calls settle one at a time, so it's
     /// the only one open.
     open: Option<ToolCallInfo>,
+    /// The conversation it answers in, by the id its client sent, if it sent one.
+    conversation: Option<String>,
     shared: Arc<Shared>,
 }
 
@@ -83,7 +85,9 @@ impl Chat {
         let id = chat_id();
         call.shared.chats.open(&id, conversation);
         let shared = Arc::clone(&call.shared);
-        Self { request: call.id.clone(), out: call.out.clone(), id, open: None, shared }
+        let (request, out) = (call.id.clone(), call.out.clone());
+        let conversation = conversation.map(str::to_owned);
+        Self { request, out, id, open: None, conversation, shared }
     }
 
     /// Tells the client the open call stopped, since the chat ended before it finished.
@@ -113,6 +117,10 @@ impl Host for Chat {
 
     fn run(&self) -> Option<u64> {
         None
+    }
+
+    fn conversation(&self) -> Option<&str> {
+        self.conversation.as_deref()
     }
 
     /// A chat keeps nothing: its calls live as long as its request.

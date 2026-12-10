@@ -9,26 +9,30 @@ use std::collections::HashMap;
 use serde_json::Value;
 use synevyr_protocol::hidden::hidden;
 use synevyr_protocol::methods::{
-    self, Grade, PlaybookSpec, PlaybooksResult, RemovePlaybookParams, SavePlaybookParams,
+    self, Grade, PlaybookInfo, PlaybookSpec, PlaybooksResult, RemovePlaybookParams,
+    SavePlaybookParams,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
-use crate::context::{Call, result};
+use crate::account_admin;
+use crate::context::{Call, Shared, result};
 use crate::state::{PlaybookSave, Removal};
 use crate::tool_admin::{found, no_tool};
 use crate::tools::{Registry, Tool};
 
-/// Every playbook, by name, each with the access level its category needs, from what the
-/// daemon holds and never fetched.
+/// Every playbook the person may use, by name, judged on what the daemon holds and never
+/// fetched. One whose level they don't hold, or that Carpathian hasn't confirmed lately, is
+/// left out.
 ///
 /// # Errors
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call) -> Result<Value, RpcError> {
     let mut playbooks = call.shared.store.playbooks().await?;
-    for info in &mut playbooks {
-        info.gate = call.shared.account.gate(&info.playbook.category);
-    }
+    let account = &call.shared.account;
+    playbooks.retain(|info| {
+        account.admitted(&info.playbook.category, info.carpathian_level.as_deref())
+    });
     result(methods::PLAYBOOK_LIST, &PlaybooksResult { playbooks })
 }
 
@@ -94,6 +98,23 @@ pub async fn remove(call: &Call, params: RemovePlaybookParams) -> Result<Value, 
             );
             Err(RpcError::with_field(ErrorCode::PLAYBOOK_IN_USE, "/name", why))
         }
+    }
+}
+
+/// The playbook `name` names, when the person may use it.
+///
+/// # Errors
+///
+/// Fails with `PLAYBOOK_NOT_FOUND` at `field` when no playbook has that name or the person
+/// doesn't hold the level it needs, the same error either way, and with
+/// `CARPATHIAN_UNREACHABLE` when it's gated and Carpathian can't confirm the level.
+pub async fn usable(shared: &Shared, field: &str, name: &str) -> Result<PlaybookInfo, RpcError> {
+    let info = shared.store.playbook(name).await?.ok_or_else(|| not_found(field, name))?;
+    let level = info.carpathian_level.as_deref();
+    if account_admin::admit(&shared.account, &info.playbook.category, level).await? {
+        Ok(info)
+    } else {
+        Err(not_found(field, name))
     }
 }
 

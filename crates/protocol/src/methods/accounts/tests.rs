@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::{
     ACCESS_APPLY, ACCESS_LIST, ACCOUNT_PROGRESS, ACCOUNT_SIGN_IN, ACCOUNT_SIGN_OUT, ACCOUNT_STATUS,
-    AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo, LevelStatus, PlaybookGate,
+    AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo, LevelStatus,
 };
 use crate::ErrorCode;
 use crate::message::decode;
@@ -61,6 +61,7 @@ fn level_status_is_written_in_snake_case() {
         (LevelStatus::Pending, "pending"),
         (LevelStatus::Approved, "approved"),
         (LevelStatus::Denied, "denied"),
+        (LevelStatus::Ended, "ended"),
     ];
     for (status, name) in names {
         assert_eq!(serde_json::to_value(status).unwrap(), json!(name));
@@ -124,10 +125,13 @@ fn apply_params_carry_exactly_the_fields_carpathian_takes() {
     assert_eq!(keys, sent);
 }
 
+/// An approval that ended is told apart from a denial, so the console can offer to renew it.
 #[test]
-fn playbook_gate_names_the_level_and_whether_it_is_held() {
-    let gate =
-        PlaybookGate { level: "red-team".into(), level_name: "Red Team".into(), granted: false };
-    let value = serde_json::to_value(&gate).unwrap();
-    assert_eq!(value, json!({"level": "red-team", "level_name": "Red Team", "granted": false}));
+fn level_info_for_an_ended_approval_carries_when_it_ended_as_the_reason() {
+    let wire = json!({"signed_in": true, "stale": false, "levels": [{
+        "id": "red-team", "name": "Red Team", "description": "", "rank": 2, "open": false,
+        "categories": ["Security Testing"], "status": "ended", "reason": "2026-11-30"}]});
+    let back: AccessResult = decode(ACCESS_LIST, wire).unwrap();
+    let level = &back.levels[0];
+    assert_eq!((level.status, level.reason.as_deref()), (LevelStatus::Ended, Some("2026-11-30")));
 }

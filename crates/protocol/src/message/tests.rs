@@ -182,14 +182,22 @@ fn error_code_account_codes_are_named_and_sit_in_the_1900_range() {
         (ErrorCode::NOT_SIGNED_IN, "NOT_SIGNED_IN"),
         (ErrorCode::SIGN_IN_FAILED, "SIGN_IN_FAILED"),
         (ErrorCode::CARPATHIAN_UNREACHABLE, "CARPATHIAN_UNREACHABLE"),
-        (ErrorCode::ACCESS_REQUIRED, "ACCESS_REQUIRED"),
         (ErrorCode::LEVEL_NOT_FOUND, "LEVEL_NOT_FOUND"),
         (ErrorCode::APPLICATION_REFUSED, "APPLICATION_REFUSED"),
+        (ErrorCode::READ_ONLY, "READ_ONLY"),
     ];
     for (code, name) in codes {
         assert_eq!(code.name(), name);
         assert!((1_900..2_000).contains(&code.0), "{name} is {}", code.0);
     }
+}
+
+#[test]
+fn error_code_retired_access_required_code_is_not_reused() {
+    // 1903 once meant a playbook needed a level the person didn't hold. Such a playbook is now
+    // hidden, so the code is retired and must never mean something else.
+    assert_eq!(ErrorCode(1_903).name(), "UNKNOWN");
+    assert_ne!(ErrorCode::READ_ONLY.0, 1_903);
 }
 
 #[test]

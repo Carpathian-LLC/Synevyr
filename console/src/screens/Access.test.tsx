@@ -25,9 +25,9 @@ vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
 const AUTHORIZED = "I'll use it only on systems I own or have permission to test";
 const ACCEPTS = "I accept Carpathian's Acceptable Use Policy";
-const PREVIEW = "What Carpathian Receives";
-const STALE =
-  "Synevyr couldn't reach Carpathian, so this is the last answer it had. Playbooks that need a level stay locked until Carpathian answers again.";
+const PREVIEW = "Shared With Carpathian";
+const UNREACHABLE =
+  "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 const REFUSED_BROWSER =
   "Synevyr couldn't open https://carpathian.ai/legal/aup in your browser (no browser is set).";
 const SIGNED_OUT = "You're signed out. Sign in under Settings to apply for a level.";
@@ -125,20 +125,30 @@ describe("Access", () => {
 
   it("access_page_stale_list_says_carpathian_couldn_t_be_reached", async () => {
     await showAccess(ladder(), true, true);
-    const stale = screen.getByText(/^Synevyr couldn't reach Carpathian, so this is the last/);
-    expect(stale.textContent).toBe(STALE);
+    expect(screen.queryByText(UNREACHABLE)).not.toBeNull();
   });
 
-  it("access_page_list_that_fails_says_why", async () => {
+  it("access_page_list_that_can_t_reach_carpathian_shows_only_the_plain_sentence", async () => {
     accessDaemon([]);
     answer("access", () => {
-      throw { code: 1902, message: "Synevyr couldn't reach Carpathian (offline)." };
+      throw { code: 1902, message: UNREACHABLE };
+    });
+    render(() => <App />);
+    await settle();
+    await press("Access");
+    expect(screen.getByRole("alert").textContent).toBe(UNREACHABLE);
+  });
+
+  it("access_page_list_that_fails_another_way_says_what_failed", async () => {
+    accessDaemon([]);
+    answer("access", () => {
+      throw { code: -32603, message: "The keychain is locked." };
     });
     render(() => <App />);
     await settle();
     await press("Access");
     expect(screen.getByRole("alert").textContent).toBe(
-      "Couldn't load the access levels. Synevyr couldn't reach Carpathian (offline).",
+      "Couldn't load the access levels. The keychain is locked.",
     );
   });
 
@@ -164,7 +174,8 @@ describe("Level", () => {
     await showAccess();
     await applyFor("Red Team");
     expect(title()).toBe("Red Team");
-    expect(cardOf("Where You Stand").queryByText("Not Requested")).not.toBeNull();
+    expect(cardOf("Status").queryByText("Not Requested")).not.toBeNull();
+    expect(cardOf("Status").queryByText("You haven't applied yet.")).not.toBeNull();
     expect(screen.queryByRole("heading", { name: "Your Application" })).not.toBeNull();
   });
 
@@ -203,7 +214,8 @@ describe("Level", () => {
     await applyFor("Red Team");
     fillApplication();
     await press("Send Application");
-    expect(cardOf("Where You Stand").queryByText("Pending")).not.toBeNull();
+    expect(cardOf("Status").queryByText("Pending")).not.toBeNull();
+    expect(cardOf("Status").queryByText("Your application is being reviewed.")).not.toBeNull();
     expect(screen.queryByRole("heading", { name: "Your Application" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send Application" })).toBeNull();
   });

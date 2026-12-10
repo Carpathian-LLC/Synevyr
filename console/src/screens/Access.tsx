@@ -18,8 +18,7 @@ const STATUS_WORDS: Record<api.LevelStatus, string> = {
   denied: "Denied",
 };
 
-const STALE =
-  "Synevyr couldn't reach Carpathian, so this is the last answer it had. Playbooks that need a level stay locked until Carpathian answers again.";
+const STALE = "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 
 export const appliable = (level: api.Level) =>
   !level.open && (level.status === "not_requested" || level.status === "denied");
@@ -103,7 +102,7 @@ export function Access() {
       <Show when={access.error}>
         {(error) => (
           <Notice kind="error">
-            Couldn't load the access levels. {api.failureOf(error()).message}
+            {api.failureLine("Couldn't load the access levels.", error())}
           </Notice>
         )}
       </Show>

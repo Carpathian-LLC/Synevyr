@@ -16,13 +16,17 @@ use crate::state::CallAt;
 use crate::tools::{Decision, Registry, Tool};
 use crate::{runs, standing};
 
-/// Every tool models can call, with the grade each runs at.
+/// Every tool models can call, with the grade each runs at, leaving out a tool whose level the
+/// person doesn't hold.
 ///
 /// # Errors
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call) -> Result<Value, RpcError> {
-    let tools = call.shared.tools.infos(&call.shared.store).await?;
+    let shared = &call.shared;
+    let mut tools = shared.tools.infos(&shared.store).await?;
+    let held = |name: &str| shared.tools.find(name).is_none_or(|tool| tool.held(&shared.account));
+    tools.retain(|info| held(&info.name));
     result(methods::TOOL_LIST, &ToolsResult { tools })
 }
 

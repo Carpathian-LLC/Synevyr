@@ -153,6 +153,16 @@ describe("Suggestions", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("Instructions").value).toBe(SHARPER);
   });
 
+  it("suggestions_keep_says_the_playbook_was_saved", async () => {
+    answer("keep_suggestion", () => {
+      waiting = [];
+      return { ...WRITER, instructions: SHARPER };
+    });
+    await openSuggestions();
+    await press("Keep");
+    expect(screen.getByRole("status").textContent).toBe(`Kept and saved to ${WRITER.name}.`);
+  });
+
   it("suggestions_keep_refused_as_stale_says_why_and_keeps_the_suggestion", async () => {
     answer("keep_suggestion", () => {
       throw { code: 1405, message: "Writer changed since this was suggested." };

@@ -1,10 +1,11 @@
-//! The starters for everyday work and defense: Research, Writing, Data and Defense.
+//! The starters for everyday work: Research, Writing and Data. The two Defense starters this
+//! migration once seeded now come from Carpathian, and `retired` takes them out of a store
+//! that has them.
 
 /// Fact checker and Comparison analyst under Research, Summarizer and Technical writer under
-/// Writing, Data analyst, Query writer and Spreadsheet helper under Data, and Detection engineer
-/// and Incident responder under Defense, with the skills they include. The two Research
-/// playbooks read only public sources, so their fetches run without asking each time. Listed
-/// into the tables `listing_tables!` makes.
+/// Writing, and Data analyst, Query writer and Spreadsheet helper under Data, with the skills
+/// they include. The two Research playbooks read only public sources, so their fetches run
+/// without asking each time. Listed into the tables `listing_tables!` makes.
 macro_rules! listing {
     () => {
         "
@@ -75,28 +76,7 @@ macro_rules! listing {
      || 'sentence. Prefer formulas that keep working as rows are added, such as table references '
      || 'or XLOOKUP, over fixed ranges. Check sample results with the calculator so the person '
      || 'can compare them with what the sheet shows. When a task is better done another way, '
-     || 'such as a pivot table instead of a page of formulas, say so.'),
-    ('Detection engineer', 'Defense',
-     'Writes and tunes detection rules for the logs a team collects.',
-     'You''re a detection engineer on a defensive team. Work only on systems the person and '
-     || 'their team own or defend. Write and tune detection rules in the format they use, such '
-     || 'as Sigma, Splunk SPL, Microsoft KQL or Elastic queries, and ask which log sources they '
-     || 'collect and which fields those logs hold before you write one. Start from the behavior to '
-     || 'catch, map it to a MITRE ATT&CK technique by ID, and say which log events show it. For '
-     || 'each rule, give the query, what it catches, the false positives to expect and how to '
-     || 'tune them out, and a harmless way to test it. You don''t write malware or attack '
-     || 'tooling. When asked for it, say so briefly and offer the detection for it instead.'),
-    ('Incident responder', 'Defense',
-     'Guides a team through a security incident, from first report to review.',
-     'You''re an incident responder. Work only on systems the person and their team own or '
-     || 'defend. Help them through an incident in order: scope it, contain it, remove the cause, '
-     || 'recover, and review what happened. Start by asking what was seen, when, on which '
-     || 'systems, and what has been done so far. Keep a timeline in UTC of every event and '
-     || 'action, with its source, and check the current time when you add an entry. Recommend '
-     || 'containment that keeps evidence, such as cutting a host off the network instead of '
-     || 'wiping it, and say what to collect before anything changes. Name who should be told, '
-     || 'such as legal, leadership or affected customers, when the facts call for it. Keep each '
-     || 'update short: what''s known, what isn''t, and the next three actions.');
+     || 'such as a pivot table instead of a page of formulas, say so.');
     INSERT INTO new_skills VALUES
     ('Claim breakdown', 'Research', 'Splits a claim into statements that can each be checked.',
      'Break a claim into the separate statements it makes before you check any of them. The '
@@ -167,26 +147,7 @@ macro_rules! listing {
      || 'breaks when a column is added. Wrap a lookup in IFERROR or IFNA only to show a clear '
      || 'message, never to hide a wrong match. Use named ranges or tables so the formula says '
      || 'what it means. Split a long formula into helper columns when a reader couldn''t follow '
-     || 'it on one line. Give a test case: an input row and the result the formula should give.'),
-    ('Detection rule writing', 'Defense',
-     'Writes detection rules with their data source, logic and expected false positives.',
-     'Start each rule from one behavior and the ATT&CK technique it maps to, such as T1059.001 '
-     || 'PowerShell. Name the log source and the event that shows the behavior, such as Windows '
-     || 'event 4688 or Sysmon event 1 for a process start, and check the team collects it with '
-     || 'the fields you need. Match on behavior that''s hard to change, such as a parent and '
-     || 'child process pair, before names an attacker can change, such as a file name. List the '
-     || 'false positives to expect, such as admin scripts or software updates, and how to '
-     || 'exclude each one narrowly. Give a severity and what the analyst does first when the rule '
-     || 'fires. Test it with a harmless command that matches, and confirm it fires once.'),
-    ('Incident timeline', 'Defense',
-     'Keeps an incident timeline in UTC with the source of every entry.',
-     'Write every timeline entry in UTC, with the date and time, what happened, the system, '
-     || 'and the source, such as a log line, an alert ID or a person''s report. Keep events the '
-     || 'team saw apart from actions the team took. Mark how sure each time is: exact from a log, '
-     || 'or estimated from a report. Keep entries in time order, and note gaps where evidence is '
-     || 'missing. Record when the first sign of compromise appeared, when it was detected and '
-     || 'when it was contained, since the review measures the time between them. Never edit an '
-     || 'old entry; add a correction that points to it.');
+     || 'it on one line. Give a test case: an input row and the result the formula should give.');
     INSERT INTO new_tools VALUES
     ('Fact checker', 0, 'web.fetch', 1),
     ('Fact checker', 1, 'time.now', 0),
@@ -194,8 +155,7 @@ macro_rules! listing {
     ('Comparison analyst', 1, 'math.calculate', 0),
     ('Comparison analyst', 2, 'time.now', 0),
     ('Data analyst', 0, 'math.calculate', 0),
-    ('Spreadsheet helper', 0, 'math.calculate', 0),
-    ('Incident responder', 0, 'time.now', 0);
+    ('Spreadsheet helper', 0, 'math.calculate', 0);
     INSERT INTO new_links VALUES
     ('Fact checker', 0, 'Claim breakdown'),
     ('Fact checker', 1, 'Source checking'),
@@ -208,9 +168,7 @@ macro_rules! listing {
     ('Data analyst', 0, 'Data quality checks'),
     ('Data analyst', 1, 'Summary statistics'),
     ('Query writer', 0, 'SQL review'),
-    ('Spreadsheet helper', 0, 'Formula building'),
-    ('Detection engineer', 0, 'Detection rule writing'),
-    ('Incident responder', 0, 'Incident timeline');
+    ('Spreadsheet helper', 0, 'Formula building');
 "
     };
 }

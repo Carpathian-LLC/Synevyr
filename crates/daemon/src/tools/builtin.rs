@@ -1,6 +1,8 @@
 //! The tools built into the daemon: what each is called, what it takes, the grade it starts
-//! at, and how it runs. Each one's result is JSON or plain text the model reads.
+//! at, and how it runs. Each one's result is JSON or plain text the model reads. The first ten
+//! are listed here; later ones come in families, each in its own module.
 
+mod described;
 mod schema;
 #[cfg(test)]
 mod tests;
@@ -13,6 +15,8 @@ use serde_json::{Value, json};
 use synevyr_protocol::methods::{Grade, RunInfo};
 
 use super::math;
+use super::skill::SkillTool;
+use super::text::TextTool;
 use super::web_fetch::{self, FetchRequest, MAX_TEXT_CHARS, WebClient};
 use crate::cut::cap_chars;
 use crate::state::Store;
@@ -24,6 +28,10 @@ pub(super) const MAX_OUTPUT_CHARS: usize = MAX_TEXT_CHARS;
 /// A tool built into the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// A skill tool, such as `skill.create`.
+    Skill(SkillTool),
+    /// A text tool, such as `text.diff`.
+    Text(TextTool),
     /// `code.run`.
     CodeRun,
     /// `math.calculate`.
@@ -47,8 +55,8 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    /// Every tool, by name.
-    pub const ALL: [Self; 10] = [
+    /// The first ten tools, which no family holds.
+    const FIRST: [Self; 10] = [
         Self::CodeRun,
         Self::MathCalculate,
         Self::MemorySearch,
@@ -61,9 +69,20 @@ impl Builtin {
         Self::WorkspaceWrite,
     ];
 
+    /// Every tool, by name.
+    pub fn all() -> Vec<Self> {
+        let mut all: Vec<Self> = Self::FIRST.into_iter().collect();
+        all.extend(SkillTool::ALL.map(Self::Skill));
+        all.extend(TextTool::ALL.map(Self::Text));
+        all.sort_unstable_by_key(|tool| tool.name());
+        all
+    }
+
     /// The name clients and the protocol use.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Skill(tool) => tool.name(),
+            Self::Text(tool) => tool.name(),
             Self::CodeRun => "code.run",
             Self::MathCalculate => "math.calculate",
             Self::MemorySearch => "memory.search",
@@ -84,6 +103,8 @@ impl Builtin {
     /// seen outside this machine.
     pub const fn floor(self) -> Grade {
         match self {
+            Self::Skill(tool) => tool.floor(),
+            Self::Text(tool) => tool.floor(),
             Self::MathCalculate
             | Self::MemorySearch
             | Self::RunsReadOutput
@@ -104,59 +125,36 @@ impl Builtin {
     /// What it does, in the words a model reads to decide when to call it.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::CodeRun => {
-                "Runs Python 3.15 in the workspace, a folder of files kept between answers, and \
-                 returns how it ended, its exit code and what it printed. Give `code` to run \
-                 source text, or `path` to run a .py file in the workspace. The code sees the \
-                 workspace as /, where relative paths start too. It has the standard library \
-                 and nothing else: no network and no way to install packages. A run stops \
-                 after `timeout_seconds`, 30 unless given and at most 120, and can't grow past \
-                 512 MiB of memory."
-            }
-            Self::MathCalculate => {
-                "Works out an arithmetic expression and returns the number. Use it rather than \
-                 working sums out yourself. Supports + - * / % ^ and parentheses, the functions \
-                 sqrt, abs, round, floor, ceil, ln, log10, exp, sin, cos and tan (in radians), \
-                 and the constants pi and e."
-            }
-            Self::MemorySearch => {
-                "Searches the memories a person kept for this playbook, including older ones the \
-                 system message leaves out. Returns the kept memories that hold any of the \
-                 words, the best matches first."
-            }
-            Self::MemorySuggest => {
-                "Suggests one short fact worth remembering in later answers in this role, such \
-                 as who the reader is or which tools the team runs. A person decides whether to \
-                 keep it; until then no answer sees it. Never suggest secrets or passwords."
-            }
-            Self::RunsReadOutput => {
-                "Reads what a Synevyr workflow run produced: its status, and each step's name, \
-                 status and output. Give `step` for one step's alone; steps count from 0."
-            }
-            Self::TimeNow => {
-                "The current date and time: `utc` as RFC 3339 text, `unix_seconds` since the \
-                 Unix epoch, `local` as RFC 3339 text in the computer's time zone, and `zone`, \
-                 that zone's IANA name such as Europe/Kyiv, or null when it has none. Takes no \
-                 arguments."
-            }
-            Self::WebFetch => {
-                "Fetches a web page over http or https and returns its readable text, with its \
-                 title, the address it ended at after redirects, and its content type. Addresses \
-                 on this machine or a private network are refused."
-            }
-            Self::WorkspaceList => {
-                "Lists the files in the workspace, a folder of files kept between answers, with \
-                 each one's path, size in bytes and when it last changed. Takes no arguments."
-            }
-            Self::WorkspaceRead => {
-                "Reads a text file in the workspace by its path, such as notes/plan.md. Text \
-                 past 100,000 characters is cut short."
-            }
-            Self::WorkspaceWrite => {
-                "Writes text to a file in the workspace by its path, such as notes/plan.md, \
-                 making the folders the path names and replacing what the file held. A file \
-                 holds at most 1 MiB, and the workspace at most 1,000 files and 100 MiB."
-            }
+            Self::Skill(tool) => tool.description(),
+            Self::Text(tool) => tool.description(),
+            Self::CodeRun => described::CODE_RUN,
+            Self::MathCalculate => described::MATH_CALCULATE,
+            Self::MemorySearch => described::MEMORY_SEARCH,
+            Self::MemorySuggest => described::MEMORY_SUGGEST,
+            Self::RunsReadOutput => described::RUNS_READ_OUTPUT,
+            Self::TimeNow => described::TIME_NOW,
+            Self::WebFetch => described::WEB_FETCH,
+            Self::WorkspaceList => described::WORKSPACE_LIST,
+            Self::WorkspaceRead => described::WORKSPACE_READ,
+            Self::WorkspaceWrite => described::WORKSPACE_WRITE,
+        }
+    }
+
+    /// The category whose level a person needs to use it, or `None` when anyone may.
+    pub const fn category(self) -> Option<&'static str> {
+        match self {
+            Self::Skill(_)
+            | Self::Text(_)
+            | Self::CodeRun
+            | Self::MathCalculate
+            | Self::MemorySearch
+            | Self::MemorySuggest
+            | Self::RunsReadOutput
+            | Self::TimeNow
+            | Self::WebFetch
+            | Self::WorkspaceList
+            | Self::WorkspaceRead
+            | Self::WorkspaceWrite => None,
         }
     }
 
@@ -170,13 +168,18 @@ impl Builtin {
     /// one of these answers to is always the built-in's, wherever else it's stored, such as
     /// for an integration's tool kept from before the built-in existed.
     pub fn called(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|tool| tool.name() == name || tool.model_name() == name)
+        Self::all().into_iter().find(|tool| tool.name() == name || tool.model_name() == name)
     }
 
     /// The JSON Schema its arguments follow.
     pub fn input_schema(self) -> Value {
         schema::input_schema(self)
     }
+}
+
+/// A string property described by `description`, as a tool's schema lists it.
+pub(super) fn string(description: &str) -> Value {
+    json!({ "type": "string", "description": description })
 }
 
 #[derive(Deserialize)]

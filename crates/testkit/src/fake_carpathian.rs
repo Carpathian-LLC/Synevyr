@@ -1,10 +1,14 @@
 //! Carpathian on loopback: the authorization server Synevyr signs in with, and the Synevyr
-//! API that lists levels, reads entitlements and takes applications, built to the contract in
-//! `architecture.md`'s "Carpathian accounts and access". It checks what the daemon sends as
-//! Carpathian will, so a test fails when the daemon breaks the contract.
+//! API that lists levels, reads entitlements, takes applications and sends the playbooks and
+//! skills on the levels a person holds, built to the contract in `architecture.md`'s "Carpathian
+//! accounts and access". It checks what the daemon sends as Carpathian will, so a test fails
+//! when the daemon breaks the contract.
 
 mod api;
+mod content;
 mod oauth;
+
+pub use content::sample_content;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Debug;
@@ -48,6 +52,9 @@ pub struct CarpathianSettings {
     pub levels: Value,
     /// The account `GET /entitlements` names.
     pub account: Value,
+    /// Every published playbook and skill, as `{"playbooks": [...], "skills": [...]}`, each
+    /// naming its level. `GET /content` sends the ones on the levels the person holds.
+    pub content: Value,
 }
 
 impl Default for CarpathianSettings {
@@ -60,6 +67,7 @@ impl Default for CarpathianSettings {
             expires_in: TOKEN_LIFETIME,
             levels: ladder(),
             account: json!({ "name": "Ada Lovelace", "email": "ada@example.com" }),
+            content: sample_content(),
         }
     }
 }
@@ -376,6 +384,7 @@ fn route(issuer: &str, state: &mut State, visit: &CarpathianVisit) -> Answer {
         ("GET", "/synevyr/v1/levels") => Answer::json(200, &state.settings.levels),
         ("GET", "/synevyr/v1/entitlements") => api::entitlements(state, visit),
         ("POST", "/synevyr/v1/applications") => api::applications(state, visit),
+        ("GET", "/synevyr/v1/content") => content::content(state, visit),
         _ => Answer::error(404, "not_found", "No such endpoint."),
     }
 }

@@ -87,11 +87,12 @@ fn outcome_of_a_declined_or_failed_call_is_an_error() {
 
 #[test]
 fn unknown_names_the_called_tool_and_every_tool_offered_by_its_model_name() {
+    let specs = Registry::default().specs().into_iter();
+    let offered: Vec<_> = specs.filter(|spec| spec.name.starts_with("workspace_")).collect();
     assert_eq!(
-        unknown("files_delete", &Registry::default().specs()),
-        "There's no tool named files_delete. The tools are: code_run, math_calculate, \
-         memory_search, memory_suggest, runs_read_output, time_now, web_fetch, workspace_list, \
-         workspace_read, workspace_write."
+        unknown("files_delete", &offered),
+        "There's no tool named files_delete. The tools are: workspace_list, workspace_read, \
+         workspace_write."
     );
 }
 

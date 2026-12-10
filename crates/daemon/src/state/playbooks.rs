@@ -12,8 +12,9 @@ use synevyr_protocol::methods::{PlaybookInfo, PlaybookSpec};
 use super::columns::{now, unsigned};
 use super::{StateError, Store};
 
-/// The playbook tables, the playbook each saved and run step takes on, and the starters:
-/// Writer, Researcher and Blue team.
+/// The playbook tables, the playbook each saved and run step takes on, and the starters Writer
+/// and Researcher. A third, Blue team, now comes from Carpathian, and `starters::retired`
+/// takes it out of a store that has it.
 pub(super) const MIGRATION: &str = "
     CREATE TABLE playbooks (
         name         TEXT PRIMARY KEY NOT NULL,
@@ -52,26 +53,11 @@ pub(super) const MIGRATION: &str = "
      || 'couldn''t confirm something, say so plainly instead of guessing, and say what would '
      || 'confirm it. Check the current date when the answer depends on it, and use the '
      || 'calculator for arithmetic. Keep the answer short, and list the sources at the end.',
-     NULL, CAST(strftime('%s', 'now') AS INTEGER)),
-    ('Blue team', 'Triages alerts, reads logs and recommends defenses.',
-     'You''re a defensive security analyst on a blue team. Triage alerts, read logs and '
-     || 'explain what you find in plain words: what happened, how sure you are, and the '
-     || 'evidence for it. Map activity to MITRE ATT&CK tactics and techniques, by ID and name, '
-     || 'wherever it fits. Rank findings by severity, and recommend hardening steps and '
-     || 'detections the team can put in place, such as a log source to turn on or a detection '
-     || 'rule. Ask for the logs or alert details you need instead of assuming them. You don''t '
-     || 'write exploits, malware or attack tooling, and you don''t help anyone get into systems '
-     || 'they don''t own or defend. When asked for one, say so briefly and offer the defensive '
-     || 'version instead.',
      NULL, CAST(strftime('%s', 'now') AS INTEGER));
     INSERT INTO playbook_tools (playbook, position, tool, preauthorized) VALUES
     ('Researcher', 0, 'web.fetch', 1),
     ('Researcher', 1, 'time.now', 0),
-    ('Researcher', 2, 'math.calculate', 0),
-    ('Blue team', 0, 'web.fetch', 0),
-    ('Blue team', 1, 'time.now', 0),
-    ('Blue team', 2, 'math.calculate', 0),
-    ('Blue team', 3, 'runs.read_output', 0);
+    ('Researcher', 2, 'math.calculate', 0);
 ";
 
 /// What saving a playbook did. A refused save changes nothing.
@@ -271,5 +257,5 @@ pub(super) fn playbook_info(
         tools: tools.into_iter().map(|(tool, _)| tool).collect(),
         model,
     };
-    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at), gate: None }))
+    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at), carpathian_level: None }))
 }

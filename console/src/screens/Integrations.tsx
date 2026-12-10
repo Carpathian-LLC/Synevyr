@@ -18,7 +18,7 @@ export function Integrations() {
   return (
     <Page
       title="Integrations"
-      lead="MCP servers you connect. Their tools join the Toolkit and ask you before every call until you change their grade."
+      lead="Add tools from MCP servers. New tools ask before each use until you change their level."
       actions={
         <Button kind="primary" icon="plus" onClick={add}>
           Add Integration

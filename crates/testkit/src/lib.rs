@@ -56,7 +56,7 @@ mod wait;
 
 pub use connected::{carpathian_daemon, connected_daemon, connected_daemon_through};
 pub use daemon::{TestDaemon, fetched_python};
-pub use fake_carpathian::{CarpathianSettings, CarpathianVisit, FakeCarpathian};
+pub use fake_carpathian::{CarpathianSettings, CarpathianVisit, FakeCarpathian, sample_content};
 pub use fake_mcp::{
     CRASH_CODE, CRASH_LINE, EXTRA_TOOLS, FakeServerCommand, LISTING_FAILS, ScriptedPeer,
     fake_server_command, serve_fake_mcp_if_asked,

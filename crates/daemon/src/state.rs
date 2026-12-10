@@ -166,6 +166,8 @@ const MIGRATIONS: &[&str] = &[
     hooks::MIGRATION,
     auto::MIGRATION,
     starters::MERGE_MIGRATION,
+    skills::MADE_IN_MIGRATION,
+    starters::retired::MIGRATION,
 ];
 
 /// The state store failed.
@@ -228,6 +230,7 @@ impl Store {
 
     fn migrated(mut connection: Connection) -> Result<Self, StateError> {
         connection.pragma_update(None, "foreign_keys", true)?;
+        starters::retired::register_digest(&connection)?;
         let done: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         // A negative version was never written by Synevyr, so it is as unknown as a newer one.
         let done = usize::try_from(done).unwrap_or(usize::MAX);
