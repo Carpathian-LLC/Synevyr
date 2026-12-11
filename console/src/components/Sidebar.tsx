@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from "solid-js";
+import { For, type JSX, Show, createSignal } from "solid-js";
 
 import * as api from "../api";
 import logo from "../assets/logo.png";
@@ -18,6 +18,8 @@ export interface SidebarGroup<K extends string> {
 }
 
 export interface SidebarProps<K extends string> {
+  top?: JSX.Element;
+  activity?: string | undefined;
   groups: SidebarGroup<K>[];
   current: K;
   onSelect: (key: K) => void;
@@ -40,6 +42,7 @@ export function Sidebar<K extends string>(props: SidebarProps<K>) {
       <div class="sidebar-brand">
         <img class="sidebar-logo" src={logo} alt="Synevyr" />
       </div>
+      {props.top}
       <For each={props.groups}>
         {(group) => (
           <div class="sidebar-group">
@@ -64,6 +67,9 @@ export function Sidebar<K extends string>(props: SidebarProps<K>) {
           </div>
         )}
       </For>
+      <p class="sidebar-activity" aria-live="polite">
+        {props.activity}
+      </p>
       <div class="sidebar-footer">
         by{" "}
         <a

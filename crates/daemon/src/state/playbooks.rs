@@ -75,6 +75,20 @@ pub enum PlaybookSave {
     NoTool(String),
 }
 
+/// Where a save puts a playbook, beyond what it holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Placement {
+    /// The workspace a new playbook goes in, or `None` for the Playbook Library. An edit
+    /// leaves the playbook where it is.
+    pub workspace: Option<u64>,
+    /// Whether a playbook from Carpathian that the person can't see may give up the name: it's
+    /// deleted, unless a workflow's box runs it, so the save takes the name.
+    pub over_hidden: bool,
+    /// The playbook this one is a copy of. When one of the two is in the Playbook Library and
+    /// the other in a workspace, the workspace one follows the Library one from now on.
+    pub copy_of: Option<String>,
+}
+
 /// What removing a playbook, a skill or an integration did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removal {
@@ -82,8 +96,8 @@ pub enum Removal {
     Removed,
     /// Nothing has that name.
     NotFound,
-    /// It's kept, since each of these, by name, uses it: saved workflows a step of which uses
-    /// the playbook, playbooks that include the skill, or playbooks that offer one of the
+    /// It's kept, since each of these, by name, uses it: workflows with a box that runs the
+    /// playbook, playbooks that include the skill, or playbooks that offer one of the
     /// integration's tools.
     InUse(Vec<String>),
 }
@@ -116,11 +130,11 @@ impl Store {
     }
 
     /// Saves `spec` as an edit of the playbook saved as `replaces`, renaming it when the names
-    /// differ, or as a new playbook when `replaces` is `None`. A rename moves every saved step
-    /// that uses the playbook, and every run step still to finish, to the new name. Each skill,
-    /// and each tool in `integrated`, the integration tools the playbook offers, is checked in
-    /// the same transaction, so a skill removed or renamed meanwhile, or an integration removed
-    /// meanwhile, refuses the save.
+    /// differ, or as a new playbook when `replaces` is `None`, where `placement` puts it. A
+    /// rename moves every workflow box that runs the playbook, and every run step still to
+    /// finish, to the new name. Each skill, and each tool in `integrated`, the integration tools
+    /// the playbook offers, is checked in the same transaction, so a skill removed or renamed
+    /// meanwhile, or an integration removed meanwhile, refuses the save.
     ///
     /// # Errors
     ///
@@ -130,6 +144,7 @@ impl Store {
         spec: PlaybookSpec,
         replaces: Option<String>,
         integrated: Vec<String>,
+        placement: Placement,
     ) -> Result<PlaybookSave, StateError> {
         self.run(move |connection| {
             let transaction = connection.transaction()?;
@@ -140,6 +155,9 @@ impl Store {
                 return Ok(PlaybookSave::NoTool(tool));
             }
             if replaces.as_deref() != Some(spec.name.as_str()) {
+                if placement.over_hidden {
+                    drop_hidden(&transaction, &spec.name)?;
+                }
                 let taken = transaction.query_row(
                     "SELECT EXISTS (SELECT 1 FROM playbooks WHERE name = ?1)",
                     [&spec.name],
@@ -152,14 +170,21 @@ impl Store {
                     rename(&transaction, old, &spec.name)?;
                 }
             }
-            let info = write_playbook(&transaction, &spec)?;
+            write_playbook(&transaction, &spec)?;
+            if replaces.is_none() {
+                super::library::place(&transaction, &spec.name, placement.workspace)?;
+            }
+            if let Some(source) = &placement.copy_of {
+                super::library::link(&transaction, &spec.name, source)?;
+            }
+            let info = playbook_info(&transaction, &spec.name)?;
             transaction.commit()?;
-            Ok(PlaybookSave::Saved(Box::new(info)))
+            Ok(PlaybookSave::Saved(Box::new(info.ok_or(rusqlite::Error::QueryReturnedNoRows)?)))
         })
         .await
     }
 
-    /// Deletes the playbook called `name`, unless a saved workflow's step uses it.
+    /// Deletes the playbook called `name`, unless a box of a workflow runs it.
     ///
     /// # Errors
     ///
@@ -170,8 +195,7 @@ impl Store {
             let transaction = connection.transaction()?;
             let users: Vec<String> = transaction
                 .prepare(
-                    "SELECT DISTINCT workflow FROM workflow_steps WHERE playbook = ?1
-                     ORDER BY workflow",
+                    "SELECT DISTINCT workflow FROM workflow_boxes WHERE playbook = ?1 ORDER BY 1",
                 )?
                 .query_map([&name], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
@@ -198,11 +222,11 @@ fn rename(transaction: &Transaction<'_>, old: &str, new: &str) -> Result<(), rus
     Ok(())
 }
 
-/// Writes `spec` under its name, replacing whatever that name held, and returns it as stored.
-fn write_playbook(
+/// Writes `spec` under its name, replacing whatever that name held.
+pub(super) fn write_playbook(
     transaction: &Transaction<'_>,
     spec: &PlaybookSpec,
-) -> Result<PlaybookInfo, rusqlite::Error> {
+) -> Result<(), rusqlite::Error> {
     transaction.execute(
         "INSERT INTO playbooks (name, description, category, instructions, model, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -220,7 +244,19 @@ fn write_playbook(
         )?;
     }
     super::skills::include(transaction, &spec.name, &spec.skills)?;
-    playbook_info(transaction, &spec.name)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+    super::plays::write_plays(transaction, &spec.name, &spec.plays)?;
+    Ok(())
+}
+
+/// Deletes the playbook from Carpathian called `name`, unless a workflow's box runs it. A
+/// person's own playbook is never deleted here.
+fn drop_hidden(transaction: &Transaction<'_>, name: &str) -> Result<(), rusqlite::Error> {
+    transaction.execute(
+        "DELETE FROM playbooks WHERE name = ?1 AND carpathian_level IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM workflow_boxes WHERE playbook = ?1)",
+        [name],
+    )?;
+    Ok(())
 }
 
 /// The playbook called `name`, or `None` when there's none.
@@ -228,15 +264,45 @@ pub(super) fn playbook_info(
     connection: &Connection,
     name: &str,
 ) -> Result<Option<PlaybookInfo>, rusqlite::Error> {
-    let Some((description, category, instructions, model, updated_at)) = connection
+    let row = connection
         .query_row(
-            "SELECT description, category, instructions, model, updated_at FROM playbooks
-             WHERE name = ?1",
+            "SELECT updated_at, carpathian_level FROM playbooks WHERE name = ?1",
             [name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)?)),
+            |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)),
         )
-        .optional()?
+        .optional()?;
+    let (Some((updated_at, carpathian_level)), Some(playbook), Some(place)) =
+        (row, spec_of(connection, name)?, super::library::place_of(connection, name)?)
     else {
+        return Ok(None);
+    };
+    let behind = match &place.copied_from {
+        Some(source) => super::library::behind(connection, source, place.copied_digest.as_deref())?,
+        None => false,
+    };
+    Ok(Some(PlaybookInfo {
+        playbook,
+        updated_at: unsigned(updated_at),
+        carpathian_level,
+        workspace: place.workspace,
+        copied_from: place.copied_from,
+        behind,
+    }))
+}
+
+/// What the playbook called `name` holds, or `None` when there's none.
+pub(super) fn spec_of(
+    connection: &Connection,
+    name: &str,
+) -> Result<Option<PlaybookSpec>, rusqlite::Error> {
+    let row = connection
+        .query_row(
+            "SELECT description, category, instructions, model FROM playbooks WHERE name = ?1",
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((description, category, instructions, model)) = row else {
         return Ok(None);
     };
     let tools: Vec<(String, bool)> = connection
@@ -256,6 +322,7 @@ pub(super) fn playbook_info(
         preauthorized: preauthorized.collect(),
         tools: tools.into_iter().map(|(tool, _)| tool).collect(),
         model,
+        plays: super::plays::plays_of(connection, name)?,
     };
-    Ok(Some(PlaybookInfo { playbook, updated_at: unsigned(updated_at), carpathian_level: None }))
+    Ok(Some(playbook))
 }

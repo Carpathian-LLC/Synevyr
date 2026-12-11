@@ -1,116 +1,159 @@
-use synevyr_protocol::methods::{StepKind, StepSpec, WorkflowInfo, WorkflowSpec};
+use synevyr_protocol::methods::{
+    Arrow, ArrowRule, BoxWork, StepKind, WorkflowBox, WorkflowInfo, WorkflowSpec,
+};
+use synevyr_testkit::workflow_of as workflow;
 
-use crate::state::{StateError, Store, WorkflowSave};
+use super::WorkflowSave;
+use crate::state::{Removal, RunSetup, StepSpec, Store};
 
-impl Store {
-    /// Saves `spec` as a new workflow, for a test that needs one saved before it starts. It
-    /// panics when the save is refused, since `workflow.save` never saves over a workflow.
-    pub(crate) async fn save_workflow(
-        &self,
-        spec: WorkflowSpec,
-    ) -> Result<WorkflowInfo, StateError> {
-        match self.save_workflow_over(spec, None).await? {
-            WorkflowSave::Saved(info) => Ok(info),
-            refused @ (WorkflowSave::NameTaken | WorkflowSave::NoPlaybook(..)) => {
-                panic!("a fixture's workflow was refused: {refused:?}")
-            }
-        }
-    }
+/// A store with a workspace called Lab, and its id.
+async fn lab() -> (Store, u64) {
+    let store = Store::in_memory().unwrap();
+    let workspace = store.create_workspace("Lab", "").await.unwrap().unwrap().id;
+    (store, workspace)
 }
 
-pub(crate) fn spec(name: &str, steps: &[(&str, StepKind)]) -> WorkflowSpec {
-    WorkflowSpec {
+/// Saves `spec` in `workspace` over `replaces`, and returns what the store saved. It panics
+/// when the save is refused.
+async fn saved(
+    store: &Store,
+    workspace: u64,
+    spec: WorkflowSpec,
+    replaces: Option<&str>,
+) -> WorkflowInfo {
+    let save = store.save_workflow(workspace, spec, replaces.map(str::to_owned)).await.unwrap();
+    let WorkflowSave::Saved(info) = save else { panic!("the workflow was refused: {save:?}") };
+    *info
+}
+
+/// Scan, which runs Writer and then waits for an OK when Writer mentions ports, or runs
+/// Researcher when a model decides the answer is about the web.
+fn branching() -> WorkflowSpec {
+    let wait = WorkflowBox { id: 7, work: BoxWork::Wait, x: 300, y: -20 };
+    let mut spec = workflow("Scan", &["Writer", "Researcher"]);
+    spec.description = "Scans and checks.".into();
+    spec.boxes.push(wait);
+    let mentions = ArrowRule::AnswerMentions { words: "port".into() };
+    let decides = ArrowRule::ModelDecides { purpose: "It is about the web".into() };
+    let exists = ArrowRule::FileExists { file: "a.md".into() };
+    spec.arrows = vec![
+        Arrow { from: 0, to: 7, rules: vec![mentions, ArrowRule::YouDecide] },
+        Arrow { from: 0, to: 1, rules: vec![decides, exists] },
+        Arrow { from: 7, to: 1, rules: vec![ArrowRule::Otherwise, ArrowRule::Always] },
+        Arrow { from: 1, to: 7, rules: vec![] },
+    ];
+    spec
+}
+
+#[tokio::test]
+async fn save_workflow_reads_back_its_boxes_arrows_and_rules_in_order() {
+    let (store, workspace) = lab().await;
+    let info = saved(&store, workspace, branching(), None).await;
+    assert_eq!(info.workflow, branching());
+    assert_eq!(info.workspace, workspace);
+    assert_eq!(store.workflow(workspace, "Scan").await.unwrap(), Some(info.clone()));
+    assert_eq!(store.workflows(workspace).await.unwrap(), vec![info]);
+}
+
+#[tokio::test]
+async fn workflows_of_a_workspace_are_only_its_own_by_name() {
+    let (store, workspace) = lab().await;
+    let other = store.create_workspace("Home", "").await.unwrap().unwrap().id;
+    for name in ["Zeta", "Alpha"] {
+        saved(&store, workspace, workflow(name, &["Writer"]), None).await;
+    }
+    saved(&store, other, workflow("Alpha", &[]), None).await;
+    let names: Vec<String> = store
+        .workflows(workspace)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|info| info.workflow.name)
+        .collect();
+    assert_eq!(names, ["Alpha", "Zeta"]);
+    assert_eq!(store.workflow(other, "Zeta").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn save_workflow_a_name_the_workspace_holds_is_taken_and_changes_nothing() {
+    let (store, workspace) = lab().await;
+    let first = saved(&store, workspace, workflow("Scan", &["Writer"]), None).await;
+    let again = store.save_workflow(workspace, branching(), None).await.unwrap();
+    assert_eq!(again, WorkflowSave::NameTaken);
+    assert_eq!(store.workflow(workspace, "Scan").await.unwrap(), Some(first));
+}
+
+#[tokio::test]
+async fn save_workflow_over_a_workflow_the_workspace_lacks_is_not_found() {
+    let (store, workspace) = lab().await;
+    let save = store.save_workflow(workspace, branching(), Some("Ghost".into())).await.unwrap();
+    assert_eq!(save, WorkflowSave::NotFound);
+    assert_eq!(store.workflows(workspace).await.unwrap(), vec![]);
+}
+
+#[tokio::test]
+async fn save_workflow_over_a_rename_replaces_the_old_name_and_its_boxes() {
+    let (store, workspace) = lab().await;
+    saved(&store, workspace, branching(), None).await;
+    let edited = saved(&store, workspace, workflow("Sweep", &["Writer"]), Some("Scan")).await;
+    assert_eq!(store.workflow(workspace, "Scan").await.unwrap(), None);
+    assert_eq!(store.workflows(workspace).await.unwrap(), vec![edited]);
+}
+
+#[tokio::test]
+async fn save_workflow_with_a_box_running_no_saved_playbook_names_its_index() {
+    let (store, workspace) = lab().await;
+    let spec = workflow("Scan", &["Writer", "Ghost"]);
+    let save = store.save_workflow(workspace, spec, None).await.unwrap();
+    assert_eq!(save, WorkflowSave::NoPlaybook(1));
+    assert_eq!(store.workflows(workspace).await.unwrap(), vec![]);
+}
+
+#[tokio::test]
+async fn remove_workflow_deletes_it_once_and_removing_its_workspace_deletes_the_rest() {
+    let (store, workspace) = lab().await;
+    for name in ["Scan", "Sweep"] {
+        saved(&store, workspace, workflow(name, &["Writer"]), None).await;
+    }
+    assert!(store.remove_workflow(workspace, "Scan").await.unwrap());
+    assert!(!store.remove_workflow(workspace, "Scan").await.unwrap());
+    assert!(store.remove_workspace(workspace).await.unwrap());
+    assert_eq!(store.workflows(workspace).await.unwrap(), vec![]);
+    assert_eq!(store.remove_playbook("Writer").await.unwrap(), Removal::Removed);
+}
+
+#[tokio::test]
+async fn start_workflow_run_records_a_run_of_the_workflow_that_steps_are_added_to() {
+    let (store, workspace) = lab().await;
+    saved(&store, workspace, branching(), None).await;
+    let setup = RunSetup { max_turns: None, workspace: Some(workspace) };
+    let (run, spec) =
+        store.start_workflow_run("Scan", "console", "Go", setup).await.unwrap().unwrap();
+    assert_eq!((run.workflow.as_deref(), run.playbook.as_str()), (Some("Scan"), ""));
+    assert_eq!((run.steps_total, spec), (0, branching()));
+    let step = |name: &str| StepSpec {
         name: name.into(),
-        description: format!("{name} things"),
-        steps: steps
-            .iter()
-            .map(|(step, kind)| StepSpec {
-                name: (*step).into(),
-                kind: *kind,
-                model: (*kind == StepKind::Model).then(|| "p/m".to_owned()),
-                instruction: if *kind == StepKind::Model {
-                    format!("Do {step}")
-                } else {
-                    String::new()
-                },
-                playbook: None,
-            })
-            .collect(),
-    }
+        kind: StepKind::Model,
+        model: None,
+        instruction: String::new(),
+        playbook: Some(name.into()),
+        automatic: true,
+    };
+    assert_eq!(store.add_step(run.id, step("Writer")).await.unwrap(), 0);
+    assert_eq!(store.add_step(run.id, step("Researcher")).await.unwrap(), 1);
+    let (child, _) =
+        store.start_workflow_run("Scan", "console", "Go", setup).await.unwrap().unwrap();
+    store.record_started_run(run.id, 1, child.id).await.unwrap();
+    let info = store.run_info(run.id).await.unwrap().unwrap();
+    let started: Vec<_> = info.steps.iter().map(|step| (step.run, step.automatic)).collect();
+    assert_eq!(started, [(None, true), (Some(child.id), true)]);
 }
 
 #[tokio::test]
-async fn save_workflow_then_list_returns_its_steps_in_order() {
-    let store = Store::in_memory().unwrap();
-    let saved = spec("review", &[("Read", StepKind::Model), ("Check", StepKind::Approval)]);
-    let info = store.save_workflow(saved.clone()).await.unwrap();
-    assert_eq!((info.name.as_str(), &info.steps), ("review", &saved.steps));
-    assert_eq!(info.last_run, None);
-    assert_eq!(store.workflows().await.unwrap(), [info]);
-}
-
-#[tokio::test]
-async fn save_workflow_over_its_own_name_replaces_every_step() {
-    let store = Store::in_memory().unwrap();
-    store
-        .save_workflow(spec("w", &[("a", StepKind::Model), ("b", StepKind::Model)]))
-        .await
-        .unwrap();
-    store
-        .save_workflow_over(spec("w", &[("c", StepKind::Approval)]), Some("w".into()))
-        .await
-        .unwrap();
-    let workflows = store.workflows().await.unwrap();
-    assert_eq!(workflows.len(), 1);
-    let names: Vec<&str> = workflows[0].steps.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["c"]);
-}
-
-/// A playbook removed after `workflow.save` checked it, and before the store wrote the steps.
-#[tokio::test]
-async fn save_workflow_over_with_a_step_naming_no_saved_playbook_names_that_step() {
-    let store = Store::in_memory().unwrap();
-    let mut workflow = spec("review", &[("Draft", StepKind::Model), ("Polish", StepKind::Model)]);
-    workflow.steps[1].playbook = Some("Ghost".into());
-    let saved = store.save_workflow_over(workflow, None).await.unwrap();
-    assert_eq!(saved, WorkflowSave::NoPlaybook(1, "Ghost".into()));
-    assert_eq!(store.workflow("review").await.unwrap(), None);
-}
-
-#[tokio::test]
-async fn workflows_are_listed_by_name() {
-    let store = Store::in_memory().unwrap();
-    for name in ["zeta", "alpha"] {
-        store.save_workflow(spec(name, &[("s", StepKind::Model)])).await.unwrap();
-    }
-    let names: Vec<String> = store.workflows().await.unwrap().into_iter().map(|w| w.name).collect();
-    assert_eq!(names, ["alpha", "zeta"]);
-}
-
-#[tokio::test]
-async fn remove_workflow_deletes_it_and_reports_whether_it_existed() {
-    let store = Store::in_memory().unwrap();
-    store.save_workflow(spec("w", &[("s", StepKind::Model)])).await.unwrap();
-    assert!(store.remove_workflow("w").await.unwrap());
-    assert!(!store.remove_workflow("w").await.unwrap());
-    assert_eq!(store.workflow("w").await.unwrap(), None);
-}
-
-#[tokio::test]
-async fn remove_workflow_keeps_its_runs() {
-    let store = Store::in_memory().unwrap();
-    let info = store.save_workflow(spec("w", &[("s", StepKind::Model)])).await.unwrap();
-    let run = store.start_run(&info, "app", "hi").await.unwrap();
-    store.remove_workflow("w").await.unwrap();
-    assert!(store.run_info(run.id).await.unwrap().is_some());
-}
-
-#[tokio::test]
-async fn workflow_last_run_is_its_newest() {
-    let store = Store::in_memory().unwrap();
-    let info = store.save_workflow(spec("w", &[("s", StepKind::Model)])).await.unwrap();
-    store.start_run(&info, "app", "first").await.unwrap();
-    let second = store.start_run(&info, "agent", "second").await.unwrap();
-    let listed = store.workflow("w").await.unwrap().unwrap();
-    assert_eq!(listed.last_run, Some(second));
+async fn start_workflow_run_of_a_workflow_the_workspace_lacks_records_nothing() {
+    let (store, workspace) = lab().await;
+    let setup = RunSetup { max_turns: None, workspace: Some(workspace) };
+    let started = store.start_workflow_run("Ghost", "console", "Go", setup).await.unwrap();
+    assert_eq!(started, None);
+    assert_eq!(store.runs(None).await.unwrap(), vec![]);
 }

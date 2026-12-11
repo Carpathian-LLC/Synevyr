@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+use reqwest::StatusCode;
+
 use super::Endpoint;
 use crate::secrets::Secret;
 
@@ -12,8 +14,9 @@ pub enum ProviderError {
     /// The connection failed or dropped.
     #[error("could not reach the provider: {0}")]
     Unreachable(String),
-    /// The provider answered with an error status.
-    #[error("the provider answered {status}: {body}")]
+    /// The provider answered with an error status. A server error says the provider isn't
+    /// answering right now, since the connection worked and the provider's servers didn't.
+    #[error("{}", refused_text(*.status, .body))]
     Refused {
         /// The HTTP status.
         status: u16,
@@ -41,5 +44,14 @@ impl ProviderError {
             Self::Unexpected(text) => Self::Unexpected(blank(text)),
             Self::NoTools(text) => Self::NoTools(blank(text)),
         }
+    }
+}
+
+/// What a provider that answered `status` with `body` said, read for a person.
+fn refused_text(status: u16, body: &str) -> String {
+    if StatusCode::from_u16(status).is_ok_and(|code| code.is_server_error()) {
+        format!("the provider isn't answering right now ({status}: {body}). Try again later.")
+    } else {
+        format!("the provider answered {status}: {body}")
     }
 }

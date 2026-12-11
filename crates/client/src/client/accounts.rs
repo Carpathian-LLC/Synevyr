@@ -1,11 +1,12 @@
 //! The Carpathian account and access levels: signing in through the system browser, seeing
-//! the levels, and applying for one.
+//! the levels, applying for one, and the download of the playbooks and skills Carpathian sends.
 
 use std::future::Future;
 
 use serde_json::json;
 use synevyr_protocol::methods::{
-    self, AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo, SignInProgressParams,
+    self, AccessResult, AccountInfo, AccountResult, ApplyParams, ContentStatus, LevelInfo,
+    SignInProgressParams,
 };
 
 use super::Client;
@@ -67,5 +68,24 @@ impl Client {
         params: &ApplyParams,
     ) -> Result<LevelInfo, ClientError> {
         self.call(methods::ACCESS_APPLY, params).await
+    }
+
+    /// Where the download of the playbooks and skills Carpathian sends stands.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection breaks.
+    pub async fn content_status(&mut self) -> Result<ContentStatus, ClientError> {
+        self.call(methods::CONTENT_STATUS, &json!({})).await
+    }
+
+    /// Starts a download of the playbooks and skills Carpathian sends, unless one is running,
+    /// and answers at once with where it stands.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `NOT_SIGNED_IN` without a sign-in, or when the connection breaks.
+    pub async fn refresh_content(&mut self) -> Result<ContentStatus, ClientError> {
+        self.call(methods::CONTENT_REFRESH, &json!({})).await
     }
 }

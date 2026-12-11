@@ -63,11 +63,11 @@ fn compiled(pattern: &str) -> Result<Regex, String> {
 fn matched(captures: &Captures<'_>, names: &[Option<&str>], start: usize) -> Value {
     let text = |index: usize| captures.get(index).map(|group| group.as_str());
     let groups: Vec<Option<&str>> = (1..captures.len()).map(text).collect();
-    let mut named = Map::new();
+    let mut by_name = Map::new();
     for (index, name) in names.iter().enumerate() {
         if let Some(name) = name {
-            named.insert((*name).to_owned(), json!(text(index)));
+            by_name.insert((*name).to_owned(), json!(text(index)));
         }
     }
-    json!({ "start": start, "text": text(0), "groups": groups, "named": named })
+    json!({ "start": start, "text": text(0), "groups": groups, "named": by_name })
 }

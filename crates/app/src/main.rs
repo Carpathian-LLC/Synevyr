@@ -9,7 +9,6 @@ mod commands;
 mod error;
 mod login;
 mod navigation;
-mod notices;
 mod picker;
 mod shell;
 mod startup;
@@ -40,9 +39,6 @@ fn main() -> Result<(), AppError> {
     let app = builder
         .plugin(opener)
         .plugin(guard)
-        // Shows what a hook tells the person. Only the app's own code calls it, so its commands
-        // stay out of the window's capability.
-        .plugin(tauri_plugin_notification::init())
         .manage(navigation::Browser::<tauri::Wry>::default())
         .manage(commands::logs::FileManager::<tauri::Wry>::default())
         .manage(shell::Shell::of_this_user())
@@ -92,7 +88,6 @@ fn set_up(app: &mut App) -> Result<(), AppError> {
     let python = PythonRuntime::shipped_in(&resources, &home);
     let backend = tauri::async_runtime::block_on(Backend::start(home.clone(), secrets, python))?;
     app.manage(backend);
-    notices::follow_hooks(app.handle());
     log.start();
     app.manage(log);
     app.manage(home);

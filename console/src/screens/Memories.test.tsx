@@ -17,32 +17,40 @@ import {
   refusing,
   resetDaemon,
   settle,
-  title,
   toolCall,
   type,
+  workspace,
 } from "../test-support";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
 const FACT = "The reader is the finance team.";
 
+const AUDIT = "Cite the 2025 audit.";
+
 function memory(change: Partial<api.Memory>): api.Memory {
-  return { id: 1, playbook: "Writer", text: FACT, state: "suggested", updated_at: 0, ...change };
+  return { id: 1, workspace: 1, text: FACT, state: "suggested", updated_at: 0, ...change };
 }
 
 let stored: api.Memory[] = [];
+
+const listedFor = (args: Record<string, unknown>) => (saved: api.Memory) => {
+  const all = args["workspace"] === null && args["platform"] === null;
+  const owned =
+    all ||
+    (saved.workspace === null ? args["platform"] === true : saved.workspace === args["workspace"]);
+  return owned && (args["state"] === null || saved.state === args["state"]);
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
   resetDaemon();
   stored = [];
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
+  answer("workspaces", () => [workspace()]);
   answer("playbooks", () => [playbook({ name: "Researcher" }), playbook()]);
-  answer("memories", (args) =>
-    stored.filter((saved) => args["state"] === null || saved.state === args["state"]),
-  );
+  answer("memories", (args) => stored.filter(listedFor(args)));
 });
 
 afterEach(() => {
@@ -50,13 +58,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const memoriesButton = () => screen.getByRole("button", { name: /^Memories/ });
+const memoriesButton = () => screen.getByRole("button", { name: /^Project Memories/ });
 
-const openMemories = async (saved: api.Memory[]) => {
+const openMemories = async (saved: api.Memory[], page = "Project Memories") => {
   stored = saved;
   render(() => <App />);
   await settle();
-  fireEvent.click(memoriesButton());
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${page}`) }));
   await settle();
 };
 
@@ -83,10 +91,9 @@ function sending(command: string, reply: unknown = memory({ state: "kept" })) {
 }
 
 describe("Memories", () => {
-  it("memories_suggestion_shows_its_text_and_playbook", async () => {
+  it("memories_suggestion_shows_its_text", async () => {
     await openMemories([memory({})]);
     expect(cardOf("Suggestions").queryByText(FACT)).not.toBeNull();
-    expect(rowOf(FACT).queryByText("For Writer")).not.toBeNull();
   });
 
   it("memories_suggested_and_kept_mark_each_hidden_character_in_place", async () => {
@@ -97,7 +104,7 @@ describe("Memories", () => {
     const suggested = cardOf("Suggestions").getByText("U+200B");
     expect(suggested.closest(".row-title")?.textContent).toBe("ApproveU+200B every invoice.");
     expect(suggested.classList.contains("hidden-char")).toBe(true);
-    const kept = cardOf("Writer").getByText("U+202E");
+    const kept = cardOf("Kept Memories").getByText("U+202E");
     expect(kept.closest(".row-title")?.textContent).toBe("Reply in English.U+202E");
     expect(kept.classList.contains("hidden-char")).toBe(true);
   });
@@ -110,7 +117,7 @@ describe("Memories", () => {
     await settle();
     expect(sent).toEqual([{ id: 1, text: null }]);
     expect(screen.queryByRole("heading", { name: "Suggestions" })).toBeNull();
-    expect(cardOf("Writer").queryByText(FACT)).not.toBeNull();
+    expect(cardOf("Kept Memories").queryByText(FACT)).not.toBeNull();
   });
 
   it("memories_edit_then_keep_sends_the_edited_text", async () => {
@@ -153,16 +160,41 @@ describe("Memories", () => {
     );
   });
 
-  it("memories_kept_are_grouped_by_playbook", async () => {
+  it("project_memories_list_this_workspaces_and_platform_memories_list_the_rest", async () => {
     await openMemories([
       memory({ id: 1, state: "kept" }),
-      memory({ id: 2, state: "kept", playbook: "Researcher", text: "Cite the 2025 audit." }),
+      memory({ id: 2, state: "kept", workspace: null, text: AUDIT }),
+      memory({ id: 3, state: "kept", workspace: 2, text: "Ship on Fridays." }),
     ]);
-    expect(cardOf("Writer").queryByText(FACT)).not.toBeNull();
-    expect(cardOf("Writer").queryByText("Cite the 2025 audit.")).toBeNull();
-    expect(cardOf("Researcher").queryByText("Cite the 2025 audit.")).not.toBeNull();
-    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Researcher", "Writer"]);
+    expect(cardOf("Kept Memories").queryByText(FACT)).not.toBeNull();
+    expect(screen.queryByText(AUDIT)).toBeNull();
+    expect(screen.queryByText("Ship on Fridays.")).toBeNull();
+    await press("Platform Memories");
+    expect(cardOf("Kept Memories").queryByText(AUDIT)).not.toBeNull();
+    expect(screen.queryByText(FACT)).toBeNull();
+  });
+
+  it("project_memories_make_platform_memory_promotes_it", async () => {
+    const sent = sending("promote_memory");
+    await openMemories([memory({ state: "kept" })]);
+    fireEvent.click(rowOf(FACT).getByRole("button", { name: "Make Platform Memory" }));
+    await settle();
+    expect(sent).toEqual([{ id: 1 }]);
+  });
+
+  it("project_memories_promote_refused_says_what_could_not_be_done", async () => {
+    refusing("promote_memory", "/id", "No memory has the id 1. Pick one from the memory list.");
+    await openMemories([memory({ state: "kept" })]);
+    fireEvent.click(rowOf(FACT).getByRole("button", { name: "Make Platform Memory" }));
+    await settle();
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't make it a platform memory. No memory has the id 1. Pick one from the memory list.",
+    );
+  });
+
+  it("platform_memories_offer_no_make_platform_memory", async () => {
+    await openMemories([memory({ state: "kept", workspace: null })], "Platform Memories");
+    expect(rowOf(FACT).queryByRole("button", { name: "Make Platform Memory" })).toBeNull();
   });
 
   it("memories_kept_edit_saves_the_new_text", async () => {
@@ -192,31 +224,30 @@ describe("Memories", () => {
     expect(sent).toEqual([{ id: 1 }]);
   });
 
-  it("memories_write_sends_the_playbook_and_the_text", async () => {
+  it("project_memories_write_sends_this_workspace_and_the_text", async () => {
     const sent = sending("write_memory");
     await openMemories([]);
     await writeOne();
-    fireEvent.change(screen.getByLabelText("Playbook"), { target: { value: "Writer" } });
     type("Memory", FACT);
     await press("Save Memory");
-    expect(sent).toEqual([{ playbook: "Writer", text: FACT }]);
+    expect(sent).toEqual([{ workspace: 1, text: FACT }]);
     expect(screen.queryByLabelText("Memory")).toBeNull();
   });
 
-  it("memories_write_with_no_playbooks_points_to_playbooks_in_place_of_the_form", async () => {
-    answer("playbooks", () => []);
-    await openMemories([]);
+  it("platform_memories_write_sends_no_workspace", async () => {
+    const sent = sending("write_memory");
+    await openMemories([], "Platform Memories");
     await writeOne();
-    expect(screen.queryByLabelText("Memory")).toBeNull();
-    fireEvent.click(cardOf("No playbooks yet").getByRole("button", { name: "Open Playbooks" }));
-    await settle();
-    expect(title()).toBe("Playbooks");
+    type("Memory", FACT);
+    await press("Save Memory");
+    expect(sent).toEqual([{ workspace: null, text: FACT }]);
   });
 
-  it("memories_write_starts_on_the_first_playbook", async () => {
+  it("project_memories_with_no_workspace_say_to_make_one_and_offer_no_write", async () => {
+    answer("workspaces", () => []);
     await openMemories([]);
-    await writeOne();
-    expect(screen.getByLabelText<HTMLSelectElement>("Playbook").value).toBe("Researcher");
+    expect(cardOf("No workspaces yet").queryByText(/switcher/)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Write a Memory" })).toBeNull();
   });
 
   it("memories_typing_shows_how_many_characters_are_used", async () => {
@@ -260,21 +291,19 @@ describe("Memories", () => {
     expect(noteOf(screen.getByLabelText("Memory"))).toBe("500 of 500 characters");
   });
 
-  it("memories_write_refused_at_the_playbook_marks_the_picker", async () => {
-    const why = "No playbook is called Writer. Pick one from the playbook list.";
-    refusing("write_memory", "/playbook", why);
+  it("memories_write_refused_for_a_workspace_gone_shows_why_in_the_form", async () => {
+    const why = "No workspace has the id 1. Pick one from the workspace list.";
+    refusing("write_memory", "/workspace", why);
     await openMemories([]);
     await writeOne();
     type("Memory", FACT);
     await press("Save Memory");
-    const picker = screen.getByLabelText("Playbook");
-    expect(picker.getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(picker)).toBe(why);
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(why);
+    expect(screen.queryByLabelText("Memory")).not.toBeNull();
   });
 
   it("memories_edit_refused_at_the_text_marks_the_field", async () => {
-    const why = "The memory needs text: one fact the playbook keeps for later answers.";
+    const why = "The memory needs text: one fact to keep for later answers.";
     refusing("keep_memory", "/text", why);
     await openMemories([memory({})]);
     fireEvent.click(rowOf(FACT).getByRole("button", { name: "Edit" }));
@@ -395,11 +424,23 @@ describe("Memories focus", () => {
 });
 
 describe("Sidebar", () => {
-  it("sidebar_memories_counts_the_suggestions_waiting", async () => {
-    stored = [memory({ id: 1 }), memory({ id: 2 }), memory({ id: 3, state: "kept" })];
+  it("sidebar_project_memories_counts_this_workspaces_suggestions_waiting", async () => {
+    stored = [
+      memory({ id: 1 }),
+      memory({ id: 2 }),
+      memory({ id: 3, state: "kept" }),
+      memory({ id: 4, workspace: 2 }),
+    ];
     render(() => <App />);
     await settle();
-    expect(screen.queryByRole("button", { name: "Memories, 2 waiting" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Project Memories, 2 waiting" })).not.toBeNull();
+  });
+
+  it("sidebar_platform_memories_counts_the_platform_suggestions_waiting", async () => {
+    stored = [memory({ id: 1 }), memory({ id: 2, workspace: null })];
+    render(() => <App />);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Platform Memories, 1 waiting" })).not.toBeNull();
   });
 
   it("sidebar_memories_count_follows_the_next_refresh", async () => {
@@ -441,12 +482,12 @@ describe("Sidebar", () => {
       throw { code: 0, message: "Synevyr is not running." };
     });
     await vi.advanceTimersByTimeAsync(LIVE_MS);
-    expect(screen.queryByRole("button", { name: "Memories, 1 waiting" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Project Memories, 1 waiting" })).not.toBeNull();
   });
 });
 
 describe("CallCard", () => {
-  it("call_card_suggested_memory_points_to_memories", () => {
+  it("call_card_suggested_memory_points_to_project_memories", () => {
     const routes: Route[] = [];
     render(() => (
       <Nav.Provider value={(route) => routes.push(route)}>
@@ -462,15 +503,15 @@ describe("CallCard", () => {
       </Nav.Provider>
     ));
     expect(
-      screen.queryByText("Suggested a memory. Keep or discard it in Memories."),
+      screen.queryByText("Suggested a memory. Keep or discard it in Project Memories."),
     ).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Memories" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Project Memories" }));
     expect(routes).toEqual([{ to: "memories" }]);
   });
 
   it("call_card_other_tools_have_no_memories_pointer", () => {
     render(() => <CallCard call={toolCall({ status: "done", result: "{}" })} />);
-    expect(screen.queryByRole("button", { name: "Open Memories" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Project Memories" })).toBeNull();
   });
 
   it("call_card_waiting_marks_each_hidden_character_in_its_arguments_in_place", () => {

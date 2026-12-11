@@ -1,5 +1,5 @@
 //! Conformance: a run that goes on its own. A model step working toward a goal over several
-//! turns (`workflow.run` with `max_turns`), an instruction sent to a running run
+//! turns (`playbook.run` with `max_turns`), an instruction sent to a running run
 //! (`run.steer`), a standing approval (`run.approve` or `tool.decide` with `standing`), and
 //! `run.cancel` while a tool runs.
 
@@ -16,12 +16,12 @@ use synevyr_daemon::tools::MAX_PREAUTHORIZED_CALLS;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     AddIntegrationParams, ApproveRunParams, CallGrant, CallStatus, DecideCallParams, GOAL_TOOL,
-    Grade, MAX_TURNS, RunInfo, RunStatus, RunSummary, RunWorkflowParams, SaveWorkflowParams,
-    ServerSpec, StepKind, StepSpec, StepStatus, ToolCallInfo, WorkflowSpec,
+    Grade, MAX_TURNS, PlaySpec, RunInfo, RunPlaybookParams, RunStatus, RunSummary, ServerSpec,
+    StepStatus, ToolCallInfo,
 };
 use synevyr_testkit::{
     FakeMcpHttp, FakeProvider, HttpEra, Reply, TestDaemon, at, call, code, connected_daemon,
-    refusal, results_sent, tools_offered, watched,
+    model_play, playbook_of, refusal, results_sent, run_of, tools_offered, wait_play, watched,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -35,37 +35,27 @@ const STEER: &str = "Show the arithmetic.";
 /// The name the model calls the goal tool by.
 const GOAL_CALLED: &str = "run_goal_met";
 
-fn model_step() -> StepSpec {
-    StepSpec {
-        name: "Work".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: GOAL.into(),
-        playbook: None,
-    }
+fn model_step() -> PlaySpec {
+    model_play("Work", GOAL)
 }
 
-fn approval_step() -> StepSpec {
-    StepSpec {
-        name: "Check".into(),
-        kind: StepKind::Approval,
-        model: None,
-        instruction: String::new(),
-        playbook: None,
-    }
+fn approval_step() -> PlaySpec {
+    wait_play("Check")
 }
 
-/// Saves a workflow called `goal` with `steps`.
-async fn saved(client: &mut Client, steps: Vec<StepSpec>) {
-    let workflow = WorkflowSpec { name: "goal".into(), description: String::new(), steps };
-    client.save_workflow(&SaveWorkflowParams { workflow, replaces: None }).await.unwrap();
+/// Saves a playbook called `goal`, offering `math.calculate`, with `plays`.
+async fn saved(client: &mut Client, plays: Vec<PlaySpec>) {
+    client.save_playbook(&playbook_of("goal", &["math.calculate"], plays)).await.unwrap();
+}
+
+/// A run of `goal` on "six sevens" that lets each model step take `max_turns`.
+fn goal_run(max_turns: Option<u32>) -> RunPlaybookParams {
+    RunPlaybookParams { max_turns, ..run_of("goal", "six sevens") }
 }
 
 /// Starts a run of `goal` that lets each model step take `max_turns`, and returns its number.
 async fn started(client: &mut Client, max_turns: Option<u32>) -> u64 {
-    let workflow = "goal".to_owned();
-    let params = RunWorkflowParams { workflow, input: "six sevens".into(), max_turns };
-    client.start_run(&params).await.unwrap().id
+    client.run_playbook(&goal_run(max_turns)).await.unwrap().id
 }
 
 /// A daemon whose fake replies with `reply`, `math.calculate` at `grade`, and a run of a
@@ -138,7 +128,7 @@ fn decided_standing(call: &str) -> DecideCallParams {
 }
 
 #[tokio::test]
-async fn workflow_run_with_a_turn_limit_ends_the_step_on_the_models_goal_report() {
+async fn playbook_run_with_a_turn_limit_ends_the_step_on_the_models_goal_report() {
     let reply = Reply::calls_then_answers(vec![goal_met("It is 42.")], "unused");
     let (_daemon, _client, fake, run) = rested(reply, Grade::G0, Some(3)).await;
     assert_eq!(run.summary.status, RunStatus::Succeeded);
@@ -155,7 +145,7 @@ async fn workflow_run_with_a_turn_limit_ends_the_step_on_the_models_goal_report(
 }
 
 #[tokio::test]
-async fn workflow_run_with_a_turn_limit_runs_the_calls_beside_the_goal_report() {
+async fn playbook_run_with_a_turn_limit_runs_the_calls_beside_the_goal_report() {
     let reply = Reply::calls_then_answers(vec![math(), goal_met("Worked it out.")], "unused");
     let (_daemon, _client, fake, run) = rested(reply, Grade::G0, Some(3)).await;
     assert_eq!(run.summary.status, RunStatus::Succeeded);
@@ -167,7 +157,7 @@ async fn workflow_run_with_a_turn_limit_runs_the_calls_beside_the_goal_report() 
 }
 
 #[tokio::test]
-async fn workflow_run_whose_model_never_reports_the_goal_fails_the_step_after_its_turns() {
+async fn playbook_run_whose_model_never_reports_the_goal_fails_the_step_after_its_turns() {
     let reply = Reply::Text(vec!["Still working.".into()]);
     let (_daemon, _client, fake, run) = rested(reply, Grade::G0, Some(3)).await;
     assert_eq!(run.summary.status, RunStatus::Failed);
@@ -180,7 +170,7 @@ async fn workflow_run_whose_model_never_reports_the_goal_fails_the_step_after_it
 }
 
 #[tokio::test]
-async fn workflow_run_without_a_turn_limit_asks_once_and_offers_no_goal_tool() {
+async fn playbook_run_without_a_turn_limit_asks_once_and_offers_no_goal_tool() {
     let reply = Reply::Text(vec!["Done.".into()]);
     let (_daemon, _client, fake, run) = rested(reply, Grade::G0, None).await;
     assert_eq!((run.summary.status, run.steps[0].output.as_str()), (RunStatus::Succeeded, "Done."));
@@ -190,13 +180,11 @@ async fn workflow_run_without_a_turn_limit_asks_once_and_offers_no_goal_tool() {
 }
 
 #[tokio::test]
-async fn workflow_run_with_a_turn_limit_out_of_range_points_at_max_turns_and_starts_nothing() {
+async fn playbook_run_with_a_turn_limit_out_of_range_points_at_max_turns_and_starts_nothing() {
     let (_daemon, mut client, _fake) = connected_daemon(&["m1"], Reply::six_sevens()).await;
     saved(&mut client, vec![model_step()]).await;
     for turns in [0, MAX_TURNS + 1] {
-        let workflow = "goal".to_owned();
-        let params = RunWorkflowParams { workflow, input: "x".into(), max_turns: Some(turns) };
-        let refused = refusal(client.start_run(&params).await);
+        let refused = refusal(client.run_playbook(&goal_run(Some(turns))).await);
         assert_eq!(refused, at(ErrorCode::INVALID_PARAMS, "/max_turns"), "{turns} turns");
     }
     assert_eq!(client.runs(None).await.unwrap().runs, []);
@@ -404,7 +392,8 @@ async fn run_cancel_while_a_tool_runs_stops_the_tool_and_the_run() {
     client.add_integration(&add, |_| {}, pending()).await.unwrap();
     client.grade_tool("web.region", Grade::G1).await.unwrap();
     server.hold_tool_calls();
-    saved(&mut client, vec![model_step()]).await;
+    let goal = playbook_of("goal", &["web.region"], vec![model_step()]);
+    client.save_playbook(&goal).await.unwrap();
     let id = started(&mut client, None).await;
     server.call_held().await;
     assert_eq!(client.cancel_run(id).await.unwrap().status, RunStatus::Cancelled);

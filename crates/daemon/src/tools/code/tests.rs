@@ -85,7 +85,7 @@ async fn code_run_without_the_runtime_says_it_is_not_installed() {
         unpack_into: dir.path().join("runtimes"),
     };
     let workspaces = Workspaces::new(dir.path().join("workspaces"), runtime);
-    let folder = workspaces.general();
+    let folder = workspaces.folder(1);
     let why = code_run(&workspaces, &folder, &json!({ "code": "print(1)" })).await.unwrap_err();
     assert!(why.contains("isn't installed"), "{why}");
 }

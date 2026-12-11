@@ -4,10 +4,10 @@ use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::ApplyParams;
 use synevyr_testkit::FakeCarpathian;
 
-use super::{checked, require};
+use super::{checked, failed, require};
 use crate::account::tests::{application, signed_in_at};
 use crate::account::{Account, REFRESH};
-use crate::carpathian::{Carpathian, Issuer};
+use crate::carpathian::{Carpathian, CarpathianError, Issuer};
 use crate::fixtures::NOWHERE;
 use crate::providers::http_client;
 use crate::secrets::{MemoryStore, Secret, SecretStore};
@@ -97,6 +97,13 @@ async fn require_signed_in_with_carpathian_unreachable_refuses_as_stale() {
     let error = require(&unreachable_with(secrets), "Defense").await.unwrap_err();
     assert_eq!(error.code, ErrorCode::CARPATHIAN_UNREACHABLE);
     assert_eq!(error.message, super::UNREACHABLE);
+}
+
+#[test]
+fn failed_with_carpathian_answering_a_server_error_says_it_isnt_answering_now() {
+    let error = failed(&CarpathianError::Down(503));
+    assert_eq!(error.code, ErrorCode::CARPATHIAN_UNREACHABLE);
+    assert_eq!(error.message, "Carpathian isn't answering right now. Try again later.");
 }
 
 #[tokio::test]

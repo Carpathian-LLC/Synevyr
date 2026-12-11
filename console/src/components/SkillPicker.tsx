@@ -1,13 +1,15 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 
 import * as api from "../api";
 import { keepFocus, moved } from "../focus";
 import { Button } from "./Button";
 import { ChoiceGroup, withSaved } from "./ChoiceGroup";
-import { SwitchField } from "./Field";
+import { SwitchField, TextField } from "./Field";
 import { Pill } from "./Pill";
 
 const GONE = "Synevyr has no skill by this name now. Turn it off to take it off this playbook.";
+
+const SHOWN_UNCHOSEN = 5;
 
 export interface SkillPickerProps {
   skills: api.Skill[];
@@ -18,14 +20,25 @@ export interface SkillPickerProps {
 }
 
 export function SkillPicker(props: SkillPickerProps) {
-  const order = () => [
-    ...props.chosen,
-    ...withSaved(
+  const [search, setSearch] = createSignal("");
+  const [open, setOpen] = createSignal(false);
+  const listed = (name: string) => props.skills.find((skill) => skill.name === name);
+  const unchosen = () =>
+    withSaved(
       props.skills.map((skill) => skill.name),
       props.saved,
-    ).filter((name) => !props.chosen.includes(name)),
-  ];
-  const listed = (name: string) => props.skills.find((skill) => skill.name === name);
+    ).filter((name) => !props.chosen.includes(name));
+  const matches = (name: string) => {
+    const words = search().trim().toLowerCase();
+    const skill = listed(name);
+    const text = [name, skill?.description ?? "", skill?.category ?? ""].join(" ").toLowerCase();
+    return words === "" || text.includes(words);
+  };
+  const folds = () => search().trim() === "" && unchosen().length > SHOWN_UNCHOSEN;
+  const order = () => {
+    const rest = unchosen().filter(matches);
+    return [...props.chosen.filter(matches), ...(folds() && !open() ? [] : rest)];
+  };
   const change = (chosen: string[]) => {
     const refocus = keepFocus();
     props.onChange(chosen);
@@ -36,9 +49,13 @@ export function SkillPicker(props: SkillPickerProps) {
 
   return (
     <Show
-      when={order().length > 0}
+      when={props.chosen.length + unchosen().length > 0}
       fallback={<p class="field-hint">No skills yet. Write one on the Skills page.</p>}
     >
+      <TextField label="Search skills" value={search()} onInput={setSearch} />
+      <Show when={order().length === 0 && search().trim() !== ""}>
+        <p class="field-hint">No skills match {search().trim()}.</p>
+      </Show>
       <For each={order()}>
         {(name) => {
           const at = () => props.chosen.indexOf(name);
@@ -80,6 +97,16 @@ export function SkillPicker(props: SkillPickerProps) {
           );
         }}
       </For>
+      <Show when={folds()}>
+        <div class="row">
+          <Button
+            kind="quiet"
+            icon={open() ? "up" : "down"}
+            label={open() ? "Show Fewer Skills" : `Show ${unchosen().length} More Skills`}
+            onClick={() => setOpen(!open())}
+          />
+        </div>
+      </Show>
     </Show>
   );
 }

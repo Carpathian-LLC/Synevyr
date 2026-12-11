@@ -6,12 +6,14 @@ use synevyr_client::ClientError;
 use synevyr_daemon::MemoryStore;
 use synevyr_protocol::message::to_value;
 use synevyr_protocol::methods::{
-    AddIntegrationParams, AddProviderParams, ChatMessage, CompleteParams, Role, RunStatus,
-    RunWorkflowParams, SaveWorkflowParams, ServerSpec, StepKind, StepSpec, Wire, WorkflowSpec,
+    AddIntegrationParams, AddProviderParams, ChatMessage, CompleteParams, CreateWorkspaceParams,
+    Role, RunPlaybookParams, RunStatus, SavePlaybookParams, ServerSpec, Wire,
 };
 use synevyr_protocol::python::{ARCHIVE, BUNDLED_IN, FETCHED_IN};
 use synevyr_protocol::{ErrorCode, Home};
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon, fetched_python};
+use synevyr_testkit::{
+    FakeProvider, Reply, TestDaemon, WORKSPACE, fetched_python, model_play, playbook_of, run_of,
+};
 use tauri::utils::config::Config;
 
 use super::Backend;
@@ -26,6 +28,13 @@ fn ollama(fake: &FakeProvider) -> AddProviderParams {
         base_url: Some(fake.base_url()),
         api_key: None,
     }
+}
+
+/// Adds `fake` as Ollama and makes the workspace [`WORKSPACE`] that [`hello`] asks in.
+async fn ready(backend: &Backend, fake: &FakeProvider) {
+    backend.add_provider(&ollama(fake)).await.unwrap();
+    let params = CreateWorkspaceParams { name: "Project".into(), description: String::new() };
+    assert_eq!(backend.create_workspace(&params).await.unwrap().id, WORKSPACE);
 }
 
 /// A backend for `home`, which starts its own daemon when none serves `home`.
@@ -50,23 +59,14 @@ fn unconnected() -> Backend {
     }
 }
 
-/// A save of a new workflow called `draft`, with one model step.
-fn one_step() -> SaveWorkflowParams {
-    let step = StepSpec {
-        name: "Draft".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: String::new(),
-        playbook: None,
-    };
-    let workflow =
-        WorkflowSpec { name: "draft".into(), description: String::new(), steps: vec![step] };
-    SaveWorkflowParams { workflow, replaces: None }
+/// A save of a new playbook called `draft`, with one model Play.
+fn one_play() -> SavePlaybookParams {
+    playbook_of("draft", &[], vec![model_play("Draft", "Draft it.")])
 }
 
-/// A run of [`one_step`]'s workflow on `x`, each step answering once.
-fn draft_run() -> RunWorkflowParams {
-    RunWorkflowParams { workflow: "draft".into(), input: "x".into(), max_turns: None }
+/// A run of [`one_play`]'s playbook on `x`, each Play answering once.
+fn draft_run() -> RunPlaybookParams {
+    run_of("draft", "x")
 }
 
 #[tokio::test]
@@ -75,9 +75,9 @@ async fn watch_run_passes_every_change_and_returns_the_finished_run() {
     let fake =
         FakeProvider::start(Wire::OpenAi, &["m"], Reply::Text(vec!["ok".into()])).await.unwrap();
     let backend = attached(&daemon).await;
-    backend.add_provider(&ollama(&fake)).await.unwrap();
-    backend.save_workflow(&one_step()).await.unwrap();
-    let run = backend.start_run(&draft_run()).await.unwrap();
+    ready(&backend, &fake).await;
+    backend.save_playbook(&one_play()).await.unwrap();
+    let run = backend.start_playbook_run(&draft_run()).await.unwrap();
     let mut changes = 0;
     let last = backend.watch_run("w1".into(), run.id, |_| changes += 1).await.unwrap();
     assert_eq!(last.summary.status, RunStatus::Succeeded);
@@ -91,9 +91,9 @@ async fn cancel_stops_a_watch_and_leaves_the_run_going() {
     let fake =
         FakeProvider::start(Wire::OpenAi, &["m"], Reply::Hold(vec!["half".into()])).await.unwrap();
     let backend = Arc::new(attached(&daemon).await);
-    backend.add_provider(&ollama(&fake)).await.unwrap();
-    backend.save_workflow(&one_step()).await.unwrap();
-    let run = backend.start_run(&draft_run()).await.unwrap();
+    ready(&backend, &fake).await;
+    backend.save_playbook(&one_play()).await.unwrap();
+    let run = backend.start_playbook_run(&draft_run()).await.unwrap();
     let (first, arrived) = tokio::sync::oneshot::channel::<()>();
     let watching = Arc::clone(&backend);
     let watch = tokio::spawn(async move {
@@ -119,6 +119,7 @@ fn hello() -> CompleteParams {
         messages: vec![ChatMessage { role: Role::User, content: "hi".into(), echo: None }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -161,7 +162,7 @@ async fn ask_streams_each_piece_and_returns_the_answer() {
     let reply = Reply::Text(vec!["Hel".into(), "lo".into()]);
     let fake = FakeProvider::start(Wire::OpenAi, &["llama3.2"], reply).await.unwrap();
     let backend = attached(&daemon).await;
-    backend.add_provider(&ollama(&fake)).await.unwrap();
+    ready(&backend, &fake).await;
     let mut pieces = Vec::new();
     let on_piece = |p: &str| pieces.push(p.to_owned());
     let answer = backend.ask("r1".into(), &hello(), on_piece, |_| {}).await.unwrap();
@@ -175,7 +176,7 @@ async fn cancel_stops_an_answer_in_progress_and_the_provider_call() {
     let reply = Reply::Hold(vec!["partial".into()]);
     let fake = FakeProvider::start(Wire::OpenAi, &["llama3.2"], reply).await.unwrap();
     let backend = Arc::new(attached(&daemon).await);
-    backend.add_provider(&ollama(&fake)).await.unwrap();
+    ready(&backend, &fake).await;
     let (first, arrived) = tokio::sync::oneshot::channel::<()>();
     let asking = Arc::clone(&backend);
     let call = tokio::spawn(async move {
@@ -209,7 +210,7 @@ async fn cancel_while_the_app_starts_a_daemon_stops_the_answer() {
     let reply = Reply::Hold(vec!["partial".into()]);
     let fake = FakeProvider::start(Wire::OpenAi, &["llama3.2"], reply).await.unwrap();
     let backend = backend_for(home).await;
-    backend.add_provider(&ollama(&fake)).await.unwrap();
+    ready(&backend, &fake).await;
     backend.shut_down().await;
     let starting = backend.reviving.lock().await;
     let question = hello();
@@ -299,10 +300,10 @@ async fn failed_command_carries_the_protocol_code_and_message() {
 async fn failed_save_sends_the_window_the_field_the_daemon_pointed_at() {
     let daemon = TestDaemon::start().await.unwrap();
     let backend = attached(&daemon).await;
-    let mut unnamed = one_step();
-    unnamed.workflow.name = " ".into();
-    let error = backend.save_workflow(&unnamed).await.unwrap_err();
-    let sent = to_value("workflow.save", &error).unwrap();
+    let mut unnamed = one_play();
+    unnamed.playbook.name = " ".into();
+    let error = backend.save_playbook(&unnamed).await.unwrap_err();
+    let sent = to_value("playbook.save", &error).unwrap();
     assert_eq!(sent.get("field").and_then(|field| field.as_str()), Some("/name"), "{sent}");
 }
 

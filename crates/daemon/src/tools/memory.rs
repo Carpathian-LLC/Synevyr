@@ -1,6 +1,6 @@
 //! `memory.search` and `memory.suggest`: how a model reads the memories a person kept for its
-//! playbook, and suggests new ones. A suggestion is stored as the model wrote it, only ever
-//! read back as text, and reaches no model until a person keeps it.
+//! workspace and for the whole platform, and suggests new ones. A suggestion is stored as the
+//! model wrote it, only ever read back as text, and reaches no model until a person keeps it.
 
 #[cfg(test)]
 mod tests;
@@ -10,13 +10,13 @@ use std::cmp::Reverse;
 use serde::Deserialize;
 use serde_json::json;
 use synevyr_protocol::hidden::{Hidden, hidden};
-use synevyr_protocol::methods::{MAX_MEMORY_CHARS, MemoryInfo, MemoryState};
+use synevyr_protocol::methods::{ListMemoriesParams, MAX_MEMORY_CHARS, MemoryInfo, MemoryState};
 
 use super::builtin::{Builtin, arguments_of};
 use crate::state::{Store, Suggestion};
 
-/// The most suggestions a playbook can have waiting for a person, so a model can't bury the
-/// ones worth keeping.
+/// The most suggestions a workspace, or the platform, can have waiting for a person, so a
+/// model can't bury the ones worth keeping.
 pub(super) const MAX_SUGGESTIONS: usize = 50;
 
 /// The most memories one search returns.
@@ -37,32 +37,36 @@ struct Draft {
     text: String,
 }
 
-/// `memory.search`, over the memories a person kept for the answer's `playbook`.
+/// `memory.search`, over the platform memories a person kept and the project memories they
+/// kept for the answer's `workspace`.
 pub(super) async fn search(
     store: &Store,
-    playbook: Option<&str>,
+    workspace: Option<u64>,
     arguments: &serde_json::Value,
 ) -> Result<String, String> {
-    let playbook = playbook_of(Builtin::MemorySearch, playbook)?;
     let Query { query } = arguments_of(Builtin::MemorySearch, arguments)?;
     if query.trim().is_empty() {
         return Err("Give the words to search for.".to_owned());
     }
-    let kept = store.memories(Some(playbook.to_owned()), Some(MemoryState::Kept)).await;
-    let kept = kept.map_err(|e| e.to_string())?;
+    let kept = store.memories(kept_for(workspace)).await.map_err(|e| e.to_string())?;
     let (found, more) = matching(&kept, &query);
     let memories: Vec<&str> = found.iter().map(|memory| memory.text.as_str()).collect();
     Ok(json!({ "memories": memories, "truncated": more }).to_string())
 }
 
-/// `memory.suggest`, for the answer's `playbook`. The text is saved as written, never trimmed
-/// or cut, or refused whole.
+/// The kept memories a model working in `workspace`, or in none, reads: the platform's and
+/// that workspace's.
+pub(crate) const fn kept_for(workspace: Option<u64>) -> ListMemoriesParams {
+    ListMemoriesParams { workspace, platform: true, state: Some(MemoryState::Kept) }
+}
+
+/// `memory.suggest`, as a project memory of the answer's `workspace`, or a platform memory
+/// without one. The text is saved as written, never trimmed or cut, or refused whole.
 pub(super) async fn suggest(
     store: &Store,
-    playbook: Option<&str>,
+    workspace: Option<u64>,
     arguments: &serde_json::Value,
 ) -> Result<String, String> {
-    let playbook = playbook_of(Builtin::MemorySuggest, playbook)?;
     let Draft { text } = arguments_of(Builtin::MemorySuggest, arguments)?;
     if text.trim().is_empty() {
         return Err("The memory needs text: one short fact.".to_owned());
@@ -81,14 +85,14 @@ pub(super) async fn suggest(
             hidden_kind(kind)
         ));
     }
-    match store.suggest_memory(playbook, &text, MAX_SUGGESTIONS).await {
+    match store.suggest_memory(workspace, &text, MAX_SUGGESTIONS).await {
         Ok(Suggestion::Saved(_)) => Ok(SUGGESTED.to_owned()),
         Ok(Suggestion::Full) => Err(format!(
-            "{playbook} already has {MAX_SUGGESTIONS} suggestions waiting for a person, so this \
-             one wasn't saved. Don't suggest more in this answer."
+            "{MAX_SUGGESTIONS} suggestions are already waiting for a person, so this one wasn't \
+             saved. Don't suggest more in this answer."
         )),
-        Ok(Suggestion::NoPlaybook) => {
-            Err(format!("The {playbook} playbook is gone, so nothing was suggested."))
+        Ok(Suggestion::NoWorkspace) => {
+            Err("This answer's workspace is gone, so nothing was suggested.".to_owned())
         }
         Err(e) => Err(e.to_string()),
     }
@@ -103,13 +107,6 @@ const fn hidden_kind(kind: Hidden) -> &'static str {
         }
         Hidden::Tag => "a tag character, which shows as nothing on screen",
     }
-}
-
-/// The playbook `tool` works for, or why it can't run without one.
-fn playbook_of(tool: Builtin, playbook: Option<&str>) -> Result<&str, String> {
-    playbook.ok_or_else(|| {
-        format!("{} works only in an answer given with a playbook.", tool.model_name())
-    })
 }
 
 /// The memories in `kept`, newest first, that hold any word of `query`, ignoring case: the

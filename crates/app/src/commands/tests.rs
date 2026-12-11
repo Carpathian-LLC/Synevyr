@@ -9,9 +9,9 @@ use synevyr_daemon::tools::MAX_PREAUTHORIZED_CALLS;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     CallGrant, CallStatus, CompleteResult, Grade, MAX_MEMORY_CHARS, MemoryInfo, MemoryState,
-    PlaybookInfo, SkillInfo, StepSpec, ToolCallInfo, ToolInfo, Wire, WorkflowInfo,
+    PlaybookInfo, SkillInfo, ToolCallInfo, ToolInfo, Wire,
 };
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, fetched_python};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon, WORKSPACE, call, fetched_python};
 use tauri::async_runtime::block_on;
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
 use tauri::test::{
@@ -141,52 +141,12 @@ pub(super) fn invoke(
     get_ipc_response(window, request).map(|answer| answer.deserialize().unwrap())
 }
 
-/// The workflow the console's editor sends, with one model step named `step`.
-pub(super) fn workflow(name: &str, step: &str) -> Value {
-    json!({
-        "name": name,
-        "description": "",
-        "steps": [{ "name": step, "kind": "model", "model": null, "instruction": "" }],
-    })
-}
-
 /// `spec` as the console's editor sends it: `replaces` names the saved one it edits, if any.
 fn replacing(mut spec: Value, replaces: Option<&str>) -> Value {
     if let (Some(fields), Some(old)) = (spec.as_object_mut(), replaces) {
         fields.insert("replaces".to_owned(), json!(old));
     }
     spec
-}
-
-/// The console's save of `spec`: `replaces` names the saved workflow it edits, if any.
-pub(super) fn save(window: &WebviewWindow<MockRuntime>, spec: Value, replaces: Option<&str>) {
-    invoke(window, "save_workflow", json!({ "spec": replacing(spec, replaces) })).unwrap();
-}
-
-/// Each saved workflow's name and the names of its steps.
-fn saved(window: &WebviewWindow<MockRuntime>) -> Vec<(String, Vec<String>)> {
-    let answer = invoke(window, "workflows", json!({})).unwrap();
-    let workflows: Vec<WorkflowInfo> = serde_json::from_value(answer).unwrap();
-    let steps = |steps: Vec<StepSpec>| steps.into_iter().map(|step| step.name).collect();
-    workflows.into_iter().map(|info| (info.name, steps(info.steps))).collect()
-}
-
-#[test]
-fn save_workflow_with_replaces_its_own_name_edits_the_saved_workflow() {
-    let daemon = block_on(TestDaemon::start()).unwrap();
-    let window = console(&daemon);
-    save(&window, workflow("draft", "Draft"), None);
-    save(&window, workflow("draft", "Review"), Some("draft"));
-    assert_eq!(saved(&window), [("draft".to_owned(), vec!["Review".to_owned()])]);
-}
-
-#[test]
-fn save_workflow_with_replaces_another_name_renames_the_saved_workflow() {
-    let daemon = block_on(TestDaemon::start()).unwrap();
-    let window = console(&daemon);
-    save(&window, workflow("draft", "Draft"), None);
-    save(&window, workflow("review", "Draft"), Some("draft"));
-    assert_eq!(saved(&window), [("review".to_owned(), vec!["Draft".to_owned()])]);
 }
 
 #[test]
@@ -284,10 +244,17 @@ pub(super) fn console_with_a_waiting_call(
     (window, received)
 }
 
-/// Connects `fake` from the window, as Ollama.
+/// Connects `fake` from the window, as Ollama, and makes the workspace chats run in.
 fn connect(window: &WebviewWindow<MockRuntime>, fake: &FakeProvider) {
     let provider = json!({ "catalog": "ollama", "baseUrl": fake.base_url() });
     invoke(window, "add_provider", provider).unwrap();
+    make_workspace(window);
+}
+
+/// Makes the workspace [`WORKSPACE`] from the window.
+pub(super) fn make_workspace(window: &WebviewWindow<MockRuntime>) {
+    let made = invoke(window, "create_workspace", json!({ "name": "Project", "description": "" }));
+    assert_eq!(made.unwrap()["id"], WORKSPACE);
 }
 
 /// A provider whose model reads the clock `times` times in one reply, then answers.
@@ -311,8 +278,10 @@ fn ask_in_background(window: &WebviewWindow<MockRuntime>) -> JoinHandle<Result<V
     })
 }
 
-/// Asks `question` the way Chat does, and waits for the answer.
+/// Asks `question` in the workspace the way Chat does, and waits for the answer.
 fn asked(window: &WebviewWindow<MockRuntime>, question: &Value) -> Result<Value, Value> {
+    let mut question = question.clone();
+    question["workspace"] = json!(WORKSPACE);
     let args = json!({
         "request": "r1",
         "question": question,
@@ -413,7 +382,7 @@ fn cancel_while_a_call_waits_stops_the_answer_and_the_call_never_runs() {
 
 /// A playbook as the console's editor sends it, offering `tools` and pre-authorizing
 /// `preauthorized`.
-fn analyst(name: &str, tools: &[&str], preauthorized: &[&str]) -> Value {
+pub(super) fn analyst(name: &str, tools: &[&str], preauthorized: &[&str]) -> Value {
     json!({
         "name": name,
         "description": "Works through numbers step by step.",
@@ -425,7 +394,7 @@ fn analyst(name: &str, tools: &[&str], preauthorized: &[&str]) -> Value {
 }
 
 /// The console's save of the playbook `spec`, which edits the saved one `replaces` names.
-fn save_playbook(
+pub(super) fn save_playbook(
     window: &WebviewWindow<MockRuntime>,
     spec: Value,
     replaces: Option<&str>,
@@ -455,7 +424,7 @@ fn playbooks_lists_the_starters_with_their_tools() {
     let listed = playbooks(&window);
     let names: Vec<&str> = listed.iter().map(|info| info.playbook.name.as_str()).collect();
     assert!(names.is_sorted(), "{names:?}");
-    assert!(["Blue team", "Researcher", "Writer"].iter().all(|name| names.contains(name)));
+    assert!(["Fact checker", "Researcher", "Writer"].iter().all(|name| names.contains(name)));
     let researcher = listed.iter().find(|info| info.playbook.name == "Researcher").unwrap();
     assert_eq!(researcher.playbook.preauthorized, ["web.fetch"]);
 }
@@ -574,59 +543,20 @@ fn remove_playbook_no_one_saved_fails_on_the_name_field() {
     assert_eq!(failure(error), (ErrorCode::PLAYBOOK_NOT_FOUND.0, Some("/name".to_owned())));
 }
 
-/// A workflow called `name` whose one model step takes on the playbook `playbook`.
-fn briefed(name: &str, playbook: &str) -> Value {
-    let step = json!({
-        "name": "Draft",
-        "kind": "model",
-        "model": null,
-        "instruction": "",
-        "playbook": playbook,
-    });
-    json!({ "name": name, "description": "", "steps": [step] })
-}
-
 #[test]
-fn remove_playbook_a_workflow_uses_fails_on_the_name_field_naming_the_workflow() {
+fn save_playbook_with_a_play_switched_to_run_automatically_lists_it_that_way() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    save(&window, briefed("Weekly brief", "Writer"), None);
-    let error = invoke(&window, "remove_playbook", json!({ "name": "Writer" })).unwrap_err();
-    assert!(error["message"].as_str().unwrap().contains("Weekly brief"), "{error}");
-    assert_eq!(failure(Err(error)), (ErrorCode::PLAYBOOK_IN_USE.0, Some("/name".to_owned())));
-}
-
-#[test]
-fn save_workflow_keeps_the_playbook_a_step_names() {
-    let daemon = block_on(TestDaemon::start()).unwrap();
-    let window = console(&daemon);
-    save(&window, briefed("Weekly brief", "Writer"), None);
-    let answer = invoke(&window, "workflows", json!({})).unwrap();
-    let workflows: Vec<WorkflowInfo> = serde_json::from_value(answer).unwrap();
-    let step = workflows.into_iter().flat_map(|info| info.steps).next().unwrap();
-    assert_eq!(step.playbook.as_deref(), Some("Writer"));
-}
-
-#[test]
-fn save_workflow_with_a_step_playbook_no_one_saved_fails_on_that_steps_playbook_field() {
-    let daemon = block_on(TestDaemon::start()).unwrap();
-    let window = console(&daemon);
-    let spec = briefed("Weekly brief", "Poet");
-    let error = invoke(&window, "save_workflow", json!({ "spec": spec }));
-    assert_eq!(
-        failure(error),
-        (ErrorCode::PLAYBOOK_NOT_FOUND.0, Some("/steps/0/playbook".to_owned()))
-    );
-}
-
-#[test]
-fn save_workflow_with_a_playbook_on_an_approval_step_fails_on_that_steps_playbook_field() {
-    let daemon = block_on(TestDaemon::start()).unwrap();
-    let window = console(&daemon);
-    let mut spec = briefed("Weekly brief", "Writer");
-    spec["steps"][0]["kind"] = json!("approval");
-    let error = invoke(&window, "save_workflow", json!({ "spec": spec }));
-    assert_eq!(failure(error), (ErrorCode::INVALID_PARAMS.0, Some("/steps/0/playbook".to_owned())));
+    let mut spec = analyst("Weekly brief", &[], &[]);
+    spec["plays"] = json!([
+        { "name": "Draft", "kind": "model", "instructions": "Draft it.", "automatic": true },
+        { "name": "Wait for my OK", "kind": "approval" },
+    ]);
+    save_playbook(&window, spec, None).unwrap();
+    let listed = playbooks(&window);
+    let brief = listed.iter().find(|info| info.playbook.name == "Weekly brief").unwrap();
+    let automatic: Vec<bool> = brief.playbook.plays.iter().map(|play| play.automatic).collect();
+    assert_eq!(automatic, [true, false]);
 }
 
 /// A console connected to a model that streams `reply`.
@@ -701,7 +631,7 @@ fn skills_lists_the_starters_by_name() {
     let window = console(&daemon);
     let names = skill_names(&window);
     assert!(names.is_sorted(), "{names:?}");
-    let first = ["Phishing triage", "Plain language", "Source checking"];
+    let first = ["Claim breakdown", "Plain language", "Source checking"];
     assert!(first.iter().all(|name| names.contains(&(*name).to_owned())), "{names:?}");
 }
 
@@ -722,7 +652,8 @@ fn save_skill_with_replaces_another_name_renames_it_in_the_playbooks_that_includ
     let spec = skill("Plain words", "Short sentences and common words.");
     save_skill(&window, spec, Some("Plain language")).unwrap();
     assert!(!skill_names(&window).contains(&"Plain language".to_owned()));
-    assert_eq!(skills_of(&window, "Writer"), ["Plain words"]);
+    let writer = ["Plain words", "Tone change", "Cutting to length", "Headlines and titles"];
+    assert_eq!(skills_of(&window, "Writer"), writer);
 }
 
 #[test]
@@ -786,18 +717,19 @@ fn memories(window: &WebviewWindow<MockRuntime>, filter: Value) -> Vec<MemoryInf
     serde_json::from_value(invoke(window, "memories", filter).unwrap()).unwrap()
 }
 
-/// The console's write of `text` as a memory of `playbook`.
+/// The console's write of `text` as a project memory of `workspace`, or a platform memory when
+/// it's `None`.
 fn write_memory(
     window: &WebviewWindow<MockRuntime>,
-    playbook: &str,
+    workspace: Option<u64>,
     text: &str,
 ) -> Result<Value, Value> {
-    invoke(window, "write_memory", json!({ "playbook": playbook, "text": text }))
+    invoke(window, "write_memory", json!({ "workspace": workspace, "text": text }))
 }
 
 /// The memory a [`write_memory`] that succeeds saves.
-fn written(window: &WebviewWindow<MockRuntime>, playbook: &str, text: &str) -> MemoryInfo {
-    serde_json::from_value(write_memory(window, playbook, text).unwrap()).unwrap()
+fn written(window: &WebviewWindow<MockRuntime>, workspace: Option<u64>, text: &str) -> MemoryInfo {
+    serde_json::from_value(write_memory(window, workspace, text).unwrap()).unwrap()
 }
 
 /// The text of each memory listed for `filter`, newest first.
@@ -806,28 +738,42 @@ fn texts(window: &WebviewWindow<MockRuntime>, filter: Value) -> Vec<String> {
 }
 
 #[test]
-fn write_memory_keeps_it_for_that_playbook_alone() {
+fn write_memory_for_a_workspace_keeps_it_for_that_workspace_alone() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let memory = written(&window, "Writer", "The reader is the finance team.");
-    assert_eq!(memory.state, MemoryState::Kept);
-    assert_eq!(memories(&window, json!({ "playbook": "Writer" })), [memory]);
-    assert_eq!(memories(&window, json!({ "playbook": "Researcher" })), Vec::<MemoryInfo>::new());
+    make_workspace(&window);
+    let memory = written(&window, Some(WORKSPACE), "The reader is the finance team.");
+    assert_eq!((memory.workspace, memory.state), (Some(WORKSPACE), MemoryState::Kept));
+    assert_eq!(memories(&window, json!({ "workspace": WORKSPACE })), [memory]);
+    assert_eq!(memories(&window, json!({ "platform": true })), Vec::<MemoryInfo>::new());
 }
 
 #[test]
-fn write_memory_for_a_playbook_no_one_saved_fails_on_the_playbook_field() {
+fn write_memory_without_a_workspace_keeps_a_platform_memory() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let error = write_memory(&window, "Poet", "Rhymes in couplets.");
-    assert_eq!(failure(error), (ErrorCode::PLAYBOOK_NOT_FOUND.0, Some("/playbook".to_owned())));
+    make_workspace(&window);
+    let memory = written(&window, None, "The reader is the finance team.");
+    assert_eq!(memory.workspace, None);
+    assert_eq!(memories(&window, json!({ "platform": true })), std::slice::from_ref(&memory));
+    let both = json!({ "workspace": WORKSPACE, "platform": true });
+    assert_eq!(memories(&window, both), [memory]);
+}
+
+#[test]
+fn write_memory_for_a_workspace_no_one_made_fails_on_the_workspace_field() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let window = console(&daemon);
+    let error = write_memory(&window, Some(9), "Rhymes in couplets.");
+    let expected = (ErrorCode::WORKSPACE_NOT_FOUND.0, Some("/workspace".to_owned()));
+    assert_eq!(failure(error), expected);
 }
 
 #[test]
 fn write_memory_longer_than_the_limit_fails_on_the_text_field() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let error = write_memory(&window, "Writer", &"a".repeat(MAX_MEMORY_CHARS + 1));
+    let error = write_memory(&window, None, &"a".repeat(MAX_MEMORY_CHARS + 1));
     assert_eq!(failure(error), (ErrorCode::INVALID_PARAMS.0, Some("/text".to_owned())));
 }
 
@@ -835,7 +781,7 @@ fn write_memory_longer_than_the_limit_fails_on_the_text_field() {
 fn keep_memory_with_text_edits_the_kept_memory() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let memory = written(&window, "Writer", "The reader is the finance team.");
+    let memory = written(&window, None, "The reader is the finance team.");
     let edit = json!({ "id": memory.id, "text": "The reader is the board." });
     invoke(&window, "keep_memory", edit).unwrap();
     assert_eq!(texts(&window, json!({})), ["The reader is the board."]);
@@ -850,10 +796,30 @@ fn keep_memory_no_one_saved_fails_on_the_id_field() {
 }
 
 #[test]
+fn promote_memory_makes_a_project_memory_a_platform_memory() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let window = console(&daemon);
+    make_workspace(&window);
+    let memory = written(&window, Some(WORKSPACE), "The reader is the finance team.");
+    let promoted = invoke(&window, "promote_memory", json!({ "id": memory.id })).unwrap();
+    let promoted: MemoryInfo = serde_json::from_value(promoted).unwrap();
+    assert_eq!((promoted.id, promoted.workspace), (memory.id, None));
+    assert_eq!(texts(&window, json!({ "platform": true })), ["The reader is the finance team."]);
+}
+
+#[test]
+fn promote_memory_no_one_saved_fails_on_the_id_field() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let window = console(&daemon);
+    let error = invoke(&window, "promote_memory", json!({ "id": 99 }));
+    assert_eq!(failure(error), (ErrorCode::MEMORY_NOT_FOUND.0, Some("/id".to_owned())));
+}
+
+#[test]
 fn remove_memory_takes_it_off_the_list() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let memory = written(&window, "Writer", "The reader is the finance team.");
+    let memory = written(&window, None, "The reader is the finance team.");
     invoke(&window, "remove_memory", json!({ "id": memory.id })).unwrap();
     assert_eq!(memories(&window, json!({})), Vec::<MemoryInfo>::new());
 }
@@ -874,7 +840,7 @@ fn ask_whose_model_suggests_a_memory_leaves_it_waiting_until_keep_memory_keeps_i
     let waiting = memories(&window, json!({ "state": "suggested" }));
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     let suggestion = waiting.first().unwrap();
-    assert_eq!(suggestion.playbook, "Analyst");
+    assert_eq!(suggestion.workspace, Some(WORKSPACE));
     invoke(&window, "keep_memory", json!({ "id": suggestion.id })).unwrap();
     assert_eq!(memories(&window, json!({ "state": "suggested" })), Vec::<MemoryInfo>::new());
     assert_eq!(texts(&window, json!({ "state": "kept" })), ["The reader is the finance team."]);

@@ -45,8 +45,8 @@ pub struct Registry {
 }
 
 /// Where a call runs: the store, the person's account, whose levels gate some tools, the
-/// playbook the answer is given in, or none, and where the answer is given, which a skill the
-/// model makes records.
+/// playbook the answer is given in, or none, the workspace whose folder the file and code
+/// tools reach, and where the answer is given, which a skill the model makes records.
 pub struct Calling<'a> {
     /// The state store.
     pub store: &'a Store,
@@ -54,6 +54,8 @@ pub struct Calling<'a> {
     pub account: &'a Account,
     /// The playbook the answer is given in, or `None` without one.
     pub playbook: Option<&'a str>,
+    /// The workspace the chat or run works in, or `None` for a run started without one.
+    pub workspace: Option<u64>,
     /// The run or chat the answer is given in.
     pub made_in: MadeIn,
 }
@@ -154,34 +156,35 @@ impl Registry {
         if let Some(category) = tool.category() {
             account_admin::require(at.account, category).await.map_err(|e| e.message)?;
         }
-        let (store, playbook) = (at.store, at.playbook);
-        let folder = || workspace_of(&self.workspaces, store, playbook);
         match tool {
-            Tool::Builtin(Builtin::Skill(skill)) => skill::run(skill, at, arguments).await,
-            Tool::Builtin(Builtin::Text(text)) => text.run(arguments),
-            Tool::Builtin(Builtin::CodeRun) => {
-                code_run(&self.workspaces, &folder().await?, arguments).await
-            }
-            Tool::Builtin(Builtin::WorkspaceList) => {
-                workspace::list(&folder().await?, arguments).await
-            }
-            Tool::Builtin(Builtin::WorkspaceRead) => {
-                workspace::read(&folder().await?, arguments).await
-            }
-            Tool::Builtin(Builtin::WorkspaceWrite) => {
-                workspace::write(&folder().await?, arguments).await
-            }
-            Tool::Builtin(Builtin::MathCalculate) => math_calculate(arguments),
-            Tool::Builtin(Builtin::MemorySearch) => {
-                memory::search(store, playbook, arguments).await
-            }
-            Tool::Builtin(Builtin::MemorySuggest) => {
-                memory::suggest(store, playbook, arguments).await
-            }
-            Tool::Builtin(Builtin::RunsReadOutput) => runs_read_output(store, arguments).await,
-            Tool::Builtin(Builtin::TimeNow) => time_now(arguments),
-            Tool::Builtin(Builtin::WebFetch) => self.run_web_fetch(arguments).await,
-            Tool::Integrated(tool) => self.integrated.run(store, &tool, arguments).await,
+            Tool::Builtin(builtin) => self.run_builtin(at, builtin, arguments).await,
+            Tool::Integrated(tool) => self.integrated.run(at.store, &tool, arguments).await,
+        }
+    }
+
+    /// Runs a call of the built-in `tool`, for [`Self::run`].
+    async fn run_builtin(
+        &self,
+        at: &Calling<'_>,
+        tool: Builtin,
+        arguments: &Value,
+    ) -> Result<String, String> {
+        let store = at.store;
+        let folder = || workspace_of(&self.workspaces, store, at.workspace);
+        match tool {
+            Builtin::Skill(skill) => skill::run(skill, at, arguments).await,
+            Builtin::Clock(clock) => clock.run(arguments),
+            Builtin::Text(text) => text.run(arguments),
+            Builtin::CodeRun => code_run(&self.workspaces, &folder().await?, arguments).await,
+            Builtin::WorkspaceList => workspace::list(&folder().await?, arguments).await,
+            Builtin::WorkspaceRead => workspace::read(&folder().await?, arguments).await,
+            Builtin::WorkspaceWrite => workspace::write(&folder().await?, arguments).await,
+            Builtin::MathCalculate => math_calculate(arguments),
+            Builtin::MemorySearch => memory::search(store, at.workspace, arguments).await,
+            Builtin::MemorySuggest => memory::suggest(store, at.workspace, arguments).await,
+            Builtin::RunsReadOutput => runs_read_output(store, arguments).await,
+            Builtin::TimeNow => time_now(arguments),
+            Builtin::WebFetch => self.run_web_fetch(arguments).await,
         }
     }
 
@@ -223,13 +226,6 @@ impl Tool {
             Self::Builtin(builtin) => builtin.floor(),
             Self::Integrated(_) => integrated::FLOOR,
         }
-    }
-
-    /// Whether it works only in an answer given with a playbook, so an answer without one
-    /// isn't offered it.
-    #[must_use]
-    pub fn needs_playbook(&self) -> bool {
-        matches!(self, Self::Builtin(builtin) if builtin.needs_playbook())
     }
 
     /// The category whose level a person needs to use it, such as Security Testing, or `None`

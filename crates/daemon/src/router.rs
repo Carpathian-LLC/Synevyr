@@ -53,7 +53,7 @@ pub fn pinned(provider: &str, model: &str, providers: &[ProviderRow]) -> Result<
             ErrorCode::PROVIDER_NOT_FOUND,
             format!(
                 "The step began on {model} at {provider}, and {provider} is no longer \
-                 connected, so it can't go on. Run the workflow again to start it on a \
+                 connected, so it can't go on. Run the playbook again to start it on a \
                  connected model."
             ),
         ));

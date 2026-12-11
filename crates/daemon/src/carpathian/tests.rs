@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::tokens::CodeGrant;
 use super::{
-    Carpathian, CarpathianError, Issuer, Metadata, Redirect, Tokens, challenge, random_token,
+    Carpathian, CarpathianError, Issuer, Metadata, Redirect, SCOPE, Tokens, challenge, random_token,
 };
 use crate::providers::http_client;
 use crate::secrets::Secret;
@@ -172,18 +172,18 @@ async fn sign_in_url_asks_for_exactly_what_the_contract_names() {
         *shown.lock().unwrap() = url;
         cancel.cancel();
     };
-    client_of(&fake).sign_in(show, &cancel).await.unwrap_err();
+    client_of(&fake).sign_in(SCOPE, show, &cancel).await.unwrap_err();
     let url = Url::parse(&shown.lock().unwrap()).unwrap();
     let issuer = fake.issuer().as_str().to_owned();
     assert_eq!(url.as_str().split('?').next().unwrap(), format!("{issuer}/oauth/authorize"));
     let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
     let names: Vec<&str> = pairs.iter().map(|(name, _)| name.as_str()).collect();
     let order = ["response_type", "client_id", "redirect_uri", "scope", "state"];
-    let rest = ["code_challenge", "code_challenge_method", "resource"];
+    let rest = ["code_challenge", "code_challenge_method", "resource", "service"];
     assert_eq!(names, [order.as_slice(), rest.as_slice()].concat());
     let value = |at: usize| pairs[at].1.clone();
     assert_eq!([value(0), value(1), value(3), value(6)], ["code", "synevyr", "synevyr", "S256"]);
-    assert_eq!(value(7), format!("{issuer}/synevyr"));
+    assert_eq!((value(7), value(8)), (format!("{issuer}/synevyr"), "synevyr".to_owned()));
     assert!(value(2).starts_with("http://127.0.0.1:") && value(2).ends_with("/callback"));
     assert_eq!((value(4).len(), value(5).len()), (43, 43));
 }
@@ -197,7 +197,7 @@ async fn sign_in_cancelled_while_waiting_is_cancelled_and_closes_the_redirect() 
         *shown.lock().unwrap() = url;
         cancel.cancel();
     };
-    let error = client_of(&fake).sign_in(show, &cancel).await.unwrap_err();
+    let error = client_of(&fake).sign_in(SCOPE, show, &cancel).await.unwrap_err();
     assert!(matches!(error, CarpathianError::Cancelled), "{error}");
     let url = Url::parse(&shown.lock().unwrap()).unwrap();
     let redirect = url.query_pairs().find(|(name, _)| name == "redirect_uri").unwrap().1;
@@ -213,7 +213,7 @@ async fn sign_in_not_finished_within_the_limit_fails_and_closes_the_redirect() {
         tokio::time::pause();
         *shown.lock().unwrap() = url;
     };
-    let error = client_of(&fake).sign_in(show, &CancellationToken::new()).await.unwrap_err();
+    let error = client_of(&fake).sign_in(SCOPE, show, &CancellationToken::new()).await.unwrap_err();
     tokio::time::resume();
     assert!(error.to_string().contains("wasn't finished in time"), "{error}");
     let url = Url::parse(&shown.lock().unwrap()).unwrap();
@@ -237,11 +237,13 @@ async fn exchange_refused_keeps_carpathians_code_and_sentence() {
 }
 
 #[tokio::test]
-async fn exchange_answered_401_or_a_server_error_is_unauthorized_or_unreachable() {
+async fn exchange_answered_401_or_a_server_error_is_unauthorized_or_down() {
     let unauthorized = exchanged(json_page(401, "{}")).await.unwrap_err();
     assert!(matches!(unauthorized, CarpathianError::Unauthorized), "{unauthorized}");
     let failing = exchanged(json_page(503, "{}")).await.unwrap_err();
-    assert!(matches!(failing, CarpathianError::Unreachable(_)), "{failing}");
+    assert!(matches!(failing, CarpathianError::Down(503)), "{failing}");
+    let said = failing.to_string();
+    assert_eq!(said, "Carpathian isn't answering right now (status 503). Try again later.");
 }
 
 #[tokio::test]

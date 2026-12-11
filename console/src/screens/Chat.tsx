@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createResource, onCleanup } from "solid-js";
+import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
 
 import * as api from "../api";
 import type { ChatSession, Exchange } from "../chat";
@@ -11,7 +11,9 @@ import { Notice, Unreachable } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
 import { PlaybookField } from "../components/PlaybookField";
+import { NewWorkspace } from "../components/WorkspaceSwitcher";
 import { useNav } from "../nav";
+import { useWorkspaces } from "../workspace";
 
 export interface ChatProps {
   session: ChatSession;
@@ -31,6 +33,13 @@ export function Chat(props: ChatProps) {
   const [listed] = createResource(api.models);
   const [playbooks] = createResource(api.playbooks);
   const chat = () => props.session;
+  const workspaces = useWorkspaces();
+  const workspace = () => workspaces?.current();
+  const noWorkspace = () => {
+    const all = workspaces ? api.loaded(workspaces.listed) : undefined;
+    return all?.length === 0;
+  };
+  const [creating, setCreating] = createSignal(false);
 
   const choices = () => (api.loaded(listed)?.models ?? []).map(api.modelName);
   const chosen = () => {
@@ -82,7 +91,19 @@ export function Chat(props: ChatProps) {
                 }
               />
             </Show>
-            <Show when={found().models.length > 0}>
+            <Show when={found().models.length > 0 && noWorkspace()}>
+              <Card
+                icon="workspaces"
+                title="No workspaces yet"
+                detail="Make one for your project first. Chats keep their files in it."
+                actions={
+                  <Button kind="primary" icon="plus" onClick={() => setCreating(true)}>
+                    New Workspace
+                  </Button>
+                }
+              />
+            </Show>
+            <Show when={found().models.length > 0 && workspace()}>
               <div class="form-pair">
                 <ModelField
                   models={found().models}
@@ -150,7 +171,10 @@ export function Chat(props: ChatProps) {
                 value={chat().draft()}
                 busy={chat().busy()}
                 onInput={(text) => chat().setDraft(text)}
-                onSend={() => void chat().send(chosen(), chat().playbook())}
+                onSend={() => {
+                  const current = workspace();
+                  if (current) void chat().send(chosen(), chat().playbook(), current.id);
+                }}
                 onStop={() => chat().stop()}
               />
             </Show>
@@ -159,6 +183,16 @@ export function Chat(props: ChatProps) {
       </Show>
       <Show when={listed.error}>
         {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
+      </Show>
+      <Show when={workspaces?.listed.error}>
+        {(error) => (
+          <Notice kind="error">
+            Couldn't load the workspaces. {api.failureOf(error()).message}
+          </Notice>
+        )}
+      </Show>
+      <Show when={creating()}>
+        <NewWorkspace onClose={() => setCreating(false)} />
       </Show>
     </Page>
   );

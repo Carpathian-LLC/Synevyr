@@ -1,9 +1,11 @@
-//! `synevyr playbook`: the roles a chat or a workflow step takes on, each with its
-//! instructions and the tools it may call.
+//! `synevyr playbook`: books on one topic, each with its instructions, the tools its model may
+//! call and its Plays in order.
 
 use anyhow::bail;
 use synevyr_protocol::Home;
-use synevyr_protocol::methods::SavePlaybookParams;
+use synevyr_protocol::methods::{
+    CopyPlaybookParams, PlayKind, PlaySpec, RunPlaybookParams, SavePlaybookParams,
+};
 
 use super::{connect, filed, or_none};
 use crate::output;
@@ -23,11 +25,12 @@ pub async fn playbooks(home: &Home, category: Option<&str>) -> anyhow::Result<()
         ));
         return Ok(());
     }
-    let mut rows = vec![["CATEGORY", "NAME", "TOOLS", "DESCRIPTION"].map(str::to_owned).to_vec()];
+    let header = ["CATEGORY", "NAME", "TOOLS", "PLAYS", "DESCRIPTION"];
+    let mut rows = vec![header.map(str::to_owned).to_vec()];
     rows.extend(playbooks.into_iter().map(|info| {
         let playbook = info.playbook;
-        let tools = playbook.tools.len().to_string();
-        vec![or_none(playbook.category), playbook.name, tools, playbook.description]
+        let (tools, plays) = (playbook.tools.len().to_string(), playbook.plays.len().to_string());
+        vec![or_none(playbook.category), playbook.name, tools, plays, playbook.description]
     }));
     output::columns(&rows);
     Ok(())
@@ -41,16 +44,22 @@ pub async fn show_playbook(home: &Home, name: &str) -> anyhow::Result<()> {
         bail!("No playbook is called {name}. Run `synevyr playbook list` to see every playbook.");
     };
     let playbook = found.playbook;
-    let rows = [
-        ("Name", playbook.name),
+    let mut rows = vec![("Name", playbook.name.clone())];
+    rows.extend(found.workspace.map(|id| ("Workspace", id.to_string())));
+    let copy_of = found.copied_from.map(|source| copy_line(&playbook.name, &source, found.behind));
+    rows.extend(copy_of.map(|line| ("Copy of", line)));
+    rows.extend([
         ("Description", or_none(playbook.description)),
         ("Category", or_none(playbook.category)),
         ("Skills", names_or_none(&playbook.skills)),
         ("Tools", names_or_none(&playbook.tools)),
         ("Pre-authorized", names_or_none(&playbook.preauthorized)),
         ("Model", playbook.model.unwrap_or_else(|| "not set".to_owned())),
-    ];
-    output::columns(&rows.map(|(label, value)| vec![label.to_owned(), value]));
+        ("Plays", names_or_none(&playbook.plays.iter().map(play_line).collect::<Vec<_>>())),
+    ]);
+    let rows: Vec<_> =
+        rows.into_iter().map(|(label, value)| vec![label.to_owned(), value]).collect();
+    output::columns(&rows);
     output::line("");
     output::line(&playbook.instructions);
     Ok(())
@@ -62,6 +71,71 @@ pub async fn save_playbook(home: &Home, params: &SavePlaybookParams) -> anyhow::
     let saved = connect(home).await?.save_playbook(params).await?;
     output::line(&format!("Saved {}.", saved.playbook.name));
     Ok(())
+}
+
+/// `synevyr playbook copy`: says where the copy went.
+pub async fn copy_playbook(home: &Home, params: &CopyPlaybookParams) -> anyhow::Result<()> {
+    let copied = connect(home).await?.copy_playbook(params).await?;
+    let place = copied
+        .workspace
+        .map_or_else(|| "the Playbook Library".to_owned(), |id| format!("workspace {id}"));
+    output::line(&format!("Copied {} to {} in {place}.", params.name, copied.playbook.name));
+    Ok(())
+}
+
+/// `synevyr playbook update`.
+pub async fn update_playbook(home: &Home, name: &str) -> anyhow::Result<()> {
+    let updated = connect(home).await?.update_playbook(name).await?;
+    let source = updated.copied_from.unwrap_or_default();
+    output::line(&format!("Updated {name} from {source} in the Playbook Library."));
+    Ok(())
+}
+
+/// The "Copy of" line of `synevyr playbook show` for the playbook `name`, a copy of `source`
+/// that's `behind` when `source` changed since.
+fn copy_line(name: &str, source: &str, behind: bool) -> String {
+    if behind {
+        format!("{source}, which changed since. Run `synevyr playbook update {name}` to catch up.")
+    } else {
+        source.to_owned()
+    }
+}
+
+/// `synevyr playbook run`: starts the run and says which one, since it goes on in the daemon.
+/// With `every_automatic`, every Play of the playbook runs automatically this time.
+pub async fn run_playbook(
+    home: &Home,
+    params: &RunPlaybookParams,
+    every_automatic: bool,
+) -> anyhow::Result<()> {
+    let mut client = connect(home).await?;
+    let mut params = params.clone();
+    if every_automatic {
+        let playbooks = client.playbooks().await?.playbooks;
+        let found = playbooks.into_iter().find(|info| info.playbook.name == params.playbook);
+        let plays = found.map(|info| info.playbook.plays).unwrap_or_default();
+        params.automatic.extend(plays.into_iter().map(|play| play.name));
+    }
+    let run = client.run_playbook(&params).await?;
+    let what = match &run.play {
+        Some(play) => format!("{play} in {}", run.playbook),
+        None => run.playbook.clone(),
+    };
+    output::line(&format!(
+        "Started run {} of {what}. Follow it, and give your OK when it asks, on the Runs page.",
+        run.id
+    ));
+    Ok(())
+}
+
+/// A Play by its name, with whether it runs automatically or waits for an OK.
+fn play_line(play: &PlaySpec) -> String {
+    let how = match (play.kind, play.automatic) {
+        (PlayKind::Model | PlayKind::Approval, true) => " (runs automatically)",
+        (PlayKind::Approval, false) => " (waits for your OK)",
+        (PlayKind::Model, false) => "",
+    };
+    format!("{}{how}", play.name)
 }
 
 /// `synevyr playbook remove`.

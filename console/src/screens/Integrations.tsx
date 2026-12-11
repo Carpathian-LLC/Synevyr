@@ -1,30 +1,65 @@
-import { For, Show, createResource } from "solid-js";
+import { For, Show, createResource, createSignal } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card, CardList } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
+import { RemoteConnect } from "../components/RemoteConnect";
 import { Revealed } from "../components/Revealed";
+import { Tabs } from "../components/Stat";
 import { KINDS, lastFailure } from "../integrations";
 import { useNav } from "../nav";
 import { plural } from "../text";
 
+type Tab = "servers" | "apps";
+
+const TABS: { key: Tab; label: string }[] = [
+  { key: "servers", label: "Servers" },
+  { key: "apps", label: "Apps" },
+];
+
 export function Integrations() {
   const go = useNav();
-  const [integrations] = createResource(api.integrations);
+  const [tab, setTab] = createSignal<Tab>("servers");
   const add = () => go({ to: "integration", name: null });
 
   return (
     <Page
       title="Integrations"
-      lead="Add tools from MCP servers. New tools ask before each use until you change their level."
+      lead="Add tools from MCP servers, or turn on apps that work with Synevyr."
       actions={
-        <Button kind="primary" icon="plus" onClick={add}>
-          Add Integration
-        </Button>
+        <Show when={tab() === "servers"}>
+          <Button kind="primary" icon="plus" onClick={add}>
+            Add Integration
+          </Button>
+        </Show>
       }
     >
+      <Tabs tabs={TABS} current={tab()} onSelect={setTab} />
+      <Show
+        when={tab() === "servers"}
+        fallback={
+          <>
+            <RemoteConnect />
+            <Card
+              icon="connections"
+              title="More App Integrations Coming Soon!"
+              detail="Other apps will connect here too."
+            />
+          </>
+        }
+      >
+        <Servers onOpen={(name) => go({ to: "integration", name })} />
+      </Show>
+    </Page>
+  );
+}
+
+function Servers(props: { onOpen: (name: string) => void }) {
+  const [integrations] = createResource(api.integrations);
+  return (
+    <>
       <Show when={api.loaded(integrations)}>
         {(list) => (
           <Show
@@ -42,7 +77,7 @@ export function Integrations() {
                 {(integration) => (
                   <IntegrationCard
                     integration={integration}
-                    onOpen={() => go({ to: "integration", name: integration.name })}
+                    onOpen={() => props.onOpen(integration.name)}
                   />
                 )}
               </For>
@@ -57,7 +92,7 @@ export function Integrations() {
           </Notice>
         )}
       </Show>
-    </Page>
+    </>
   );
 }
 

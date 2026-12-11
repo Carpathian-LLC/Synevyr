@@ -1,172 +1,90 @@
-import { For, Show, createResource, createSignal, untrack } from "solid-js";
+import { For, Show, createResource } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { Card, Row, RowList } from "../components/Card";
-import { TextField } from "../components/Field";
+import { Card, CardList } from "../components/Card";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
-import { RunStatusBadge } from "../components/Status";
-import { createFormFailure } from "../failure";
-import { LIVE_MS, every, useNav } from "../nav";
-import { ago, nowSeconds, plural } from "../text";
+import { useNav } from "../nav";
+import { plural } from "../text";
+import { useWorkspaces } from "../workspace";
 
-const INPUT = "/input";
-const TURNS = "/max_turns";
-const TURNS_WANTED = `Enter a whole number from 1 to ${api.MAX_TURNS}, or leave it blank.`;
+const playbooksIn = (workflow: api.Workflow) =>
+  plural(workflow.boxes.filter((box) => box.kind === "playbook").length, "playbook");
 
-function turnsFrom(text: string): number | null | undefined {
-  const given = text.trim();
-  if (given === "") return null;
-  const turns = Number(given);
-  return /^\d+$/.test(given) && turns >= 1 && turns <= api.MAX_TURNS ? turns : undefined;
-}
-
-export interface WorkflowsProps {
-  launch?: string | undefined;
-}
-
-export function Workflows(props: WorkflowsProps) {
+export function Workflows() {
   const go = useNav();
-  const [workflows, { refetch }] = createResource(api.workflows, {
-    storage: api.reconcileBy<api.Workflow[]>("name"),
-  });
-  const [launching, setLaunching] = createSignal(untrack(() => props.launch));
-  every(LIVE_MS, () => void refetch());
+  const choice = useWorkspaces();
+  const current = () => choice?.current();
+  const [workflows] = createResource(
+    () => current()?.id,
+    (id) => api.workflows(id),
+  );
 
   return (
     <Page
       title="Workflows"
-      lead="Steps you save and run again. Agents you connect can run them too."
+      lead="Playbooks joined by arrows, so one leads to the next."
       actions={
-        <Button kind="primary" icon="plus" onClick={() => go({ to: "workflow", name: null })}>
-          New Workflow
-        </Button>
+        <Show when={current()}>
+          <Button kind="primary" icon="plus" onClick={() => go({ to: "workflow", name: null })}>
+            New Workflow
+          </Button>
+        </Show>
       }
     >
-      <Show when={launching()}>
-        {(name) => <Launcher workflow={name()} onClose={() => setLaunching()} />}
-      </Show>
-      <Show when={api.loaded(workflows)}>
-        {(list) => (
-          <Show
-            when={list().length > 0}
-            fallback={
-              <Card
-                icon="workflows"
-                title="No workflows yet"
-                detail="Make one to chain models and approvals."
-              />
-            }
-          >
-            <Card>
-              <RowList>
+      <Show
+        when={current()}
+        fallback={
+          <Card
+            icon="workspaces"
+            title="No workspaces yet"
+            detail="Make one with the switcher at the top of the sidebar."
+          />
+        }
+      >
+        <Show when={api.loaded(workflows)}>
+          {(list) => (
+            <Show
+              when={list().length > 0}
+              fallback={
+                <Card
+                  icon="workflows"
+                  title="No workflows yet"
+                  detail="Make one to run playbooks one after another."
+                />
+              }
+            >
+              <CardList>
                 <For each={list()}>
                   {(workflow) => (
-                    <Row
-                      lead={
-                        workflow.last_run ? (
-                          <RunStatusBadge status={workflow.last_run.status} />
-                        ) : (
-                          <span class="status status-quiet">Never run</span>
-                        )
-                      }
+                    <Card
+                      icon="workflows"
                       title={workflow.name}
-                      detail={[workflow.description, plural(workflow.steps.length, "step")]
-                        .filter((part) => part !== "")
-                        .join(" · ")}
-                      onOpen={() => go({ to: "workflow", name: workflow.name })}
-                      trail={
-                        <>
-                          <span>
-                            {workflow.last_run
-                              ? `Ran ${ago(workflow.last_run.started_at, nowSeconds()).toLowerCase()}`
-                              : ""}
-                          </span>
-                          <Button icon="play" onClick={() => setLaunching(workflow.name)}>
-                            Run
+                      detail={workflow.description || undefined}
+                      actions={
+                        <div class="row">
+                          <span class="card-detail">{playbooksIn(workflow)}</span>
+                          <Button onClick={() => go({ to: "workflow", name: workflow.name })}>
+                            Edit
                           </Button>
-                        </>
+                        </div>
                       }
                     />
                   )}
                 </For>
-              </RowList>
-            </Card>
-          </Show>
-        )}
+              </CardList>
+            </Show>
+          )}
+        </Show>
       </Show>
       <Show when={workflows.error}>
-        {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
+        {(error) => (
+          <Notice kind="error">
+            Couldn't load the workflows. {api.failureOf(error()).message}
+          </Notice>
+        )}
       </Show>
     </Page>
-  );
-}
-
-interface LauncherProps {
-  workflow: string;
-  onClose: () => void;
-}
-
-function Launcher(props: LauncherProps) {
-  const go = useNav();
-  const [input, setInput] = createSignal("");
-  const [turns, setTurns] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
-  const failure = createFormFailure(() => [INPUT, TURNS]);
-
-  const start = async () => {
-    if (busy()) return;
-    const maxTurns = turnsFrom(turns());
-    if (maxTurns === undefined) {
-      failure.fail({ message: TURNS_WANTED, field: TURNS });
-      return;
-    }
-    setBusy(true);
-    try {
-      const run = await api.runWorkflow(props.workflow, input(), maxTurns);
-      go({ to: "run", id: run.id });
-    } catch (error) {
-      failure.fail(error);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card
-      icon="play"
-      title={`Run ${props.workflow}`}
-      detail="The first step works on what you give it here."
-      actions={<Button kind="quiet" icon="cross" label="Close" onClick={() => props.onClose()} />}
-    >
-      <TextField
-        label="Input"
-        multiline
-        value={input()}
-        onInput={(value) => {
-          setInput(value);
-          failure.clearAt(INPUT);
-        }}
-        onSubmit={() => void start()}
-        placeholder="Enter to start, Shift and Enter for a new line"
-        error={failure.errorAt(INPUT)}
-      />
-      <TextField
-        label="Turns per step"
-        value={turns()}
-        onInput={(value) => {
-          setTurns(value);
-          failure.clearAt(TURNS);
-        }}
-        hint={`Leave it blank and each step answers once. Give a number from 1 to ${api.MAX_TURNS} and each step works toward its goal for up to that many turns, until the model reports the goal met.`}
-        error={failure.errorAt(TURNS)}
-      />
-      <div class="row">
-        <Button kind="primary" icon="play" disabled={busy()} onClick={() => void start()}>
-          Start Run
-        </Button>
-      </div>
-      <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-    </Card>
   );
 }

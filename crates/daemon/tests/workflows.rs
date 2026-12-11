@@ -1,426 +1,400 @@
-//! Conformance: saving workflows, running them, approvals, cancelling, and watching a run.
+//! Conformance: `workflow.list`, `workflow.get`, `workflow.save`, `workflow.remove` and
+//! `workflow.run`, each scoped to a workspace: success, every error, and a run that follows the
+//! arrows whose rules match, asks when a rule has the person decide, and stops when asked to.
 
 #![expect(
     clippy::unwrap_used,
     reason = "test code may panic, because a panic is how a test fails (coding.md section 2)"
 )]
 
-use std::future::pending;
-use std::sync::Arc;
-use std::time::Duration;
-
 use synevyr_client::Client;
-use synevyr_daemon::state::{INTERRUPTED, Store};
-use synevyr_daemon::{Daemon, DaemonError, MemoryStore};
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    RunInfo, RunStatus, SaveWorkflowParams, StepKind, StepSpec, StepStatus, WorkflowSpec,
+    ApproveRunParams, Arrow, ArrowRule, BoxWork, MAX_BOXES, RunInfo, RunStatus, RunWorkflowParams,
+    SavePlaybookParams, SaveWorkflowParams, SaveWorkspaceFileParams, WorkflowBox, WorkflowInfo,
+    WorkflowParams, WorkflowSpec,
 };
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon, code, connected_daemon, refusal, watched};
+use synevyr_testkit::{
+    FakeProvider, Reply, TestDaemon, WORKSPACE, at, connected_daemon, model_play, playbook_of,
+    refusal, watched, workflow_of,
+};
 
-/// Far longer than an approval takes to land; reached only when `run.approve` never answers.
-const ANSWER_LIMIT: Duration = Duration::from_secs(10);
-
-fn model(name: &str, instruction: &str) -> StepSpec {
-    StepSpec {
-        name: name.into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: instruction.into(),
-        playbook: None,
-    }
-}
-
-fn approval(name: &str) -> StepSpec {
-    StepSpec {
-        name: name.into(),
-        kind: StepKind::Approval,
-        model: None,
-        instruction: String::new(),
-        playbook: None,
-    }
-}
-
-/// A save of a new workflow called `review` with `steps`.
-fn workflow(steps: Vec<StepSpec>) -> SaveWorkflowParams {
-    let workflow =
-        WorkflowSpec { name: "review".into(), description: "Reviews a draft".into(), steps };
-    SaveWorkflowParams { workflow, replaces: None }
-}
-
-fn statuses(run: &RunInfo) -> Vec<StepStatus> {
-    run.steps.iter().map(|step| step.status).collect()
-}
-
-/// Watches run `run` until its first step has streamed `partial`, then stops watching.
-async fn until_streamed(client: &mut Client, run: u64, partial: &str) {
-    let (streaming, started) = tokio::sync::oneshot::channel::<()>();
-    let mut streaming = Some(streaming);
-    let on_change = |info: &RunInfo| {
-        if info.steps.first().is_some_and(|step| step.output == partial)
-            && let Some(streaming) = streaming.take()
-        {
-            let _ = streaming.send(());
-        }
-    };
-    let watch = client.watch_run(run, on_change, async {
-        let _ = started.await;
-    });
-    assert_eq!(code(watch.await), ErrorCode::CANCELLED);
-}
-
-/// A daemon with a run of Draft, Check and Send, waiting at Check on the "draft" Draft wrote,
-/// and the fake provider that wrote it.
-async fn waiting_at_check() -> (TestDaemon, u64, FakeProvider) {
+/// A daemon whose model always answers `answer`, with the workspace [`WORKSPACE`] and the
+/// playbooks `playbooks`, each with one model Play.
+async fn lab(answer: &str, playbooks: &[&str]) -> (TestDaemon, Client, FakeProvider) {
     let (daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    let steps = vec![model("Draft", "Write it."), approval("Check"), model("Send", "Send it.")];
-    client.save_workflow(&workflow(steps)).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    assert_eq!(watched(&mut client, run.id).await.summary.status, RunStatus::Waiting);
-    (daemon, run.id, fake)
+        connected_daemon(&["m1"], Reply::Text(vec![answer.into()])).await;
+    for name in playbooks {
+        let plays = vec![model_play("Work", &format!("Do the {name} work."))];
+        client.save_playbook(&playbook_of(name, &[], plays)).await.unwrap();
+    }
+    (daemon, client, fake)
+}
+
+/// `workflow` saved new in [`WORKSPACE`].
+fn saving(workflow: WorkflowSpec) -> SaveWorkflowParams {
+    SaveWorkflowParams { workspace: WORKSPACE, workflow, replaces: None }
+}
+
+/// `workflow` with an arrow for each of `arrows`: from, to and its rules.
+fn joined(mut workflow: WorkflowSpec, arrows: Vec<(u32, u32, Vec<ArrowRule>)>) -> WorkflowSpec {
+    workflow.arrows =
+        arrows.into_iter().map(|(from, to, rules)| Arrow { from, to, rules }).collect();
+    workflow
+}
+
+/// Box A, then boxes B and C, each reached by an arrow from A with its own rules.
+fn fork(to_b: Vec<ArrowRule>, to_c: Vec<ArrowRule>) -> WorkflowSpec {
+    joined(workflow_of("Fork", &["A", "B", "C"]), vec![(0, 1, to_b), (0, 2, to_c)])
+}
+
+/// A run of `workflow` in [`WORKSPACE`] on `the lab machine`.
+fn run_of(workflow: &str, automatic: bool) -> RunWorkflowParams {
+    RunWorkflowParams {
+        workspace: WORKSPACE,
+        workflow: workflow.into(),
+        input: "the lab machine".into(),
+        automatic,
+        max_turns: None,
+    }
+}
+
+/// Saves `workflow`, starts a run of it, and watches it until it rests.
+async fn ran(client: &mut Client, workflow: WorkflowSpec, automatic: bool) -> RunInfo {
+    let name = workflow.name.clone();
+    client.save_workflow(&saving(workflow)).await.unwrap();
+    let run = client.run_workflow(&run_of(&name, automatic)).await.unwrap();
+    watched(client, run.id).await
+}
+
+/// Each step of a run by name.
+fn names(run: &RunInfo) -> Vec<&str> {
+    run.steps.iter().map(|step| step.name.as_str()).collect()
+}
+
+/// The workflow `name` in [`WORKSPACE`].
+fn named(name: &str) -> WorkflowParams {
+    WorkflowParams { workspace: WORKSPACE, name: name.into() }
 }
 
 #[tokio::test]
-async fn workflow_run_feeds_each_steps_output_into_the_next_and_succeeds() {
-    let (_daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["out".into()])).await;
-    let steps = vec![model("Draft", "Write it."), model("Polish", "Tighten it.")];
-    client.save_workflow(&workflow(steps)).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    assert_eq!(run.controller, "synevyr-testkit/0");
-    let done = watched(&mut client, run.id).await;
-    assert_eq!(done.summary.status, RunStatus::Succeeded);
-    assert_eq!(statuses(&done), [StepStatus::Done, StepStatus::Done]);
+async fn workflow_save_then_list_and_get_return_it_as_saved() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let spec = fork(vec![ArrowRule::Always], vec![ArrowRule::Otherwise]);
+    let saved = client.save_workflow(&saving(spec.clone())).await.unwrap();
+    assert_eq!((saved.workspace, &saved.workflow), (WORKSPACE, &spec));
+    let listed = client.workflows(WORKSPACE).await.unwrap().workflows;
+    let listed: Vec<_> = listed.into_iter().map(|info| info.workflow).collect();
+    assert_eq!(listed, std::slice::from_ref(&spec));
+    assert_eq!(client.workflow(&named("Fork")).await.unwrap().workflow, spec);
+}
+
+#[tokio::test]
+async fn workflow_list_of_a_workspace_no_one_made_is_workspace_not_found() {
+    let (_daemon, mut client, _fake) = lab("x", &[]).await;
+    let listed = client.workflows(WORKSPACE + 1).await;
+    assert_eq!(refusal(listed).0, ErrorCode::WORKSPACE_NOT_FOUND);
+}
+
+#[tokio::test]
+async fn workflow_save_with_a_blank_name_is_invalid_params_at_name() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let saved = client.save_workflow(&saving(workflow_of(" ", &["A"]))).await;
+    assert_eq!(refusal(saved), at(ErrorCode::INVALID_PARAMS, "/name"));
+}
+
+#[tokio::test]
+async fn workflow_save_with_two_boxes_of_one_id_is_invalid_params_at_the_second() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let mut spec = workflow_of("Twice", &["A", "A"]);
+    spec.boxes[1].id = 0;
+    let saved = client.save_workflow(&saving(spec)).await;
+    assert_eq!(refusal(saved), at(ErrorCode::INVALID_PARAMS, "/boxes/1/id"));
+}
+
+#[tokio::test]
+async fn workflow_save_with_more_boxes_than_a_run_may_visit_is_invalid_params_at_boxes() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let many = vec!["A"; MAX_BOXES + 1];
+    let saved = client.save_workflow(&saving(workflow_of("Many", &many))).await;
+    assert_eq!(refusal(saved), at(ErrorCode::INVALID_PARAMS, "/boxes"));
+}
+
+#[tokio::test]
+async fn workflow_save_with_an_arrow_to_a_box_it_lacks_is_invalid_params_at_that_end() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let spec = joined(workflow_of("Loose", &["A"]), vec![(0, 7, vec![])]);
+    let saved = client.save_workflow(&saving(spec)).await;
+    assert_eq!(refusal(saved), at(ErrorCode::INVALID_PARAMS, "/arrows/0/to"));
+}
+
+#[tokio::test]
+async fn workflow_save_of_a_rule_left_blank_is_invalid_params_at_its_text() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let blank = [
+        (ArrowRule::ModelDecides { purpose: " ".into() }, "purpose"),
+        (ArrowRule::AnswerMentions { words: String::new() }, "words"),
+        (ArrowRule::FileExists { file: " ".into() }, "file"),
+    ];
+    for (rule, field) in blank {
+        let saved = client.save_workflow(&saving(fork(vec![], vec![rule]))).await;
+        let field = format!("/arrows/1/rules/0/{field}");
+        assert_eq!(refusal(saved), at(ErrorCode::INVALID_PARAMS, &field));
+    }
+}
+
+#[tokio::test]
+async fn workflow_save_with_a_box_running_no_saved_playbook_is_playbook_not_found_there() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let saved = client.save_workflow(&saving(workflow_of("Ghost", &["A", "Poet"]))).await;
+    assert_eq!(refusal(saved), at(ErrorCode::PLAYBOOK_NOT_FOUND, "/boxes/1/playbook"));
+}
+
+#[tokio::test]
+async fn workflow_save_with_a_name_the_workspace_holds_is_workflow_exists_at_name() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    client.save_workflow(&saving(workflow_of("Audit", &["A"]))).await.unwrap();
+    let again = client.save_workflow(&saving(workflow_of("Audit", &["A"]))).await;
+    assert_eq!(refusal(again), at(ErrorCode::WORKFLOW_EXISTS, "/name"));
+}
+
+#[tokio::test]
+async fn workflow_save_replacing_one_the_workspace_lacks_is_workflow_not_found_at_replaces() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let replacing = SaveWorkflowParams {
+        replaces: Some("Audit".into()),
+        ..saving(workflow_of("Audit", &["A"]))
+    };
+    let saved = client.save_workflow(&replacing).await;
+    assert_eq!(refusal(saved), at(ErrorCode::WORKFLOW_NOT_FOUND, "/replaces"));
+}
+
+#[tokio::test]
+async fn workflow_save_replacing_another_name_renames_it() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    client.save_workflow(&saving(workflow_of("Audit", &["A"]))).await.unwrap();
+    let renaming = SaveWorkflowParams {
+        replaces: Some("Audit".into()),
+        ..saving(workflow_of("Port audit", &["A"]))
+    };
+    client.save_workflow(&renaming).await.unwrap();
+    let listed = client.workflows(WORKSPACE).await.unwrap().workflows;
+    let names: Vec<String> = listed.into_iter().map(|info| info.workflow.name).collect();
+    assert_eq!(names, ["Port audit"]);
+}
+
+#[tokio::test]
+async fn workflow_get_or_remove_of_one_the_workspace_lacks_is_workflow_not_found_at_name() {
+    let (_daemon, mut client, _fake) = lab("x", &[]).await;
+    let got = client.workflow(&named("Audit")).await;
+    assert_eq!(refusal(got), at(ErrorCode::WORKFLOW_NOT_FOUND, "/name"));
+    let removed = client.remove_workflow(&named("Audit")).await;
+    assert_eq!(refusal(removed), at(ErrorCode::WORKFLOW_NOT_FOUND, "/name"));
+}
+
+#[tokio::test]
+async fn workflow_remove_deletes_it_and_its_runs_stay() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    let run = ran(&mut client, workflow_of("Audit", &["A"]), false).await;
+    client.remove_workflow(&named("Audit")).await.unwrap();
+    assert_eq!(client.workflows(WORKSPACE).await.unwrap().workflows, Vec::<WorkflowInfo>::new());
     assert_eq!(
-        (done.steps[1].provider.as_deref(), done.steps[1].model.as_deref()),
-        (Some("ollama"), Some("m1"))
+        client.run(run.summary.id).await.unwrap().summary.workflow.as_deref(),
+        Some("Audit")
     );
-    let bodies = fake.completions();
-    assert_eq!(bodies[0]["messages"][0]["content"], "Write it.");
-    assert_eq!(bodies[0]["messages"][1]["content"], "the brief");
-    assert_eq!(bodies[1]["messages"][1]["content"], "out");
 }
 
 #[tokio::test]
-async fn watch_run_streams_each_change_before_answering() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["a".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    let mut seen = Vec::new();
-    let last = client.watch_run(run.id, |r| seen.push(r.summary.status), pending()).await.unwrap();
-    assert_eq!(seen.last(), Some(&RunStatus::Succeeded));
-    assert_eq!(last.summary.status, RunStatus::Succeeded);
+async fn workflow_run_of_one_the_workspace_lacks_is_workflow_not_found_at_workflow() {
+    let (_daemon, mut client, _fake) = lab("x", &[]).await;
+    let started = client.run_workflow(&run_of("Audit", false)).await;
+    assert_eq!(refusal(started), at(ErrorCode::WORKFLOW_NOT_FOUND, "/workflow"));
 }
 
 #[tokio::test]
-async fn approval_step_waits_then_approve_lets_the_run_finish() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    let steps = vec![model("Draft", ""), approval("Check"), model("Send", "")];
-    client.save_workflow(&workflow(steps)).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    let waiting = watched(&mut client, run.id).await;
-    assert_eq!(waiting.summary.status, RunStatus::Waiting);
-    assert_eq!(statuses(&waiting), [StepStatus::Done, StepStatus::Waiting, StepStatus::Pending]);
-    assert_eq!(waiting.steps[1].output, "");
-    client.approve_run(run.id, true).await.unwrap();
-    let done = watched(&mut client, run.id).await;
-    assert_eq!(done.summary.status, RunStatus::Succeeded);
-    assert_eq!(done.steps[1].output, "draft");
+async fn workflow_run_of_one_without_boxes_is_invalid_params_at_workflow() {
+    let (_daemon, mut client, _fake) = lab("x", &[]).await;
+    client.save_workflow(&saving(workflow_of("Empty", &[]))).await.unwrap();
+    let started = client.run_workflow(&run_of("Empty", false)).await;
+    assert_eq!(refusal(started), at(ErrorCode::INVALID_PARAMS, "/workflow"));
 }
 
 #[tokio::test]
-async fn approval_rejected_fails_the_run_and_skips_the_rest() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    let steps = vec![model("Draft", ""), approval("Check"), model("Send", "")];
-    client.save_workflow(&workflow(steps)).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    let rejected = client.approve_run(run.id, false).await.unwrap();
-    assert_eq!(rejected.status, RunStatus::Failed);
-    let info = client.run(run.id).await.unwrap();
-    assert_eq!(info.summary.error.as_deref(), Some("Rejected at Check."));
-    assert_eq!(statuses(&info), [StepStatus::Done, StepStatus::Failed, StepStatus::Skipped]);
+async fn workflow_run_runs_each_box_as_a_run_of_its_playbook_down_the_arrows() {
+    let (_daemon, mut client, fake) = lab("Ports 22 and 80.", &["A", "B"]).await;
+    let chain = joined(workflow_of("Chain", &["A", "B"]), vec![(0, 1, vec![ArrowRule::Always])]);
+    let run = ran(&mut client, chain, false).await;
+    assert_eq!((run.summary.status, names(&run)), (RunStatus::Succeeded, vec!["A", "B"]));
+    assert_eq!(run.summary.workflow.as_deref(), Some("Chain"));
+    for step in &run.steps {
+        let box_run = client.run(step.run.unwrap()).await.unwrap();
+        assert_eq!(box_run.summary.playbook, step.name);
+    }
+    let asked = fake.completions().iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    assert!(asked.contains("Do the A work.") && asked.contains("Do the B work."), "{asked}");
 }
 
 #[tokio::test]
-async fn run_approve_when_nothing_waits_is_run_not_waiting() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["a".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    assert_eq!(code(client.approve_run(run.id, true).await), ErrorCode::RUN_NOT_WAITING);
+async fn workflow_run_with_two_arrows_that_match_runs_both_boxes() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let run = ran(&mut client, fork(vec![], vec![ArrowRule::Always]), false).await;
+    let mut ran_boxes = names(&run);
+    ran_boxes.sort_unstable();
+    assert_eq!((run.summary.status, ran_boxes), (RunStatus::Succeeded, vec!["A", "B", "C"]));
 }
 
 #[tokio::test]
-async fn run_cancel_while_a_model_streams_stops_the_provider_and_the_run() {
-    let (_daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Hold(vec!["partial".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", ""), model("Send", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    until_streamed(&mut client, run.id, "partial").await;
-    let cancelled = client.cancel_run(run.id).await.unwrap();
-    assert_eq!(cancelled.status, RunStatus::Cancelled);
-    let info = client.run(run.id).await.unwrap();
-    assert_eq!(statuses(&info), [StepStatus::Failed, StepStatus::Skipped]);
-    fake.hung_up().await;
+async fn workflow_run_follows_only_the_arrow_whose_words_the_answer_mentions() {
+    let (_daemon, mut client, _fake) = lab("One OPEN port.", &["A", "B", "C"]).await;
+    let words = |words: &str| vec![ArrowRule::AnswerMentions { words: words.into() }];
+    let run = ran(&mut client, fork(words("open port"), words("closed")), false).await;
+    assert_eq!(names(&run), ["A", "B"]);
 }
 
 #[tokio::test]
-async fn run_cancel_of_a_finished_run_leaves_it_as_it_is() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["a".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    assert_eq!(client.cancel_run(run.id).await.unwrap().status, RunStatus::Succeeded);
+async fn workflow_run_takes_the_otherwise_arrow_only_when_no_other_matches() {
+    let (_daemon, mut client, _fake) = lab("All closed.", &["A", "B", "C"]).await;
+    let mentions = vec![ArrowRule::AnswerMentions { words: "open".into() }];
+    let run = ran(&mut client, fork(mentions, vec![ArrowRule::Otherwise]), false).await;
+    assert_eq!(names(&run), ["A", "C"]);
 }
 
 #[tokio::test]
-async fn a_failing_step_fails_the_run_naming_the_step() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Status(500, "boom".into())).await;
-    client.save_workflow(&workflow(vec![model("Draft", ""), model("Send", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    let failed = watched(&mut client, run.id).await;
-    assert_eq!(failed.summary.status, RunStatus::Failed);
-    assert!(failed.summary.error.as_deref().unwrap().starts_with("Draft: "));
-    assert_eq!(statuses(&failed), [StepStatus::Failed, StepStatus::Skipped]);
+async fn workflow_run_skips_the_otherwise_arrow_when_another_matches() {
+    let (_daemon, mut client, _fake) = lab("One open port.", &["A", "B", "C"]).await;
+    let mentions = vec![ArrowRule::AnswerMentions { words: "open".into() }];
+    let run = ran(&mut client, fork(mentions, vec![ArrowRule::Otherwise]), false).await;
+    assert_eq!(names(&run), ["A", "B"]);
 }
 
 #[tokio::test]
-async fn workflow_list_shows_the_last_run_and_runs_list_filters() {
-    let (_daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["a".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", "")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    let listed = client.workflows().await.unwrap().workflows;
-    assert_eq!(listed[0].last_run.as_ref().map(|r| r.id), Some(run.id));
-    assert_eq!(client.runs(Some("review")).await.unwrap().runs.len(), 1);
-    assert_eq!(client.runs(Some("other")).await.unwrap().runs, []);
+async fn workflow_run_follows_a_file_exists_arrow_only_when_the_workspace_holds_the_file() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let note =
+        SaveWorkspaceFileParams { workspace: WORKSPACE, path: "notes.md".into(), text: "x".into() };
+    client.save_workspace_file(&note).await.unwrap();
+    let file = |file: &str| vec![ArrowRule::FileExists { file: file.into() }];
+    let run = ran(&mut client, fork(file("notes.md"), file("missing.md")), false).await;
+    assert_eq!(names(&run), ["A", "B"]);
 }
 
 #[tokio::test]
-async fn unknown_workflows_and_runs_have_their_own_errors() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    assert_eq!(code(client.run_workflow("nope", "x").await), ErrorCode::WORKFLOW_NOT_FOUND);
-    assert_eq!(code(client.remove_workflow("nope").await), ErrorCode::WORKFLOW_NOT_FOUND);
-    assert_eq!(code(client.run(99).await), ErrorCode::RUN_NOT_FOUND);
-    assert_eq!(code(client.cancel_run(99).await), ErrorCode::RUN_NOT_FOUND);
+async fn workflow_run_follows_a_model_decides_arrow_only_when_the_model_finds_it_fits() {
+    for (met, expected) in [(true, vec!["A", "B"]), (false, vec!["A"])] {
+        let said = format!("{{\"met\": {met}, \"reason\": \"The scan found ports.\"}}");
+        let (_daemon, mut client, fake) = lab(&said, &["A", "B"]).await;
+        let purpose = ArrowRule::ModelDecides { purpose: "The scan found open ports".into() };
+        let chain = joined(workflow_of("Judged", &["A", "B"]), vec![(0, 1, vec![purpose])]);
+        let run = ran(&mut client, chain, false).await;
+        assert_eq!((run.summary.status, names(&run)), (RunStatus::Succeeded, expected));
+        let asked = fake.completions().iter().map(ToString::to_string).collect::<String>();
+        assert!(asked.contains("The scan found open ports"), "{asked}");
+    }
 }
 
 #[tokio::test]
-async fn workflow_run_with_blank_input_points_at_the_input_and_starts_nothing() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&workflow(vec![approval("Approve")])).await.unwrap();
-    let error = client.run_workflow("review", " \n ").await.unwrap_err();
-    let refused = error.rpc().unwrap();
-    assert_eq!((refused.code, refused.field()), (ErrorCode::INVALID_PARAMS, Some("/input")));
-    assert_eq!(client.runs(None).await.unwrap().runs, []);
+async fn workflow_run_with_a_you_decide_arrow_waits_and_follows_it_only_on_an_ok() {
+    for (approve, expected) in [(true, vec!["A", "Go to B?", "B"]), (false, vec!["A", "Go to B?"])]
+    {
+        let (_daemon, mut client, _fake) = lab("x", &["A", "B"]).await;
+        let asks = vec![ArrowRule::YouDecide];
+        let run =
+            ran(&mut client, joined(workflow_of("Ask", &["A", "B"]), vec![(0, 1, asks)]), false)
+                .await;
+        assert_eq!(run.summary.status, RunStatus::Waiting);
+        let id = run.summary.id;
+        client.decide_run(&ApproveRunParams { run: id, approve, standing: false }).await.unwrap();
+        let done = watched(&mut client, id).await;
+        assert_eq!((done.summary.status, names(&done)), (RunStatus::Succeeded, expected));
+    }
 }
 
 #[tokio::test]
-async fn workflow_save_with_no_steps_is_invalid_params() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    assert_eq!(code(client.save_workflow(&workflow(Vec::new())).await), ErrorCode::INVALID_PARAMS);
-}
-
-#[tokio::test]
-async fn workflow_save_with_a_blank_step_name_points_at_that_step_in_the_error_data() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    let spec = workflow(vec![model("Draft", ""), model(" ", "")]);
-    let error = client.save_workflow(&spec).await.unwrap_err();
-    let refused = error.rpc().unwrap();
-    assert_eq!((refused.code, refused.field()), (ErrorCode::INVALID_PARAMS, Some("/steps/1/name")));
-}
-
-/// `save` made an edit of the workflow saved as `replaces`.
-fn editing(replaces: &str, save: SaveWorkflowParams) -> SaveWorkflowParams {
-    SaveWorkflowParams { replaces: Some(replaces.into()), ..save }
-}
-
-/// A save of a new workflow called `name` with one approval step called `step`.
-fn approving(name: &str, step: &str) -> SaveWorkflowParams {
-    let mut save = workflow(vec![approval(step)]);
-    save.workflow.name = name.into();
-    save
-}
-
-/// Each saved workflow's name and its first step's name, by workflow name.
-async fn saved(client: &mut Client) -> Vec<(String, String)> {
-    let workflows = client.workflows().await.unwrap().workflows;
-    workflows.into_iter().map(|w| (w.name, w.steps.first().unwrap().name.clone())).collect()
-}
-
-fn pair(workflow: &str, step: &str) -> (String, String) {
-    (workflow.into(), step.into())
-}
-
-#[tokio::test]
-async fn workflow_save_new_with_a_name_another_workflow_holds_is_refused_at_the_name() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("review", "First")).await.unwrap();
-    let again = client.save_workflow(&approving("review", "Second")).await;
-    assert_eq!(refusal(again), (ErrorCode::WORKFLOW_EXISTS, Some("/name".into())));
-    assert_eq!(saved(&mut client).await, [pair("review", "First")]);
-}
-
-#[tokio::test]
-async fn workflow_save_renaming_onto_a_name_another_workflow_holds_is_refused_and_keeps_both() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("draft", "Draft")).await.unwrap();
-    client.save_workflow(&approving("review", "Review")).await.unwrap();
-    let renamed = client.save_workflow(&editing("draft", approving("review", "Moved"))).await;
-    assert_eq!(refusal(renamed), (ErrorCode::WORKFLOW_EXISTS, Some("/name".into())));
-    assert_eq!(saved(&mut client).await, [pair("draft", "Draft"), pair("review", "Review")]);
-}
-
-#[tokio::test]
-async fn workflow_save_renaming_to_a_free_name_moves_the_workflow() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("draft", "Draft")).await.unwrap();
-    client.save_workflow(&editing("draft", approving("review", "Draft"))).await.unwrap();
-    assert_eq!(saved(&mut client).await, [pair("review", "Draft")]);
-}
-
-/// The workflow an edit names may be gone, removed from another window meanwhile. The save
-/// keeps the user's work as a new workflow, and there's nothing of the old one to delete.
-#[tokio::test]
-async fn workflow_save_replacing_a_workflow_that_is_not_saved_saves_it_and_deletes_nothing() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("draft", "Draft")).await.unwrap();
-    client.save_workflow(&editing("gone", approving("review", "Review"))).await.unwrap();
-    assert_eq!(saved(&mut client).await, [pair("draft", "Draft"), pair("review", "Review")]);
-}
-
-#[tokio::test]
-async fn workflow_save_editing_under_the_same_name_replaces_its_steps() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("review", "First")).await.unwrap();
-    client.save_workflow(&editing("review", approving("review", "Second"))).await.unwrap();
-    assert_eq!(saved(&mut client).await, [pair("review", "Second")]);
-}
-
-/// The saved name was trimmed, so `replaces` is trimmed the same way before it's looked up.
-#[tokio::test]
-async fn workflow_save_with_replaces_padded_by_spaces_edits_that_workflow() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&approving("draft", "Draft")).await.unwrap();
-    client.save_workflow(&editing(" draft ", approving("review", "Draft"))).await.unwrap();
-    assert_eq!(saved(&mut client).await, [pair("review", "Draft")]);
-}
-
-/// `replaces` can only find a name already saved, so a name saved before the daemon refused
-/// a hidden character in one can still be edited and renamed.
-#[tokio::test]
-async fn workflow_save_replacing_a_name_saved_with_a_bidi_override_renames_it_to_a_clean_one() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    let old = "draft\u{202e}";
-    let store = Store::open(&daemon.home().state_file()).unwrap();
-    store.save_workflow_over(approving(old, "Draft").workflow, None).await.unwrap();
-    client.save_workflow(&editing(old, approving("draft", "Draft"))).await.unwrap();
-    assert_eq!(saved(&mut client).await, [pair("draft", "Draft")]);
-}
-
-#[tokio::test]
-async fn workflow_save_with_a_blank_replaces_is_refused_at_replaces_and_saves_nothing() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    let blank = client.save_workflow(&editing("  ", approving("review", "Review"))).await;
-    assert_eq!(refusal(blank), (ErrorCode::INVALID_PARAMS, Some("/replaces".into())));
-    assert_eq!(saved(&mut client).await, []);
-}
-
-#[tokio::test]
-async fn run_approve_with_another_approval_next_answers_once_its_own_step_is_done() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&workflow(vec![approval("First"), approval("Second")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    let approved = tokio::time::timeout(ANSWER_LIMIT, client.approve_run(run.id, true)).await;
-    let approved = approved.expect("run.approve waited for the next approval as well").unwrap();
-    assert_eq!(approved.steps_done, 1);
-}
-
-#[tokio::test]
-async fn bind_second_daemon_on_a_served_home_leaves_its_runs_going() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&workflow(vec![approval("Check")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    watched(&mut client, run.id).await;
-    let second = Daemon::bind(daemon.home(), Arc::new(MemoryStore::default())).await;
-    assert!(matches!(second, Err(DaemonError::AlreadyRunning(_))));
-    assert_eq!(client.run(run.id).await.unwrap().summary.status, RunStatus::Waiting);
-    client.approve_run(run.id, true).await.unwrap();
-    assert_eq!(watched(&mut client, run.id).await.summary.status, RunStatus::Succeeded);
-}
-
-#[tokio::test]
-async fn a_run_waiting_when_the_daemon_stops_is_approved_after_restart_and_runs_its_last_step() {
-    let (daemon, run, fake) = waiting_at_check().await;
-    let daemon = daemon.restart().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    assert_eq!(client.run(run).await.unwrap().summary.status, RunStatus::Waiting);
-    client.approve_run(run, true).await.unwrap();
-    let done = watched(&mut client, run).await;
-    assert_eq!(statuses(&done), [StepStatus::Done; 3]);
-    assert_eq!(done.summary.status, RunStatus::Succeeded);
-    let messages = &fake.completions()[1]["messages"];
-    let sent = (messages[0]["content"].as_str(), messages[1]["content"].as_str());
-    assert_eq!(sent, (Some("Send it."), Some("draft")));
-}
-
-#[tokio::test]
-async fn a_run_waiting_when_the_daemon_stops_is_rejected_after_restart_and_fails() {
-    let (daemon, run, fake) = waiting_at_check().await;
-    let daemon = daemon.restart().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    assert_eq!(client.approve_run(run, false).await.unwrap().status, RunStatus::Failed);
-    let info = client.run(run).await.unwrap();
-    assert_eq!(info.summary.error.as_deref(), Some("Rejected at Check."));
-    assert_eq!(statuses(&info), [StepStatus::Done, StepStatus::Failed, StepStatus::Skipped]);
-    assert_eq!(fake.completions().len(), 1);
-}
-
-#[tokio::test]
-async fn run_cancel_after_restart_stops_a_run_left_waiting() {
-    let (daemon, run, _fake) = waiting_at_check().await;
-    let daemon = daemon.restart().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    assert_eq!(client.cancel_run(run).await.unwrap().status, RunStatus::Cancelled);
-}
-
-#[tokio::test]
-async fn a_run_in_a_model_step_when_the_daemon_stops_fails_as_interrupted() {
-    let (daemon, mut client, _fake) =
-        connected_daemon(&["m1"], Reply::Hold(vec!["partial".into()])).await;
-    client.save_workflow(&workflow(vec![model("Draft", ""), approval("Check")])).await.unwrap();
-    let run = client.run_workflow("review", "x").await.unwrap();
-    until_streamed(&mut client, run.id, "partial").await;
-    drop(client);
-    let daemon = daemon.restart().await.unwrap();
-    let info = daemon.client().await.unwrap().run(run.id).await.unwrap();
+async fn workflow_run_automatic_takes_the_first_you_decide_arrow_and_runs_every_play_unasked() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let run =
+        ran(&mut client, fork(vec![ArrowRule::YouDecide], vec![ArrowRule::YouDecide]), true).await;
     assert_eq!(
-        (info.summary.status, info.summary.error.as_deref()),
-        (RunStatus::Failed, Some(INTERRUPTED))
+        (run.summary.status, names(&run)),
+        (RunStatus::Succeeded, vec!["A", "Go to B?", "B"])
     );
-    assert_eq!(statuses(&info), [StepStatus::Failed, StepStatus::Skipped]);
+    assert!(run.steps.iter().all(|step| step.automatic), "{:?}", run.steps);
+    let box_run = client.run(run.steps[0].run.unwrap()).await.unwrap();
+    assert!(box_run.steps.iter().all(|step| step.automatic), "{:?}", box_run.steps);
+}
+
+/// A, then a Wait for My OK box, then B.
+fn held() -> WorkflowSpec {
+    let mut spec = workflow_of("Held", &["A", "B"]);
+    spec.boxes.push(WorkflowBox { id: 2, work: BoxWork::Wait, x: 0, y: 0 });
+    joined(spec, vec![(0, 2, vec![]), (2, 1, vec![])])
+}
+
+#[tokio::test]
+async fn workflow_run_with_a_wait_box_waits_and_a_rejection_fails_the_run() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B"]).await;
+    let run = ran(&mut client, held(), false).await;
+    assert_eq!(
+        (run.summary.status, names(&run)),
+        (RunStatus::Waiting, vec!["A", "Wait for My OK"])
+    );
+    let id = run.summary.id;
+    client
+        .decide_run(&ApproveRunParams { run: id, approve: false, standing: false })
+        .await
+        .unwrap();
+    assert_eq!(watched(&mut client, id).await.summary.status, RunStatus::Failed);
+}
+
+#[tokio::test]
+async fn workflow_run_automatic_passes_a_wait_box_on_its_own() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B"]).await;
+    let run = ran(&mut client, held(), true).await;
+    let expected = vec!["A", "Wait for My OK", "B"];
+    assert_eq!((run.summary.status, names(&run)), (RunStatus::Succeeded, expected));
+}
+
+#[tokio::test]
+async fn workflow_run_of_a_box_whose_playbook_has_no_plays_fails_naming_it() {
+    let (_daemon, mut client, _fake) = lab("x", &[]).await;
+    client.save_playbook(&playbook_of("Empty", &[], vec![])).await.unwrap();
+    let run = ran(&mut client, workflow_of("Hollow", &["Empty"]), false).await;
+    assert_eq!(run.summary.status, RunStatus::Failed);
+    assert!(run.summary.error.unwrap().contains("Empty has no Plays"), "{:?}", run.steps);
+}
+
+#[tokio::test]
+async fn run_cancel_of_a_workflow_run_stops_the_box_run_going() {
+    let (_daemon, mut client, fake) = connected_daemon(&["m1"], Reply::Hold(vec![])).await;
+    let plays = vec![model_play("Work", "Work slowly.")];
+    client.save_playbook(&playbook_of("A", &[], plays)).await.unwrap();
+    client.save_workflow(&saving(workflow_of("Slow", &["A"]))).await.unwrap();
+    let run = client.run_workflow(&run_of("Slow", true)).await.unwrap();
+    fake.reply_held().await;
+    let box_run = client.run(run.id).await.unwrap().steps[0].run.unwrap();
+    client.cancel_run(run.id).await.unwrap();
+    assert_eq!(watched(&mut client, run.id).await.summary.status, RunStatus::Cancelled);
+    assert_eq!(watched(&mut client, box_run).await.summary.status, RunStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn playbook_remove_of_one_a_workflow_runs_is_playbook_in_use_naming_the_workflow() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    client.save_workflow(&saving(workflow_of("Audit", &["A"]))).await.unwrap();
+    let removed = client.remove_playbook("A").await;
+    let (code, field, message) = synevyr_testkit::refusal_with_message(removed);
+    assert_eq!((code, field.as_deref()), (ErrorCode::PLAYBOOK_IN_USE, Some("/name")));
+    assert!(message.contains("Audit"), "{message}");
+}
+
+#[tokio::test]
+async fn playbook_save_renaming_one_a_workflow_runs_carries_the_rename_to_its_box() {
+    let (_daemon, mut client, _fake) = lab("x", &["A"]).await;
+    client.save_workflow(&saving(workflow_of("Audit", &["A"]))).await.unwrap();
+    let plays = vec![model_play("Work", "Do the A work.")];
+    let renamed =
+        SavePlaybookParams { replaces: Some("A".into()), ..playbook_of("Scan", &[], plays) };
+    client.save_playbook(&renamed).await.unwrap();
+    let boxes = client.workflow(&named("Audit")).await.unwrap().workflow.boxes;
+    assert_eq!(boxes[0].work, BoxWork::Playbook { playbook: "Scan".into() });
 }

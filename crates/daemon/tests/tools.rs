@@ -9,7 +9,8 @@ use synevyr_protocol::methods::{
     CallStatus, ChatMessage, CompleteParams, Grade, Role, ToolCallInfo,
 };
 use synevyr_testkit::{
-    Reply, TestDaemon, call, connected_daemon, conversed, refusal, results_sent, tools_offered,
+    Reply, TestDaemon, WORKSPACE, call, connected_daemon, conversed, refusal, results_sent,
+    tools_offered,
 };
 
 fn ask() -> CompleteParams {
@@ -22,6 +23,7 @@ fn ask() -> CompleteParams {
         }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -43,7 +45,21 @@ async fn tool_list_names_every_built_in_tool_at_its_floor() {
             ("memory.search", Grade::G0, Grade::G0),
             ("memory.suggest", Grade::G1, Grade::G1),
             ("runs.read_output", Grade::G0, Grade::G0),
+            ("skill.create", Grade::G1, Grade::G1),
+            ("skill.list", Grade::G0, Grade::G0),
+            ("skill.read", Grade::G0, Grade::G0),
+            ("text.decode", Grade::G0, Grade::G0),
+            ("text.diff", Grade::G0, Grade::G0),
+            ("text.encode", Grade::G0, Grade::G0),
+            ("text.hash", Grade::G0, Grade::G0),
+            ("text.regex_find", Grade::G0, Grade::G0),
+            ("text.regex_replace", Grade::G0, Grade::G0),
+            ("text.stats", Grade::G0, Grade::G0),
+            ("time.add", Grade::G0, Grade::G0),
+            ("time.between", Grade::G0, Grade::G0),
+            ("time.convert", Grade::G0, Grade::G0),
             ("time.now", Grade::G0, Grade::G0),
+            ("units.convert", Grade::G0, Grade::G0),
             ("web.fetch", Grade::G2, Grade::G2),
             ("workspace.list", Grade::G0, Grade::G0),
             ("workspace.read", Grade::G0, Grade::G0),
@@ -101,8 +117,24 @@ async fn session_complete_offers_the_tools_and_runs_a_g0_call_without_asking() {
     let every = [
         "code_run",
         "math_calculate",
+        "memory_search",
+        "memory_suggest",
         "runs_read_output",
+        "skill_create",
+        "skill_list",
+        "skill_read",
+        "text_decode",
+        "text_diff",
+        "text_encode",
+        "text_hash",
+        "text_regex_find",
+        "text_regex_replace",
+        "text_stats",
+        "time_add",
+        "time_between",
+        "time_convert",
         "time_now",
+        "units_convert",
         "web_fetch",
         "workspace_list",
         "workspace_read",
@@ -110,6 +142,20 @@ async fn session_complete_offers_the_tools_and_runs_a_g0_call_without_asking() {
     ];
     assert_eq!(offered, every);
     assert_eq!(results_sent(&bodies[1]), ["42"]);
+}
+
+#[tokio::test]
+async fn session_complete_tells_the_model_its_turns_used_and_left_before_its_next_round() {
+    let (_daemon, mut client, fake) = connected_daemon(&["m1"], Reply::six_sevens()).await;
+    conversed(&mut client, &ask(), false, pending()).await.0.unwrap();
+    let bodies = fake.completions();
+    let told = |body: &serde_json::Value| body["messages"].as_array().unwrap().clone();
+    let last = told(&bodies[1]).last().unwrap().clone();
+    assert_eq!(last["role"], "user");
+    let note = last["content"].as_str().unwrap();
+    assert!(note.starts_with("You've used 1 of your 16 turns, so 15 are left. "), "{note}");
+    assert!(note.contains("You've worked for "), "{note}");
+    assert!(!told(&bodies[0]).iter().any(|message| message["content"] == note));
 }
 
 #[tokio::test]

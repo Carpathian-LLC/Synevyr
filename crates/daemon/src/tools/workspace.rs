@@ -1,6 +1,6 @@
 //! `workspace.list`, `workspace.read` and `workspace.write`: the files a model keeps in its
-//! workspace between answers. Each answer works in its playbook's workspace, or the general
-//! one when it has no playbook, and every path stays inside it.
+//! workspace between answers. Each answer works in the workspace its chat or run names, and
+//! every path stays inside it.
 
 #[cfg(test)]
 mod tests;
@@ -31,17 +31,20 @@ struct Write {
     text: String,
 }
 
-/// The workspace of an answer given with `playbook`, or with none.
+/// The folder of the workspace with id `workspace`, the one the chat or run works in.
 pub(super) async fn workspace_of(
     workspaces: &Workspaces,
     store: &Store,
-    playbook: Option<&str>,
+    workspace: Option<u64>,
 ) -> Result<Folder, String> {
-    let found = workspaces.of(store, playbook).await.map_err(|e| e.to_string())?;
-    found.ok_or_else(|| {
-        let name = playbook.unwrap_or_default();
-        format!("No playbook is called {name} any more, so there's no workspace to use.")
-    })
+    let Some(id) = workspace else {
+        return Err("This run has no workspace, so there's no folder to keep files in. Start it \
+                    again with a workspace."
+            .to_owned());
+    };
+    let found = workspaces.of(store, id).await.map_err(|e| e.to_string())?;
+    let removed = "The workspace this chat works in was removed, so there's no folder to use.";
+    found.map(|(_, folder)| folder).ok_or_else(|| removed.to_owned())
 }
 
 /// `workspace.list`.

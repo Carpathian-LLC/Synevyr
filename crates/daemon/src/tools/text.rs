@@ -2,7 +2,7 @@
 //! reading level, hashing, and encoding. Each works only on the text it's given, so each is
 //! G0, and each holds its input to [`MAX_INPUT_CHARS`].
 
-mod codec;
+pub(crate) mod codec;
 mod diff;
 mod pattern;
 mod stats;
@@ -11,7 +11,6 @@ mod tests;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use synevyr_protocol::methods::Grade;
 
 use super::builtin::{Builtin, MAX_OUTPUT_CHARS, arguments_of, string as text};
 
@@ -61,11 +60,6 @@ impl TextTool {
             Self::RegexReplace => "text.regex_replace",
             Self::Stats => "text.stats",
         }
-    }
-
-    /// Each only reads the text it's given and returns a result, so each is G0.
-    pub(super) const fn floor(self) -> Grade {
-        Grade::G0
     }
 
     /// What it does, in the words a model reads.

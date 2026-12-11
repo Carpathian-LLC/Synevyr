@@ -14,12 +14,11 @@ use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     AddIntegrationParams, CallGrant, CallStatus, ChatMessage, CompleteParams, Grade, PlaybookSpec,
-    Role, RunStatus, RunWorkflowParams, SavePlaybookParams, SaveWorkflowParams, ServerSpec,
-    StepKind, StepSpec, ToolCallInfo, Wire, WorkflowSpec,
+    Role, RunStatus, SavePlaybookParams, ServerSpec, ToolCallInfo, Wire,
 };
 use synevyr_testkit::{
-    FakeMcpHttp, FakeProvider, HttpEra, Reply, TestDaemon, at, call, carpathian_daemon,
-    connected_daemon, conversed, refusal, results_sent, watched,
+    FakeMcpHttp, FakeProvider, HttpEra, Reply, TestDaemon, WORKSPACE, at, call, carpathian_daemon,
+    connected_daemon, conversed, model_play, playbook_of, refusal, results_sent, run_of, watched,
 };
 
 /// How the desktop app names itself, at a version of its own.
@@ -35,6 +34,7 @@ fn ask() -> CompleteParams {
         }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -52,20 +52,11 @@ async fn math_on_auto(reply: Reply) -> (TestDaemon, Client, FakeProvider) {
     (daemon, client, fake)
 }
 
-/// Saves a workflow called `w` of one model step and starts a run of it.
-async fn started(client: &mut Client) -> u64 {
-    let step = StepSpec {
-        name: "Work".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Work out six sevens.".into(),
-        playbook: None,
-    };
-    let workflow = WorkflowSpec { name: "w".into(), description: String::new(), steps: vec![step] };
-    client.save_workflow(&SaveWorkflowParams { workflow, replaces: None }).await.unwrap();
-    let params =
-        RunWorkflowParams { workflow: "w".into(), input: "six sevens".into(), max_turns: None };
-    client.start_run(&params).await.unwrap().id
+/// Saves a playbook called `w`, offering `tool`, with one model Play, and starts a run of it.
+async fn started(client: &mut Client, tool: &str) -> u64 {
+    let work = model_play("Work", "Work out six sevens.");
+    client.save_playbook(&playbook_of("w", &[tool], vec![work])).await.unwrap();
+    client.run_playbook(&run_of("w", "six sevens")).await.unwrap().id
 }
 
 #[tokio::test]
@@ -136,9 +127,11 @@ async fn session_complete_with_a_hidden_playbook_whose_tools_are_on_auto_is_stil
         tools: vec!["time.now".into(), "math.calculate".into()],
         preauthorized: vec![],
         model: None,
+        plays: vec![],
     };
     let tools = playbook.tools.clone();
-    client.save_playbook(&SavePlaybookParams { playbook, replaces: None }).await.unwrap();
+    let save = SavePlaybookParams { playbook, replaces: None, workspace: None };
+    client.save_playbook(&save).await.unwrap();
     let mut app = daemon.client_named(APP).await.unwrap();
     for tool in &tools {
         app.auto_tool(tool, true).await.unwrap();
@@ -171,9 +164,9 @@ async fn session_complete_call_of_a_tool_taken_off_auto_waits_again() {
 }
 
 #[tokio::test]
-async fn workflow_run_g3_call_of_a_tool_on_auto_runs_without_asking_and_records_it() {
+async fn playbook_run_g3_call_of_a_tool_on_auto_runs_without_asking_and_records_it() {
     let (_daemon, mut client, _fake) = math_on_auto(Reply::six_sevens()).await;
-    let id = started(&mut client).await;
+    let id = started(&mut client, "math.calculate").await;
     let run = watched(&mut client, id).await;
     assert_eq!(run.summary.status, RunStatus::Succeeded);
     let recorded: Vec<_> = run.steps[0]
@@ -198,7 +191,7 @@ async fn run_cancel_while_an_integration_tool_on_auto_runs_stops_the_tool_and_th
     let region = daemon.client_named(APP).await.unwrap().auto_tool("web.region", true).await;
     assert_eq!(region.unwrap().grade, Grade::G3);
     server.hold_tool_calls();
-    let id = started(&mut client).await;
+    let id = started(&mut client, "web.region").await;
     server.call_held().await;
     assert_eq!(client.cancel_run(id).await.unwrap().status, RunStatus::Cancelled);
     server.call_dropped().await;

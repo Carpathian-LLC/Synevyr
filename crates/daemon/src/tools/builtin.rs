@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{Grade, RunInfo};
 
+use super::clock::ClockTool;
 use super::math;
 use super::skill::SkillTool;
 use super::text::TextTool;
@@ -28,6 +29,8 @@ pub(super) const MAX_OUTPUT_CHARS: usize = MAX_TEXT_CHARS;
 /// A tool built into the daemon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    /// A clock tool, such as `time.convert`.
+    Clock(ClockTool),
     /// A skill tool, such as `skill.create`.
     Skill(SkillTool),
     /// A text tool, such as `text.diff`.
@@ -72,6 +75,7 @@ impl Builtin {
     /// Every tool, by name.
     pub fn all() -> Vec<Self> {
         let mut all: Vec<Self> = Self::FIRST.into_iter().collect();
+        all.extend(ClockTool::ALL.map(Self::Clock));
         all.extend(SkillTool::ALL.map(Self::Skill));
         all.extend(TextTool::ALL.map(Self::Text));
         all.sort_unstable_by_key(|tool| tool.name());
@@ -81,6 +85,7 @@ impl Builtin {
     /// The name clients and the protocol use.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Clock(tool) => tool.name(),
             Self::Skill(tool) => tool.name(),
             Self::Text(tool) => tool.name(),
             Self::CodeRun => "code.run",
@@ -104,8 +109,9 @@ impl Builtin {
     pub const fn floor(self) -> Grade {
         match self {
             Self::Skill(tool) => tool.floor(),
-            Self::Text(tool) => tool.floor(),
-            Self::MathCalculate
+            Self::Clock(_)
+            | Self::Text(_)
+            | Self::MathCalculate
             | Self::MemorySearch
             | Self::RunsReadOutput
             | Self::TimeNow
@@ -116,15 +122,10 @@ impl Builtin {
         }
     }
 
-    /// Whether it works only in an answer given with a playbook, since it reads or writes that
-    /// playbook's memories.
-    pub const fn needs_playbook(self) -> bool {
-        matches!(self, Self::MemorySearch | Self::MemorySuggest)
-    }
-
     /// What it does, in the words a model reads to decide when to call it.
     pub const fn description(self) -> &'static str {
         match self {
+            Self::Clock(tool) => tool.description(),
             Self::Skill(tool) => tool.description(),
             Self::Text(tool) => tool.description(),
             Self::CodeRun => described::CODE_RUN,
@@ -143,7 +144,8 @@ impl Builtin {
     /// The category whose level a person needs to use it, or `None` when anyone may.
     pub const fn category(self) -> Option<&'static str> {
         match self {
-            Self::Skill(_)
+            Self::Clock(_)
+            | Self::Skill(_)
             | Self::Text(_)
             | Self::CodeRun
             | Self::MathCalculate
@@ -271,7 +273,7 @@ fn output_of(info: &RunInfo, only: Option<usize>) -> Value {
     let summary = &info.summary;
     json!({
         "run": summary.id,
-        "workflow": summary.workflow,
+        "playbook": summary.playbook,
         "status": summary.status,
         "error": summary.error,
         "steps": steps,

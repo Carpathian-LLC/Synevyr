@@ -29,10 +29,7 @@ export function Agents() {
   const controllers = () => byController(api.loaded(runs) ?? []);
 
   return (
-    <Page
-      title="Agents"
-      lead="Apps and agents that can start runs."
-    >
+    <Page title="Agents" lead="Apps and agents that can start runs.">
       <Card
         icon="agents"
         title="Connect an Agent"

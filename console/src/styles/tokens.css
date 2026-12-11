@@ -62,6 +62,7 @@
   --sidebar-width: 15rem;
   --sidebar-gap: 0.625rem;
   --logo-height: 1.75rem;
+  --card-logo-size: 2rem;
   --content-width: 72rem;
   --input-height: 2.25rem;
   --button-large-height: 2.75rem;
@@ -72,6 +73,12 @@
   --stat-min-width: 11rem;
   --card-min-width: 20rem;
   --dialog-width: 34rem;
+  --canvas-height: 26rem;
+  --canvas-list-width: 14rem;
+  --canvas-dash: 6 4;
+  --canvas-line: 1.5px;
+  --canvas-hit: 14px;
+  --canvas-halo: 4px;
   --mark-size: 1.75rem;
   --switch-width: 2.25rem;
   --switch-height: 1.25rem;
@@ -83,4 +90,6 @@
   --working-dim: 0.32;
   --working-period: 1.15s;
   --working-step: 0.16s;
+  --files-tree-width: 18rem;
+  --editor-min-height: 24rem;
 }

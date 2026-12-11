@@ -152,7 +152,7 @@ fn link_leading_out_is_refused_and_left_out_of_the_list() {
 }
 
 #[test]
-fn files_lists_each_file_by_path_with_its_size_and_skips_folders() {
+fn files_lists_each_file_by_path_with_its_size_and_each_folder_apart() {
     let (_temp, folder) = folder();
     folder.write("b.txt", "bb").unwrap();
     folder.write("a/z.txt", "z").unwrap();
@@ -161,6 +161,7 @@ fn files_lists_each_file_by_path_with_its_size_and_skips_folders() {
     let shown: Vec<(&str, u64)> =
         listing.files.iter().map(|file| (file.path.as_str(), file.bytes)).collect();
     assert_eq!(shown, [("a/z.txt", 1), ("b.txt", 2)]);
+    assert_eq!(listing.folders, ["a", "empty"]);
     assert!(!listing.truncated);
     assert!(listing.files.iter().all(|file| file.modified_at > 0));
 }
@@ -230,21 +231,11 @@ fn over_limits_past_the_walk_limit_names_the_entries_walked_not_the_file_limit()
 }
 
 #[test]
-fn delete_removes_the_file_and_the_folders_it_left_empty() {
+fn usage_counts_files_but_not_folders() {
     let (_temp, folder) = folder();
-    folder.write("reports/q3/notes.txt", "x").unwrap();
-    folder.write("reports/keep.txt", "x").unwrap();
-    folder.delete("Reports/Q3/notes.txt").unwrap();
-    assert!(!folder.root().join("reports/q3").exists());
-    assert_eq!(paths(&folder), ["reports/keep.txt"]);
-}
-
-#[test]
-fn delete_folder_or_missing_file_is_refused() {
-    let (_temp, folder) = folder();
-    folder.write("reports/notes.txt", "x").unwrap();
-    assert!(folder.delete("reports").unwrap_err().to_string().contains("is a folder"));
-    assert!(matches!(folder.delete("gone.txt"), Err(SandboxError::NotFound(_))));
+    folder.write("a/b/c.txt", "cc").unwrap();
+    fs::create_dir(folder.root().join("empty")).unwrap();
+    assert_eq!(folder.usage().unwrap(), Usage { files: 1, bytes: 2, more: false });
 }
 
 #[test]

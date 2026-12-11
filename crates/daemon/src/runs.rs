@@ -21,7 +21,7 @@ pub use steer::{stand_call, steer};
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call, params: ListRunsParams) -> Result<Value, RpcError> {
-    let runs = call.shared.store.runs(params.workflow).await?;
+    let runs = call.shared.store.runs(params.playbook).await?;
     result(methods::RUN_LIST, &RunsResult { runs })
 }
 
@@ -54,10 +54,12 @@ pub async fn watch(call: &Call, params: RunParams) -> Result<Value, RpcError> {
 }
 
 /// Approves or rejects the step run `run` is waiting on, and answers once the run has moved
-/// on: past that step after an approval, finished after a rejection. A later approval step
-/// the run reaches doesn't hold the answer back. A model step waiting on a tool call has the
-/// call approved or declined, as `tool.decide` would, and answers once the call is running or
-/// declined. With `standing`, the run's later G2 calls of the same tool run without asking.
+/// on: past that step after an approval, finished after a rejection. A workflow's run asking
+/// whether to take a path moves past the step either way, since a path not taken ends nothing.
+/// A later approval step the run reaches doesn't hold the answer back. A model step waiting
+/// on a tool call has the call approved or declined, as `tool.decide` would, and answers once
+/// the call is running or declined. With `standing`, the run's later G2 calls of the same
+/// tool run without asking.
 ///
 /// # Errors
 ///
@@ -77,7 +79,7 @@ pub async fn approve(call: &Call, params: ApproveRunParams) -> Result<Value, Rpc
         next_change(call, &mut updates, params.run).await?;
         let run = load(call, params.run).await?;
         let passed = run.steps.get(position).is_some_and(|step| step.status == StepStatus::Done);
-        if run.summary.finished_at.is_some() || (params.approve && passed) {
+        if run.summary.finished_at.is_some() || passed {
             return result(methods::RUN_APPROVE, &run.summary);
         }
     }

@@ -2,7 +2,7 @@
 
 mod accounts;
 mod chat;
-mod hooks;
+mod connect;
 mod integrations;
 mod memories;
 mod playbooks;
@@ -12,6 +12,7 @@ mod suggestions;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod workflows;
 mod workspaces;
 
 use std::future::Future;
@@ -23,8 +24,8 @@ use serde_json::json;
 use synevyr_protocol::message::{MAX_LINE, Outcome, decode, encode, to_value};
 use synevyr_protocol::methods::{
     self, AddProviderParams, CancelParams, CatalogResult, ModelsResult, ProviderInfo,
-    ProvidersResult, RemoveProviderParams, RemoveWorkflowParams, RunChangedParams,
-    SaveWorkflowParams, StatusResult, VersionParams, VersionResult, WorkflowInfo, WorkflowsResult,
+    ProvidersResult, RemoveProviderParams, RunChangedParams, StatusResult, VersionParams,
+    VersionResult,
 };
 use synevyr_protocol::version::SUPPORTED;
 use synevyr_protocol::{Home, Message, Notification, Request, RequestId, Response};
@@ -196,40 +197,6 @@ impl Client {
         self.call(methods::MODEL_LIST, &json!({})).await
     }
 
-    /// Saves a workflow: a new one when `params.replaces` is `None`, otherwise an edit of the
-    /// saved workflow it names, renamed when the names differ.
-    ///
-    /// # Errors
-    ///
-    /// Fails with `INVALID_PARAMS` saying what's wrong with the workflow, or `WORKFLOW_EXISTS`
-    /// when another workflow holds its name, with [`synevyr_protocol::RpcError::field`]
-    /// pointing at the param to fix.
-    pub async fn save_workflow(
-        &mut self,
-        params: &SaveWorkflowParams,
-    ) -> Result<WorkflowInfo, ClientError> {
-        self.call(methods::WORKFLOW_SAVE, params).await
-    }
-
-    /// Every workflow with its most recent run.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the connection breaks.
-    pub async fn workflows(&mut self) -> Result<WorkflowsResult, ClientError> {
-        self.call(methods::WORKFLOW_LIST, &json!({})).await
-    }
-
-    /// Deletes a workflow, keeping its runs.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no workflow has that name.
-    pub async fn remove_workflow(&mut self, name: &str) -> Result<(), ClientError> {
-        let params = RemoveWorkflowParams { name: name.to_owned() };
-        self.call::<_, serde_json::Value>(methods::WORKFLOW_REMOVE, &params).await.map(drop)
-    }
-
     async fn send<P: Serialize>(
         &mut self,
         method: &str,
@@ -304,13 +271,6 @@ impl ForRequest for methods::IntegrationProgressParams {
 
 impl ForRequest for methods::SignInProgressParams {
     const METHOD: &'static str = methods::ACCOUNT_PROGRESS;
-    fn request(&self) -> &RequestId {
-        &self.request
-    }
-}
-
-impl ForRequest for methods::HookNotifiedParams {
-    const METHOD: &'static str = methods::HOOK_NOTIFIED;
     fn request(&self) -> &RequestId {
         &self.request
     }

@@ -4,8 +4,10 @@
 pub mod accounts;
 pub mod improvements;
 pub mod integrations;
+pub mod library;
 pub mod logs;
 pub mod runs;
+pub mod workflows;
 pub mod workspaces;
 #[macro_use]
 mod registry;
@@ -15,8 +17,8 @@ mod tests;
 use synevyr_protocol::methods::{
     AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, DecideCallParams, Grade,
     KeepMemoryParams, ListMemoriesParams, MemoryInfo, MemoryState, ModelsResult, PlaybookInfo,
-    ProviderInfo, SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult,
-    ToolCallInfo, ToolInfo, WorkflowInfo, WriteMemoryParams,
+    ProviderInfo, SavePlaybookParams, SaveSkillParams, SkillInfo, StatusResult, ToolCallInfo,
+    ToolInfo, WriteMemoryParams,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Runtime, State};
@@ -192,37 +194,15 @@ pub async fn decide_call(
     backend.decide_call(&DecideCallParams { call, approve, standing }).await
 }
 
-#[tauri::command]
-pub async fn workflows(backend: State<'_, Backend>) -> Result<Vec<WorkflowInfo>, CommandError> {
-    backend.workflows().await
-}
-
-/// Saves the workflow the editor holds. The console sends it as `spec`, with `replaces` naming
-/// the saved workflow it edits, so an edit or a rename never saves a second workflow.
-#[tauri::command]
-pub async fn save_workflow(
-    backend: State<'_, Backend>,
-    spec: SaveWorkflowParams,
-) -> Result<WorkflowInfo, CommandError> {
-    backend.save_workflow(&spec).await
-}
-
-#[tauri::command]
-pub async fn remove_workflow(
-    backend: State<'_, Backend>,
-    name: String,
-) -> Result<(), CommandError> {
-    backend.remove_workflow(&name).await
-}
-
-/// Every playbook, for the Playbooks screen and the pickers in Chat and the workflow editor.
+/// Every playbook, for the Playbooks screen, the picker in Chat and the Plays editor.
 #[tauri::command]
 pub async fn playbooks(backend: State<'_, Backend>) -> Result<Vec<PlaybookInfo>, CommandError> {
     backend.playbooks().await
 }
 
 /// Saves the playbook the editor holds. The console sends it as `spec`, with `replaces` naming
-/// the saved playbook it edits, so an edit or a rename never saves a second playbook.
+/// the saved playbook it edits, so an edit or a rename never saves a second playbook, and
+/// `workspace` naming the workspace a new one goes in.
 #[tauri::command]
 pub async fn save_playbook(
     backend: State<'_, Backend>,
@@ -231,7 +211,7 @@ pub async fn save_playbook(
     backend.save_playbook(&spec).await
 }
 
-/// Deletes a playbook. A playbook a saved workflow's step uses stays, and the error names the
+/// Deletes a playbook. A playbook a workflow's box runs stays, and the error names the
 /// workflows.
 #[tauri::command]
 pub async fn remove_playbook(
@@ -263,15 +243,17 @@ pub async fn remove_skill(backend: State<'_, Backend>, name: String) -> Result<(
     backend.remove_skill(&name).await
 }
 
-/// The memories of one playbook or all, suggested, kept or both, newest first. Each filter
-/// left out lists more.
+/// The project memories of `workspace`, the platform memories when `platform` is true, or
+/// both, suggested, kept or both, newest first. Each filter left out lists more.
 #[tauri::command]
 pub async fn memories(
     backend: State<'_, Backend>,
-    playbook: Option<String>,
+    workspace: Option<u64>,
+    platform: Option<bool>,
     state: Option<MemoryState>,
 ) -> Result<Vec<MemoryInfo>, CommandError> {
-    backend.memories(&ListMemoriesParams { playbook, state }).await
+    let platform = platform.unwrap_or_default();
+    backend.memories(&ListMemoriesParams { workspace, platform, state }).await
 }
 
 /// Keeps memory `id`, as written or with `text` in its place. Keeping a kept memory with new
@@ -285,14 +267,24 @@ pub async fn keep_memory(
     backend.keep_memory(&KeepMemoryParams { id, text }).await
 }
 
-/// Saves `text` as a kept memory of `playbook`.
+/// Saves `text` as a kept project memory of `workspace`, or a platform memory when it's left
+/// out.
 #[tauri::command]
 pub async fn write_memory(
     backend: State<'_, Backend>,
-    playbook: String,
+    workspace: Option<u64>,
     text: String,
 ) -> Result<MemoryInfo, CommandError> {
-    backend.write_memory(&WriteMemoryParams { playbook, text }).await
+    backend.write_memory(&WriteMemoryParams { workspace, text }).await
+}
+
+/// Makes memory `id` a platform memory, which answers in every workspace read.
+#[tauri::command]
+pub async fn promote_memory(
+    backend: State<'_, Backend>,
+    id: u64,
+) -> Result<MemoryInfo, CommandError> {
+    backend.promote_memory(id).await
 }
 
 /// Discards a suggested memory or forgets a kept one.
@@ -327,49 +319,65 @@ commands![
     grade_tool,
     auto_tool,
     decide_call,
-    workflows,
-    save_workflow,
-    remove_workflow,
     playbooks,
     save_playbook,
     remove_playbook,
+    library::copy_playbook,
+    library::update_playbook,
     skills,
     save_skill,
     remove_skill,
     memories,
     keep_memory,
     write_memory,
+    promote_memory,
     remove_memory,
     integrations::integrations,
     integrations::add_integration,
     integrations::refresh_integration,
     integrations::remove_integration,
     integrations::pick_program,
-    runs::run_workflow,
+    runs::run_playbook,
     runs::runs,
     runs::run,
     runs::watch_run,
     runs::approve_run,
     runs::steer_run,
     runs::cancel_run,
+    workspaces::create_workspace,
     workspaces::workspaces,
+    workspaces::rename_workspace,
+    workspaces::remove_workspace,
     workspaces::workspace_files,
     workspaces::read_workspace_file,
+    workspaces::save_workspace_file,
+    workspaces::make_workspace_path,
+    workspaces::move_workspace_path,
     workspaces::delete_workspace_file,
     workspaces::clear_workspace,
     workspaces::open_workspace_folder,
+    workflows::workflows,
+    workflows::save_workflow,
+    workflows::remove_workflow,
+    workflows::run_workflow,
     improvements::suggest_playbook,
     improvements::suggestions,
     improvements::keep_suggestion,
     improvements::discard_suggestion,
-    improvements::hooks,
-    improvements::save_hook,
-    improvements::remove_hook,
     accounts::account_status,
     accounts::sign_in,
     accounts::sign_out,
     accounts::access,
     accounts::apply_for_level,
+    accounts::content_status,
+    accounts::check_content,
     accounts::open_acceptable_use_policy,
+    accounts::open_carpathian_sign_up,
+    accounts::remote_connect,
+    accounts::turn_on_remote_connect,
+    accounts::turn_off_remote_connect,
+    accounts::decide_pairing,
+    accounts::unpair_browser,
+    accounts::carpathian_models,
     cancel,
 ];

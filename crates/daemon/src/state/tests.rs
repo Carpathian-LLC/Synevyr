@@ -1,9 +1,27 @@
+use std::path::Path;
+
 use synevyr_protocol::methods::RunStatus;
 
+use super::starters::retired::register_digest;
 use super::{INTERRUPTED, MIGRATIONS, ProviderRow, StateError, Store};
 
 /// How many migrations had run when run steps didn't yet keep their instruction.
 const BEFORE_INSTRUCTIONS: usize = 2;
+
+/// A store at `path`, set up as the daemon opens one, at the schema from before `migration`,
+/// so a test can write the rows that migration meets or run it over the tables it was written
+/// for. Opening `path` as a [`Store`] then runs every migration from `migration` on.
+pub(super) fn migrated_before(path: &Path, migration: &str) -> rusqlite::Connection {
+    let before = MIGRATIONS.iter().position(|sql| *sql == migration).unwrap();
+    let old = rusqlite::Connection::open(path).unwrap();
+    old.pragma_update(None, "foreign_keys", true).unwrap();
+    register_digest(&old).unwrap();
+    for sql in &MIGRATIONS[..before] {
+        old.execute_batch(sql).unwrap();
+    }
+    old.pragma_update(None, "user_version", i64::try_from(before).unwrap()).unwrap();
+    old
+}
 
 fn row(name: &str, models: &[&str]) -> ProviderRow {
     ProviderRow {

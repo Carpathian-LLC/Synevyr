@@ -155,10 +155,21 @@ ollama/qwen3
 
 Each model is named `provider/model`. This calls `model.list`, which asks every connected provider afresh, so a model you've just pulled into Ollama shows up here. A provider that doesn't answer is listed with its reason instead of hiding the rest.
 
-## 7. Ask
+## 7. Make a workspace
+
+Every chat happens in a workspace, a folder for one of your projects where the model can keep files. Make one before you ask:
 
 ```console
-$ synevyr ask --model ollama/llama3.2 "What does a router do, in one sentence?"
+$ synevyr workspace create Router
+Made workspace 1, Router, in /Users/you/Library/Application Support/ai.Carpathian.Synevyr/workspaces/1.
+```
+
+The number is the workspace's id, which `ask` takes next. [Workspaces](workspaces.md) shows what goes in one.
+
+## 8. Ask
+
+```console
+$ synevyr ask --workspace 1 --model ollama/llama3.2 "What does a router do, in one sentence?"
 A router forwards data between networks, choosing the path each packet takes.
 (ollama/llama3.2)
 ```
@@ -170,26 +181,26 @@ When only one model is connected, you can leave out `--model`. You can also name
 When `ask` can't pick a model, the line under the error names the command that helps, the same way step 5 names a flag. Asking before any provider is connected stops like this:
 
 ```console
-$ synevyr ask "What does a router do?"
+$ synevyr ask --workspace 1 "What does a router do?"
 error: No AI provider is connected. Connect one, then try again.
 Run `synevyr provider catalog` to see the platforms, then `synevyr provider add <platform>`.
 ```
 
 A model no connected provider offers points you to `synevyr models`, and several models with none named point you to `--model`.
 
-## 8. Stop an answer partway
+## 9. Stop an answer partway
 
 Ask for something long, then press Ctrl-C while it's printing:
 
 ```console
-$ synevyr ask "Write a long story about a lighthouse."
+$ synevyr ask --workspace 1 "Write a long story about a lighthouse."
 The keeper climbed the stairs^C
 error: Cancelled before it finished.
 ```
 
 The command sends `$/cancel`, and the daemon closes its request to the provider, so the model stops writing an answer you've stopped reading.
 
-## 9. Disconnect a provider
+## 10. Disconnect a provider
 
 ```console
 $ synevyr provider list
@@ -210,4 +221,4 @@ To stop the daemon, press Ctrl-C in its terminal. It prints `Stopped.` and remov
 
 ## Keywords
 
-tutorial, first answer, getting started, install, synevyr daemon, daemon log, daemon.log, synevyr status, provider catalog, provider add, provider list, provider remove, models, ask, API key, keychain, error, which flag to use, which command to run, no provider connected, --home, socket path too long, --name, --url, --key-stdin, name already connected, OpenAI, Anthropic, Gemini, Azure OpenAI, Carpathian AI, Ollama, LM Studio, local models, streaming, Windows line endings, carriage return, cancel, protocol.version, daemon.status, provider.catalog, provider.add, provider.list, provider.remove, model.list, session.complete, session.delta, $/cancel
+tutorial, first answer, getting started, install, synevyr daemon, daemon log, daemon.log, synevyr status, provider catalog, provider add, provider list, provider remove, models, workspace, synevyr workspace create, ask --workspace, ask, API key, keychain, error, which flag to use, which command to run, no provider connected, --home, socket path too long, --name, --url, --key-stdin, name already connected, OpenAI, Anthropic, Gemini, Azure OpenAI, Carpathian AI, Ollama, LM Studio, local models, streaming, Windows line endings, carriage return, cancel, protocol.version, daemon.status, provider.catalog, provider.add, provider.list, provider.remove, model.list, session.complete, session.delta, $/cancel

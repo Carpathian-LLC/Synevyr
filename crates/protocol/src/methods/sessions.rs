@@ -48,6 +48,10 @@ pub struct CompleteParams {
     /// answers lasts into its later answers. `None` keeps each approval to this answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// The workspace the chat works in: its folder is the only one the model's file and code
+    /// tools reach (protocol 1.6). Required: the daemon refuses a chat that names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<u64>,
 }
 
 /// Result of `session.complete`.

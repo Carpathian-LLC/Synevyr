@@ -1,13 +1,14 @@
 use synevyr_protocol::methods::{StepKind, StepStatus};
 
+use crate::fixtures::spec;
 use crate::state::Store;
-use crate::state::workflows::tests::spec;
 
 /// A store with a run of one model step, started, and its number.
 async fn running() -> (Store, u64) {
     let store = Store::in_memory().unwrap();
-    let workflow = store.save_workflow(spec("w", &[("Look", StepKind::Model)])).await.unwrap();
-    let run = store.start_run(&workflow, "app", "the brief").await.unwrap();
+    let playbook =
+        store.save_playbook(spec("w", &[("Look", StepKind::Model)]), None).await.unwrap();
+    let run = store.start_run(&playbook, "app", "the brief").await.unwrap();
     store.begin_step(run.id, 0, StepStatus::Running).await.unwrap();
     (store, run.id)
 }

@@ -1,19 +1,23 @@
-//! Workflow runs: starting one, following it, and everything a person sends it as it goes.
+//! Runs of a playbook: starting one, following it, and everything a person sends it as it goes.
 
-use synevyr_protocol::methods::{ApproveRunParams, RunInfo, RunSummary, RunWorkflowParams};
+use synevyr_protocol::methods::{ApproveRunParams, RunInfo, RunPlaybookParams, RunSummary};
 
 use super::Backend;
 use crate::error::CommandError;
 
 impl Backend {
-    /// Starts a run as `params` asks, with this app as its controller.
-    pub async fn start_run(&self, params: &RunWorkflowParams) -> Result<RunSummary, CommandError> {
-        Ok(self.client().await?.start_run(params).await?)
+    /// Starts a run of a playbook's Plays, or of one, as `params` asks, with this app as its
+    /// controller.
+    pub async fn start_playbook_run(
+        &self,
+        params: &RunPlaybookParams,
+    ) -> Result<RunSummary, CommandError> {
+        Ok(self.client().await?.run_playbook(params).await?)
     }
 
-    /// The most recent runs of `workflow`, or of every workflow, newest first.
-    pub async fn runs(&self, workflow: Option<&str>) -> Result<Vec<RunSummary>, CommandError> {
-        Ok(self.client().await?.runs(workflow).await?.runs)
+    /// The most recent runs of `playbook`, or of every playbook, newest first.
+    pub async fn runs(&self, playbook: Option<&str>) -> Result<Vec<RunSummary>, CommandError> {
+        Ok(self.client().await?.runs(playbook).await?.runs)
     }
 
     /// Run `run` with every step.

@@ -14,7 +14,7 @@ beforeEach(() => {
   deletes = 0;
   render(() => (
     <DeleteCard
-      thing="Workflow"
+      thing="Playbook"
       detail="Its runs stay."
       onDelete={() => {
         deletes += 1;
@@ -40,7 +40,7 @@ describe("DeleteCard", () => {
   it("delete_card_delete_gives_its_place_at_the_end_to_cancel", async () => {
     await pressFocused(button("Delete"));
     const shown = screen.getAllByRole("button");
-    expect(shown.map((each) => each.textContent)).toEqual(["Delete Workflow", "Cancel"]);
+    expect(shown.map((each) => each.textContent)).toEqual(["Delete Playbook", "Cancel"]);
     expect(document.activeElement).toBe(shown.at(-1));
   });
 
@@ -58,18 +58,18 @@ describe("DeleteCard", () => {
     "delete_card_confirm_pressed_again_by_%s_while_the_delete_goes_through_deletes_once",
     (_, detail) => {
       fireEvent.click(button("Delete"));
-      fireEvent.click(button("Delete Workflow"), { detail: 1 });
-      fireEvent.click(button("Delete Workflow"), { detail });
+      fireEvent.click(button("Delete Playbook"), { detail: 1 });
+      fireEvent.click(button("Delete Playbook"), { detail });
       expect(deletes).toBe(1);
     },
   );
 
   it("delete_card_confirm_pressed_again_after_the_delete_came_back_deletes_again", async () => {
     fireEvent.click(button("Delete"));
-    fireEvent.click(button("Delete Workflow"));
+    fireEvent.click(button("Delete Playbook"));
     cameBack();
     await settle();
-    fireEvent.click(button("Delete Workflow"));
+    fireEvent.click(button("Delete Playbook"));
     expect(deletes).toBe(2);
   });
 });

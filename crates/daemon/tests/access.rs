@@ -1,7 +1,7 @@
 //! Conformance: `access.list` and `access.apply` against a fake Carpathian, and how a level
 //! hides playbooks. A playbook in a gated category is hidden without its level: the list leaves
-//! it out, and a chat, a workflow step, a save or a removal that names it fails as an unknown
-//! name does. When entitlements are too old and Carpathian can't confirm them, a gated playbook
+//! it out, and a chat, a run, a workflow's box, a save or a removal that names it fails as an
+//! unknown name does. When entitlements are too old and Carpathian can't confirm them, a gated playbook
 //! is refused and a Basic one still runs.
 
 #![expect(
@@ -19,12 +19,11 @@ use synevyr_daemon::ENTITLEMENT_MAX_AGE;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     AccessResult, ApplyParams, ChatMessage, CompleteParams, CompleteResult, LevelStatus,
-    PlaybookSpec, Role, RunStatus, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec,
-    Wire, WorkflowSpec,
+    PlaybookSpec, Role, RunStatus, RunWorkflowParams, SavePlaybookParams, SaveWorkflowParams, Wire,
 };
 use synevyr_testkit::{
-    FakeCarpathian, FakeProvider, Reply, TestDaemon, at, carpathian_daemon, refusal,
-    refusal_with_message, watched,
+    FakeCarpathian, FakeProvider, Reply, TestDaemon, WORKSPACE, at, carpathian_daemon, model_play,
+    refusal, refusal_with_message, run_of, watched, workflow_of,
 };
 
 /// The one sentence a person reads whenever Carpathian can't be reached.
@@ -67,6 +66,7 @@ async fn chat(client: &mut Client, playbook: &str) -> Result<CompleteResult, Cli
         messages: vec![message],
         playbook: Some(playbook.to_owned()),
         conversation: None,
+        workspace: Some(WORKSPACE),
     };
     client.complete(&params, |_| {}, pending()).await
 }
@@ -82,28 +82,21 @@ fn firewall_review() -> PlaybookSpec {
         tools: vec!["time.now".into()],
         preauthorized: vec![],
         model: None,
+        plays: vec![model_play("Review", "Review the rules.")],
     }
 }
 
-/// A workflow called `review` of one step that uses `playbook`.
+/// A workflow called `review` in the test workspace whose one box runs `playbook`.
 fn reviewing(playbook: &str) -> SaveWorkflowParams {
-    let step = StepSpec {
-        name: "Review".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Review the rules.".into(),
-        playbook: Some(playbook.to_owned()),
-    };
-    let workflow =
-        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
-    SaveWorkflowParams { workflow, replaces: None }
+    let workflow = workflow_of("review", &[playbook]);
+    SaveWorkflowParams { workspace: WORKSPACE, workflow, replaces: None }
 }
 
 /// Signs in holding Defense Team and saves [`firewall_review`].
 async fn saved_while_held(client: &mut Client, carpathian: &FakeCarpathian) {
     carpathian.approve_level("defense-team");
     carpathian.sign_in(client).await.unwrap();
-    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None };
+    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None, workspace: None };
     client.save_playbook(&save).await.unwrap();
 }
 
@@ -179,7 +172,10 @@ async fn access_list_with_an_approval_that_ended_shows_it_ended_on_its_day() {
     fake.sign_in(&mut client).await.unwrap();
     let access = client.access().await.unwrap();
     let defense = access.levels.iter().find(|level| level.id == "defense-team").unwrap();
-    assert_eq!((defense.status, defense.reason.as_deref()), (LevelStatus::Ended, Some("2026-01-01")));
+    assert_eq!(
+        (defense.status, defense.reason.as_deref()),
+        (LevelStatus::Ended, Some("2026-01-01"))
+    );
 }
 
 #[tokio::test]
@@ -261,7 +257,8 @@ async fn access_apply_with_carpathian_offline_fails_with_the_one_unreachable_sen
     let (_daemon, mut client, fake) = carpathian_daemon().await;
     fake.sign_in(&mut client).await.unwrap();
     fake.configure(|settings| settings.offline = true);
-    let (code, _, message) = refusal_with_message(client.apply_for_level(&application("red-team")).await);
+    let (code, _, message) =
+        refusal_with_message(client.apply_for_level(&application("red-team")).await);
     assert_eq!((code, message.as_str()), (ErrorCode::CARPATHIAN_UNREACHABLE, UNREACHABLE));
 }
 
@@ -300,8 +297,10 @@ async fn playbook_save_and_remove_of_a_hidden_playbook_fail_as_an_unknown_name_d
     let edit = |replaces: &str| SavePlaybookParams {
         playbook: PlaybookSpec { category: "Writing".into(), ..firewall_review() },
         replaces: Some(replaces.to_owned()),
+        workspace: None,
     };
-    let hidden = refused_naming(client.save_playbook(&edit("Firewall review")).await, "Firewall review");
+    let hidden =
+        refused_naming(client.save_playbook(&edit("Firewall review")).await, "Firewall review");
     let unknown = refused_naming(client.save_playbook(&edit("Gone")).await, "Gone");
     assert_eq!(hidden, unknown);
     assert_eq!((hidden.0, hidden.1.as_deref()), (ErrorCode::PLAYBOOK_NOT_FOUND, Some("/replaces")));
@@ -317,8 +316,11 @@ async fn playbook_save_and_remove_of_a_hidden_playbook_fail_as_an_unknown_name_d
 #[tokio::test]
 async fn playbook_save_in_a_gated_category_without_its_level_is_refused_at_the_category() {
     let (_daemon, mut client, carpathian) = carpathian_daemon().await;
-    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None };
-    assert_eq!(refusal(client.save_playbook(&save).await), at(ErrorCode::INVALID_PARAMS, "/category"));
+    let save = SavePlaybookParams { playbook: firewall_review(), replaces: None, workspace: None };
+    assert_eq!(
+        refusal(client.save_playbook(&save).await),
+        at(ErrorCode::INVALID_PARAMS, "/category")
+    );
     assert!(!listed(&mut client).await.contains(&"Firewall review".to_owned()));
     carpathian.approve_level("defense-team");
     carpathian.sign_in(&mut client).await.unwrap();
@@ -347,12 +349,19 @@ async fn session_complete_with_a_gated_playbook_is_hidden_once_its_approval_has_
 }
 
 #[tokio::test]
-async fn workflow_run_step_with_a_hidden_playbook_fails_as_an_unknown_name_would() {
+async fn workflow_run_of_a_box_running_a_hidden_playbook_fails_as_an_unknown_name_would() {
     let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
     saved_while_held(&mut client, &carpathian).await;
     client.save_workflow(&reviewing("Firewall review")).await.unwrap();
     client.sign_out().await.unwrap();
-    let run = client.run_workflow("review", "the rules").await.unwrap();
+    let params = RunWorkflowParams {
+        workspace: WORKSPACE,
+        workflow: "review".into(),
+        input: "the rules".into(),
+        automatic: false,
+        max_turns: None,
+    };
+    let run = client.run_workflow(&params).await.unwrap();
     let failed = watched(&mut client, run.id).await;
     assert_eq!(failed.summary.status, RunStatus::Failed);
     let error = failed.steps[0].error.as_deref().unwrap_or_default();
@@ -361,14 +370,25 @@ async fn workflow_run_step_with_a_hidden_playbook_fails_as_an_unknown_name_would
 }
 
 #[tokio::test]
-async fn workflow_save_with_a_step_naming_a_hidden_playbook_fails_as_an_unknown_name_does() {
+async fn workflow_save_or_playbook_run_naming_a_hidden_playbook_fails_as_an_unknown_name_does() {
     let (_daemon, mut client, carpathian) = carpathian_daemon().await;
     saved_while_held(&mut client, &carpathian).await;
     client.sign_out().await.unwrap();
-    let hidden = refused_naming(client.save_workflow(&reviewing("Firewall review")).await, "Firewall review");
+    let hidden = refused_naming(
+        client.save_workflow(&reviewing("Firewall review")).await,
+        "Firewall review",
+    );
     let unknown = refused_naming(client.save_workflow(&reviewing("Gone")).await, "Gone");
     assert_eq!(hidden, unknown);
-    assert_eq!(hidden.0, ErrorCode::PLAYBOOK_NOT_FOUND);
+    assert_eq!(
+        (hidden.0, hidden.1.as_deref()),
+        (ErrorCode::PLAYBOOK_NOT_FOUND, Some("/boxes/0/playbook"))
+    );
+    let run = |name: &str| run_of(name, "the rules");
+    let hidden =
+        refused_naming(client.run_playbook(&run("Firewall review")).await, "Firewall review");
+    let unknown = refused_naming(client.run_playbook(&run("Gone")).await, "Gone");
+    assert_eq!(hidden, unknown);
 }
 
 /// Defense and Security Testing wait on Carpathian once what the daemon knows is old; Basic

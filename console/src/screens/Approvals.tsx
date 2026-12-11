@@ -18,10 +18,7 @@ export function Approvals() {
   const stepsDone = (id: number) => waitingRuns().find((run) => run.id === id)?.steps_done ?? 0;
 
   return (
-    <Page
-      title="Approvals"
-      lead="Work that's waiting for your OK."
-    >
+    <Page title="Approvals" lead="Work that's waiting for your OK.">
       <Show
         when={waiting().length > 0}
         fallback={
@@ -65,7 +62,7 @@ function Waiting(props: { id: number; done: number; onDecided: () => Promise<voi
       {(found) => (
         <Card
           icon="clock"
-          title={found().workflow}
+          title={found().playbook}
           detail={`Run ${found().id}, started by ${found().controller} ${ago(found().started_at, nowSeconds()).toLowerCase()}`}
           actions={
             <Button kind="quiet" icon="next" onClick={() => go({ to: "run", id: found().id })}>

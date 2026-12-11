@@ -1,9 +1,10 @@
 use synevyr_protocol::methods::{
-    Role, RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepSpec, StepStatus, WorkflowSpec,
+    Role, RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepStatus,
 };
 
 use super::{Active, Engine, conversation, with_partial};
 use crate::fixtures::shared_in;
+use crate::fixtures::spec;
 use crate::state::{StepResult, Store};
 
 /// How many runs meet the daemon's stop with a decision already sent. A stop that lost to the
@@ -13,7 +14,9 @@ const DECIDED_AS_IT_STOPS: usize = 32;
 fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
     let summary = RunSummary {
         id,
-        workflow: "w".into(),
+        playbook: "w".into(),
+        workflow: None,
+        play: None,
         controller: "app".into(),
         status: RunStatus::Running,
         steps_done: 0,
@@ -21,7 +24,6 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
         error: None,
         started_at: 0,
         finished_at: None,
-        started_by: None,
     };
     let steps = statuses
         .iter()
@@ -39,6 +41,8 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
             calls: Vec::new(),
             playbook: None,
             goal_check: None,
+            automatic: false,
+            run: None,
         })
         .collect();
     RunInfo { summary, input: "in".into(), steps }
@@ -98,16 +102,8 @@ fn load_run_as_its_step_ends_still_shows_what_the_step_streamed() {
         tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).build().unwrap();
     runtime.block_on(async {
         let store = Store::in_memory().unwrap();
-        let step = StepSpec {
-            name: "Draft".into(),
-            kind: StepKind::Model,
-            model: None,
-            instruction: String::new(),
-            playbook: None,
-        };
-        let spec = WorkflowSpec { name: "w".into(), description: String::new(), steps: vec![step] };
-        let workflow = store.save_workflow(spec).await.unwrap();
-        let id = store.start_run(&workflow, "app", "in").await.unwrap().id;
+        let playbook = store.save_playbook(spec("w", &[("Draft", StepKind::Model)]), None).await;
+        let id = store.start_run(&playbook.unwrap(), "app", "in").await.unwrap().id;
         store.begin_step(id, 0, StepStatus::Running).await.unwrap();
         let engine = engine_with(id, Some((0, "half")));
         let load = engine.load_run(&store, id);
@@ -165,19 +161,11 @@ fn approval_decided_as_the_daemon_stops_stays_waiting_for_the_next_start() {
     runtime.block_on(async {
         let folder = tempfile::tempdir().unwrap();
         let shared = shared_in(folder.path()).unwrap();
-        let step = |name: &str, kind| StepSpec {
-            name: name.into(),
-            kind,
-            model: None,
-            instruction: String::new(),
-            playbook: None,
-        };
-        let steps = vec![step("Check", StepKind::Approval), step("Send", StepKind::Model)];
-        let spec = WorkflowSpec { name: "w".into(), description: String::new(), steps };
-        let workflow = shared.store.save_workflow(spec).await.unwrap();
+        let plays = spec("w", &[("Check", StepKind::Approval), ("Send", StepKind::Model)]);
+        let playbook = shared.store.save_playbook(plays, None).await.unwrap();
         let mut ids = Vec::new();
         for _ in 0..DECIDED_AS_IT_STOPS {
-            let id = shared.store.start_run(&workflow, "app", "in").await.unwrap().id;
+            let id = shared.store.start_run(&playbook, "app", "in").await.unwrap().id;
             shared.store.begin_step(id, 0, StepStatus::Waiting).await.unwrap();
             ids.push(id);
         }

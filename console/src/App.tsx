@@ -1,23 +1,27 @@
 import {
   type Accessor,
   Match,
+  type ParentProps,
   type Resource,
   Switch,
   createMemo,
   createResource,
   createSignal,
+  untrack,
 } from "solid-js";
 
 import * as api from "./api";
 import { createChat } from "./chat";
 import { CategoryChoices, createCategoryChoices } from "./components/Categories";
 import { Sidebar, type SidebarGroup } from "./components/Sidebar";
+import { WorkspaceSwitcher } from "./components/WorkspaceSwitcher";
 import { LIVE_MS, Nav, Recount, type Route, type Section, every, sectionOf } from "./nav";
 import { Access } from "./screens/Access";
 import { Agents } from "./screens/Agents";
 import { Approvals } from "./screens/Approvals";
 import { Chat } from "./screens/Chat";
 import { Connections } from "./screens/Connections";
+import { Files } from "./screens/Files";
 import { Home } from "./screens/Home";
 import { IntegrationEditor } from "./screens/IntegrationEditor";
 import { Integrations } from "./screens/Integrations";
@@ -33,45 +37,58 @@ import { Skills } from "./screens/Skills";
 import { Toolkit } from "./screens/Toolkit";
 import { WorkflowEditor } from "./screens/WorkflowEditor";
 import { Workflows } from "./screens/Workflows";
-import { Workspaces } from "./screens/Workspaces";
+import { WorkspaceChoice, createWorkspaceChoice } from "./workspace";
 
-function createSidebarGroups(
-  waiting: Accessor<number>,
-  suggested: Accessor<number>,
-): SidebarGroup<Section>[] {
+interface Counts {
+  waiting: Accessor<number>;
+  project: Accessor<number>;
+  platform: Accessor<number>;
+}
+
+function createSidebarGroups(counts: Counts): SidebarGroup<Section>[] {
   return [
     {
-      label: "Work",
+      label: "This Workspace",
       items: [
-        { key: "home", label: "Home", icon: "home" },
-        { key: "workspaces", label: "Workspaces", icon: "workspaces" },
+        { key: "home", label: "Overview", icon: "home" },
         { key: "chat", label: "Chat", icon: "chat" },
+        { key: "workflows", label: "Workflows", icon: "workflows" },
+        { key: "playbooks", label: "Playbooks", icon: "playbooks" },
+        { key: "runs", label: "Runs", icon: "runs" },
         {
           key: "approvals",
           label: "Approvals",
           icon: "approvals",
           get count() {
-            return waiting();
+            return counts.waiting();
           },
         },
-        { key: "workflows", label: "Workflows", icon: "workflows" },
-        { key: "runs", label: "Runs", icon: "runs" },
+        { key: "files", label: "Files", icon: "folder" },
+        {
+          key: "memories",
+          label: "Project Memories",
+          icon: "memories",
+          get count() {
+            return counts.project();
+          },
+        },
       ],
     },
     {
-      label: "Library",
+      label: "Shared",
       items: [
-        { key: "playbooks", label: "Playbooks", icon: "playbooks" },
+        { key: "library", label: "Playbook Library", icon: "library" },
         { key: "toolkit", label: "Toolkit", icon: "toolkit" },
         { key: "skills", label: "Skills", icon: "skills" },
         {
-          key: "memories",
-          label: "Memories",
+          key: "platform-memories",
+          label: "Platform Memories",
           icon: "memories",
           get count() {
-            return suggested();
+            return counts.platform();
           },
         },
+        { key: "integrations", label: "Integrations", icon: "integrations" },
       ],
     },
     {
@@ -79,7 +96,6 @@ function createSidebarGroups(
       items: [
         { key: "agents", label: "Agents", icon: "agents" },
         { key: "connections", label: "Connections", icon: "connections" },
-        { key: "integrations", label: "Integrations", icon: "integrations" },
         { key: "access", label: "Access", icon: "lock" },
         { key: "settings", label: "Settings", icon: "settings" },
       ],
@@ -94,10 +110,20 @@ function createCount<T>(listing: Resource<T[]>, counted: (listed: T[]) => number
   }, 0);
 }
 
+function Choices(props: ParentProps<{ workspaces: WorkspaceChoice }>) {
+  const categories = createCategoryChoices();
+  const workspaces = untrack(() => props.workspaces);
+  return (
+    <CategoryChoices.Provider value={categories}>
+      <WorkspaceChoice.Provider value={workspaces}>{props.children}</WorkspaceChoice.Provider>
+    </CategoryChoices.Provider>
+  );
+}
+
 export function App() {
   const [route, setRoute] = createSignal<Route>({ to: "home" });
   const chat = createChat();
-  const categoryChoices = createCategoryChoices();
+  const workspaces = createWorkspaceChoice();
   const [runs, { refetch }] = createResource(() => api.runs());
   const [suggestions, { refetch: refetchSuggestions }] = createResource(() =>
     api.memories({ state: "suggested" }),
@@ -107,12 +133,21 @@ export function App() {
     void refetchSuggestions();
   };
   every(LIVE_MS, recount);
-  const waiting = createCount(
-    runs,
-    (listed) => listed.filter((run) => run.status === "waiting").length,
-  );
-  const suggested = createCount(suggestions, (listed) => listed.length);
-  const sections = createSidebarGroups(waiting, suggested);
+  const [content, { refetch: recheckContent }] = createResource(() => api.contentStatus());
+  every(LIVE_MS, () => {
+    void recheckContent();
+  });
+  const downloading = () => api.loaded(content)?.state === "downloading";
+  const suggestedIn = (workspace: Accessor<number | null | undefined>) =>
+    createCount(
+      suggestions,
+      (listed) => listed.filter((memory) => memory.workspace === workspace()).length,
+    );
+  const sections = createSidebarGroups({
+    waiting: createCount(runs, (listed) => listed.filter((run) => run.status === "waiting").length),
+    project: suggestedIn(() => workspaces.current()?.id),
+    platform: suggestedIn(() => null),
+  });
 
   const at = <K extends Route["to"]>(to: K) => {
     const current = route();
@@ -122,9 +157,11 @@ export function App() {
   return (
     <Nav.Provider value={setRoute}>
       <Recount.Provider value={recount}>
-        <CategoryChoices.Provider value={categoryChoices}>
+        <Choices workspaces={workspaces}>
           <div class="shell">
             <Sidebar
+              top={<WorkspaceSwitcher />}
+              activity={downloading() ? "Downloading content" : undefined}
               groups={sections}
               current={sectionOf(route())}
               onSelect={(to) => setRoute({ to } as Route)}
@@ -139,16 +176,21 @@ export function App() {
               <Match when={at("approvals")}>
                 <Approvals />
               </Match>
+              <Match when={at("runs")}>
+                <Runs />
+              </Match>
+              <Match when={at("run")} keyed>
+                {(current) => <RunView id={current.id} />}
+              </Match>
               <Match when={at("workflows")}>
-                {(current) => <Workflows launch={current().launch} />}
+                <Workflows />
               </Match>
               <Match when={at("workflow")}>
                 {(current) => <WorkflowEditor name={current().name} />}
               </Match>
-              <Match when={at("runs")}>
-                <Runs />
+              <Match when={at("files")}>
+                <Files />
               </Match>
-              <Match when={at("run")}>{(current) => <RunView id={current().id} />}</Match>
               <Match when={at("agents")}>
                 <Agents />
               </Match>
@@ -169,12 +211,16 @@ export function App() {
                 <Settings />
               </Match>
               <Match when={at("playbooks")}>
-                <Playbooks />
+                <Playbooks scope="workspace" />
+              </Match>
+              <Match when={at("library")}>
+                <Playbooks scope="library" />
               </Match>
               <Match when={at("playbook")}>
                 {(current) => (
                   <PlaybookEditor
                     name={current().name}
+                    library={current().library === true}
                     onRenamed={(from, to) => chat.renamePlaybook(from, to)}
                   />
                 )}
@@ -187,14 +233,14 @@ export function App() {
               </Match>
               <Match when={at("skill")}>{(current) => <SkillEditor name={current().name} />}</Match>
               <Match when={at("memories")}>
-                <Memories />
+                <Memories scope="project" />
               </Match>
-              <Match when={at("workspaces")}>
-                <Workspaces />
+              <Match when={at("platform-memories")}>
+                <Memories scope="platform" />
               </Match>
             </Switch>
           </div>
-        </CategoryChoices.Provider>
+        </Choices>
       </Recount.Provider>
     </Nav.Provider>
   );

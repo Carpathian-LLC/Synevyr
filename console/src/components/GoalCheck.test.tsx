@@ -79,11 +79,4 @@ describe("GoalCheck in RunView", () => {
     await settle();
     expect(screen.queryByRole("group", { name: CHECK })).toBeNull();
   });
-
-  it("run_view_hook_started_run_names_the_hook_and_the_run_behind_it", async () => {
-    answer("watch_run", () => fullRun({ id: 8, started_by: { hook: 3, run: 7 } }));
-    render(() => <RunView id={8} />);
-    await settle();
-    expect(screen.queryByText("Run 8, started by hook 3 after run 7")).not.toBeNull();
-  });
 });

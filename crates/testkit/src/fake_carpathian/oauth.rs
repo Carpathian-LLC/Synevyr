@@ -25,7 +25,13 @@ pub(super) struct Authorization {
     pub(super) redirect_uri: String,
     pub(super) state: String,
     pub(super) challenge: String,
+    pub(super) scope: String,
 }
+
+/// Remote connect's scope.
+pub(super) const CONNECT_SCOPE: &str = "synevyr.connect";
+/// The scopes Synevyr asks for: access, and remote connect.
+const SCOPES: [&str; 2] = ["synevyr", CONNECT_SCOPE];
 
 /// The authorization request in `url`, when it's the one the contract describes.
 pub(super) fn authorization(issuer: &str, url: &str) -> io::Result<Authorization> {
@@ -38,9 +44,9 @@ pub(super) fn authorization(issuer: &str, url: &str) -> io::Result<Authorization
     let expected = [
         ("response_type", "code"),
         ("client_id", CLIENT_ID),
-        ("scope", "synevyr"),
         ("code_challenge_method", "S256"),
         ("resource", resource.as_str()),
+        ("service", "synevyr"),
     ];
     for (name, value) in expected {
         if query.get(name).map(String::as_str) != Some(value) {
@@ -48,6 +54,9 @@ pub(super) fn authorization(issuer: &str, url: &str) -> io::Result<Authorization
         }
     }
     let field = |name: &str| query.get(name).filter(|value| !value.is_empty()).cloned();
+    let Some(scope) = field("scope").filter(|scope| SCOPES.contains(&scope.as_str())) else {
+        return Err(io::Error::other("the authorization URL's scope isn't one Synevyr has"));
+    };
     let redirect_uri = field("redirect_uri").filter(|uri| redirects_here(uri));
     let (Some(redirect_uri), Some(state), Some(challenge)) =
         (redirect_uri, field("state"), field("code_challenge"))
@@ -56,7 +65,7 @@ pub(super) fn authorization(issuer: &str, url: &str) -> io::Result<Authorization
             "the authorization URL lacks a loopback redirect, state or challenge",
         ));
     };
-    Ok(Authorization { redirect_uri, state, challenge })
+    Ok(Authorization { redirect_uri, state, challenge, scope })
 }
 
 /// Whether `uri` is `http://127.0.0.1:{port}/callback` and nothing more.
@@ -79,7 +88,7 @@ pub(super) fn discovery(issuer: &str, state: &State) -> Answer {
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none"],
-        "scopes_supported": ["synevyr"],
+        "scopes_supported": SCOPES,
     });
     if settings.revocation
         && let Some(fields) = document.as_object_mut()
@@ -118,7 +127,8 @@ pub(super) fn token(issuer: &str, state: &mut State, body: &str) -> Answer {
 fn exchange(state: &mut State, code: &str, redirect_uri: &str, verifier: &str) -> Option<Value> {
     let grant = state.codes.remove(code)?;
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    (grant.redirect_uri == redirect_uri && grant.challenge == challenge).then(|| tokens(state))
+    (grant.redirect_uri == redirect_uri && grant.challenge == challenge)
+        .then(|| tokens(state, &grant.scope))
 }
 
 /// New tokens for `refresh`, which is spent. A spent one presented again ends the whole
@@ -131,23 +141,33 @@ fn rotate(state: &mut State, refresh: &str) -> Option<Value> {
     }
     state.refresh.remove(refresh).then(|| {
         state.spent.insert(refresh.to_owned());
-        tokens(state)
+        let scope = state.scopes.get(refresh).cloned().unwrap_or_default();
+        tokens(state, &scope)
     })
 }
 
-/// A fresh access and refresh token.
-fn tokens(state: &mut State) -> Value {
+/// A fresh access and refresh token for `scope`. Remote connect's carry the organization
+/// the person picked.
+fn tokens(state: &mut State, scope: &str) -> Value {
     let access = state.mint("access");
     let refresh = state.mint("refresh");
     state.access.insert(access.clone());
     state.refresh.insert(refresh.clone());
-    json!({
+    state.scopes.insert(access.clone(), scope.to_owned());
+    state.scopes.insert(refresh.clone(), scope.to_owned());
+    let mut tokens = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": state.settings.expires_in.as_secs(),
         "refresh_token": refresh,
-        "scope": "synevyr",
-    })
+        "scope": scope,
+    });
+    if scope == CONNECT_SCOPE
+        && let Some(fields) = tokens.as_object_mut()
+    {
+        fields.insert("organization".to_owned(), state.settings.organization.clone());
+    }
+    tokens
 }
 
 /// `POST /oauth/revoke` (RFC 7009). Revoking a refresh token ends its access tokens too.

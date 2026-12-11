@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use tokio::time::Instant;
 
-use super::{CLIENT_ID, Carpathian, CarpathianError, Metadata, REQUEST_LIMIT, json_of};
+use super::{CLIENT_ID, Carpathian, CarpathianError, Metadata, REQUEST_LIMIT, emptied, json_of};
 use crate::secrets::Secret;
 
 /// The only token type Synevyr accepts.
@@ -22,6 +22,17 @@ pub struct Tokens {
     pub expires: Instant,
     /// The new refresh token, when Carpathian sent one.
     pub refresh: Option<Secret>,
+    /// The organization a remote connect sign-in was granted for.
+    pub organization: Option<Organization>,
+}
+
+/// The organization a person picked on Carpathian's consent page for remote connect.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Organization {
+    /// Carpathian's id for it.
+    pub id: String,
+    /// Its name, as the person reads it.
+    pub name: String,
 }
 
 /// The token endpoint's answer.
@@ -32,6 +43,8 @@ struct Granted {
     expires_in: u64,
     #[serde(default)]
     refresh_token: Option<String>,
+    #[serde(default)]
+    organization: Option<Organization>,
 }
 
 /// The code a sign-in's redirect brought back, with what ties it to that sign-in.
@@ -100,11 +113,7 @@ impl Carpathian {
             ("client_id", CLIENT_ID),
         ];
         let request = self.http.post(endpoint).form(&form).timeout(REQUEST_LIMIT);
-        let response = request.send().await.map_err(CarpathianError::from_http)?;
-        if response.status().is_success() {
-            return Ok(());
-        }
-        json_of::<serde_json::Value>(response).await.map(|_| ())
+        emptied(request.send().await.map_err(CarpathianError::from_http)?).await
     }
 
     /// Posts `form` to the token endpoint at `endpoint`.
@@ -124,6 +133,7 @@ impl Carpathian {
             access: Secret::new(granted.access_token),
             expires: now.checked_add(Duration::from_secs(granted.expires_in)).unwrap_or(now),
             refresh: granted.refresh_token.map(Secret::new),
+            organization: granted.organization,
         })
     }
 }

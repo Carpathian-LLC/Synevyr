@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use synevyr_protocol::methods::Wire;
 use synevyr_protocol::{ErrorCode, Message, Response, message::Outcome};
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon};
+use synevyr_testkit::{FakeProvider, Reply, TestDaemon, WORKSPACE, make_workspace};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
@@ -44,8 +44,9 @@ impl Raw {
 
     async fn negotiated(daemon: &TestDaemon) -> Self {
         let mut raw = Self::open(daemon).await;
+        let versions = [synevyr_protocol::version::CURRENT];
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "protocol.version",
-                           "params": {"client": "raw/1", "versions": [{"major": 1, "minor": 0}]}});
+                           "params": {"client": "raw/1", "versions": versions}});
         assert!(matches!(raw.exchange(&hello.to_string()).await.outcome, Outcome::Result(_)));
         raw
     }
@@ -71,10 +72,11 @@ async fn protocol_version_agrees_and_reports_the_daemon_release() {
 }
 
 #[tokio::test]
-async fn protocol_version_with_no_shared_major_is_refused_with_the_supported_list() {
+async fn protocol_version_from_a_protocol_one_client_is_refused_with_the_supported_list() {
+    // Protocol 1 shipped in no release, so 2.0 drops it rather than serving it a cycle longer.
     let daemon = TestDaemon::start().await.unwrap();
     let mut raw = Raw::open(&daemon).await;
-    let params = json!({"client": "old/0", "versions": [{"major": 0, "minor": 9}]});
+    let params = json!({"client": "old/1", "versions": [{"major": 1, "minor": 6}]});
     let response = raw.exchange(&request(1, "protocol.version", &params)).await;
     assert_eq!(code(&response), ErrorCode::VERSION_UNSUPPORTED);
     let Outcome::Error(error) = response.outcome else { unreachable!() };
@@ -177,20 +179,30 @@ async fn playbook_methods_before_protocol_version_are_refused() {
 #[tokio::test]
 async fn workspace_methods_before_protocol_version_are_refused_and_delete_nothing() {
     let daemon = TestDaemon::start().await.unwrap();
-    let kept = daemon.home().workspaces().join("general/kept.txt");
-    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let kept = daemon.home().workspaces().join(WORKSPACE.to_string()).join("kept.txt");
     std::fs::write(&kept, "kept").unwrap();
     let mut raw = Raw::open(&daemon).await;
     let calls = [
+        ("workspace.create", json!({"name": "Other"})),
         ("workspace.list", json!({})),
-        ("workspace.files", json!({})),
-        ("workspace.read", json!({"path": "kept.txt"})),
-        ("workspace.delete", json!({"path": "kept.txt"})),
-        ("workspace.clear", json!({})),
+        ("workspace.rename", json!({"workspace": WORKSPACE, "name": "Other"})),
+        ("workspace.remove", json!({"workspace": WORKSPACE})),
+        ("workspace.files", json!({"workspace": WORKSPACE})),
+        ("workspace.read", json!({"workspace": WORKSPACE, "path": "kept.txt"})),
+        ("workspace.save", json!({"workspace": WORKSPACE, "path": "kept.txt", "text": "gone"})),
+        ("workspace.make", json!({"workspace": WORKSPACE, "path": "made", "folder": true})),
+        ("workspace.move", json!({"workspace": WORKSPACE, "path": "kept.txt", "to": "moved.txt"})),
+        ("workspace.delete", json!({"workspace": WORKSPACE, "path": "kept.txt"})),
+        ("workspace.clear", json!({"workspace": WORKSPACE})),
     ];
     for (id, (method, params)) in (1..).zip(calls) {
         let response = raw.exchange(&request(id, method, &params)).await;
         assert_eq!(code(&response), ErrorCode::NOT_NEGOTIATED, "{method}");
     }
-    assert!(kept.is_file(), "a refused call deleted a file");
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept", "a refused call changed a file");
+    assert!(!kept.with_file_name("made").exists(), "a refused call made a folder");
+    let listed = daemon.client().await.unwrap().workspaces().await.unwrap().workspaces;
+    let names: Vec<&str> = listed.iter().map(|info| info.name.as_str()).collect();
+    assert_eq!(names, ["Project"], "a refused call changed the workspaces");
 }

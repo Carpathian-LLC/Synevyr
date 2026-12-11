@@ -4,8 +4,11 @@
 
 use std::collections::HashMap;
 
-use synevyr_protocol::methods::{CallGrant, CallStatus, GOAL_TOOL, Grade, ToolCallInfo};
+use synevyr_protocol::methods::{
+    BLOCKED_TOOL, CallGrant, CallStatus, GOAL_TOOL, Grade, ToolCallInfo,
+};
 
+use super::budget::note_message;
 use super::goal::instruction;
 use super::role::unknown;
 use super::{Conversation, DECLINED, Halt, Host, Place, pass_on};
@@ -23,7 +26,7 @@ enum Clearance {
 
 impl<H: Host> Conversation<'_, H> {
     /// Round `round`'s calls as the store keeps them, each pending, at the grade its tool runs
-    /// at now. A goal report is G0, since it only ends the model's own work.
+    /// at now. A goal or problem report is G0, since it only ends the model's own work.
     pub(super) async fn stored(
         &self,
         round: usize,
@@ -31,8 +34,8 @@ impl<H: Host> Conversation<'_, H> {
     ) -> Result<StoredRound, Halt> {
         let raised = self.shared.store.tool_grades().await?;
         let calls = (0..).zip(&completion.calls).map(|(seq, call)| {
-            let (tool, grade) = if self.is_goal_call(&call.name) {
-                (GOAL_TOOL.to_owned(), Grade::G0)
+            let (tool, grade) = if let Some(own) = self.own_report(&call.name) {
+                (own.to_owned(), Grade::G0)
             } else {
                 let tool = self.role.offered(&self.shared.tools, &call.name);
                 let name = tool.as_ref().map(|tool| tool.name().to_owned());
@@ -58,7 +61,20 @@ impl<H: Host> Conversation<'_, H> {
             text: completion.text.clone(),
             calls: calls.collect(),
             echo: completion.echo().cloned(),
+            note: self.budget.note.clone(),
         })
+    }
+
+    /// The name clients know `called` by when it's one of the loop's own reports, or `None`
+    /// for any other tool.
+    fn own_report(&self, called: &str) -> Option<&'static str> {
+        if self.is_goal_call(called) {
+            Some(GOAL_TOOL)
+        } else if self.is_blocked_call(called) {
+            Some(BLOCKED_TOOL)
+        } else {
+            None
+        }
     }
 
     /// Settles round `round`'s `calls` in order and returns what goes back to the model.
@@ -106,6 +122,9 @@ impl<H: Host> Conversation<'_, H> {
         if self.is_goal_call(&call.called) {
             return self.report(place, &mut call.info).await;
         }
+        if self.is_blocked_call(&call.called) {
+            return self.blocked(place, &mut call.info).await;
+        }
         let Some(tool) = self.role.offered(&self.shared.tools, &call.called) else {
             let why = unknown(&call.called, &self.role.tools);
             return self.change(place, &mut call.info, CallStatus::Failed, Some(why)).await;
@@ -132,6 +151,7 @@ impl<H: Host> Conversation<'_, H> {
             store: &shared.store,
             account: &shared.account,
             playbook: self.role.playbook(),
+            workspace: self.ask.workspace,
             made_in: self.host.made_in(),
         };
         let ran = tokio::select! {
@@ -147,15 +167,19 @@ impl<H: Host> Conversation<'_, H> {
     }
 
     /// Whether a call of `tool` at `grade` runs without asking a person: below G2 it does; at
-    /// any grade it does when a person set the tool to Auto, read as the call is about to run;
-    /// at G2 it does on the playbook's pre-authorization, or else on a standing approval a
-    /// person gave the run; at G3 nothing else lets it.
+    /// any grade it does when a person set the tool to Auto, read as the call is about to run,
+    /// or set the run's Play to run automatically; at G2 it does on the playbook's
+    /// pre-authorization, or else on a standing approval a person gave the run; at G3 nothing
+    /// else lets it.
     async fn clearance(&mut self, tool: &str, grade: Grade) -> Result<Clearance, Halt> {
         if !grade.needs_approval() {
             return Ok(Clearance::Runs(None));
         }
         if self.shared.store.auto_tools().await?.contains(tool) {
             return Ok(Clearance::Runs(Some(CallGrant::Auto)));
+        }
+        if self.host.automatic() {
+            return Ok(Clearance::Runs(Some(CallGrant::Automatic)));
         }
         Ok(self.unasked(tool, grade))
     }
@@ -239,8 +263,9 @@ impl<H: Host> Conversation<'_, H> {
     }
 
     /// Rebuilds the conversation from the `rounds` a model step recorded before a restart,
-    /// each after the `steers` its model read as it started, and each with the content its
-    /// provider needs back when the same model is asked now. Settles the last round, whose
+    /// each after the `steers` its model read as it started and the note it read on its turns
+    /// and time, and each with the content its provider needs back when the same model is
+    /// asked now. Settles the last round, whose
     /// call waits in the gate at `waiting`, and returns the round to ask next. The last round
     /// writes a model-log line as its calls settle.
     pub(super) async fn rebuild(
@@ -254,6 +279,7 @@ impl<H: Host> Conversation<'_, H> {
         for (round, stored) in rounds.into_iter().enumerate() {
             let read = steers.remove(&round).unwrap_or_default();
             self.turns.extend(instruction(&read).map(Turn::Message));
+            self.turns.extend(note_message(&stored.note).map(Turn::Message));
             if !stored.text.is_empty() {
                 pass_on(&mut *self.host, &mut self.written, &stored.text, true);
             }

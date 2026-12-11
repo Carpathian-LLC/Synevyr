@@ -8,27 +8,25 @@ import { Page } from "../components/Page";
 import { Progress, Stat, StatRow } from "../components/Stat";
 import { RunStatusBadge } from "../components/Status";
 import { StopFailures, StopRun, createStopFailure, stoppable } from "../components/StopRun";
+import { WorkspaceCard } from "../components/WorkspaceCard";
 import { LIVE_MS, every, useNav } from "../nav";
-import { ago, nowSeconds, plural } from "../text";
+import { ago, nowSeconds } from "../text";
+import { useWorkspaces } from "../workspace";
 
 const DAY = 24 * 60 * 60;
 
 export function Home() {
   const go = useNav();
+  const choice = useWorkspaces();
   const [runs, { refetch: refetchRuns }] = createResource(() => api.runs(), {
     storage: api.reconcileBy<api.RunSummary[]>("id"),
-  });
-  const [workflows, { refetch: refetchWorkflows }] = createResource(api.workflows, {
-    storage: api.reconcileBy<api.Workflow[]>("name"),
   });
   const [providers] = createResource(api.providers);
   every(LIVE_MS, () => {
     void refetchRuns();
-    void refetchWorkflows();
   });
 
   const all = () => api.loaded(runs) ?? [];
-  const saved = () => api.loaded(workflows) ?? [];
   const today = () =>
     all().filter((run) => (run.finished_at ?? run.started_at) >= nowSeconds() - DAY);
   const waiting = () => all().filter((run) => run.status === "waiting");
@@ -40,15 +38,25 @@ export function Home() {
 
   return (
     <Page
-      title="Home"
+      title="Overview"
       lead="What's waiting on you and what's running."
       actions={
-        <Button kind="primary" icon="plus" onClick={() => go({ to: "workflow", name: null })}>
-          New Workflow
+        <Button kind="primary" icon="plus" onClick={() => go({ to: "playbook", name: null })}>
+          New Playbook
         </Button>
       }
     >
       <StopFailures of={stopFailure} />
+      <Show when={choice?.current()}>
+        {(workspace) => <WorkspaceCard workspace={workspace()} />}
+      </Show>
+      <Show when={choice && api.loaded(choice.listed)?.length === 0}>
+        <Card
+          icon="workspaces"
+          title="No workspaces yet"
+          detail="Make one with the switcher at the top of the sidebar."
+        />
+      </Show>
       <Show when={api.loaded(providers)?.length === 0}>
         <Card
           icon="connections"
@@ -108,7 +116,7 @@ export function Home() {
                   {(run) => (
                     <Row
                       lead={<RunStatusBadge status={run.status} />}
-                      title={run.workflow}
+                      title={api.runName(run)}
                       detail={run.error ?? `Run ${run.id}, started by ${run.controller}`}
                       trail={
                         <>
@@ -140,7 +148,7 @@ export function Home() {
                 <For each={running()}>
                   {(run) => (
                     <Row
-                      title={run.workflow}
+                      title={api.runName(run)}
                       onOpen={() => go({ to: "run", id: run.id })}
                       trail={
                         <StopRun
@@ -159,52 +167,7 @@ export function Home() {
           </Show>
         </Card>
       </div>
-      <Card
-        icon="workflows"
-        title="Your Workflows"
-        actions={
-          <Button kind="quiet" icon="next" onClick={() => go({ to: "workflows" })}>
-            All Workflows
-          </Button>
-        }
-      >
-        <Show when={api.loaded(workflows)}>
-          <Show
-            when={saved().length > 0}
-            fallback={
-              <div class="empty">No workflows yet. Make one to chain models and approvals.</div>
-            }
-          >
-            <RowList>
-              <For each={saved().slice(0, 5)}>
-                {(workflow) => (
-                  <Row
-                    lead={
-                      workflow.last_run ? (
-                        <RunStatusBadge status={workflow.last_run.status} />
-                      ) : (
-                        <span class="status status-quiet">Never run</span>
-                      )
-                    }
-                    title={workflow.name}
-                    detail={workflow.description || plural(workflow.steps.length, "step")}
-                    onOpen={() => go({ to: "workflow", name: workflow.name })}
-                    trail={
-                      <Button
-                        icon="play"
-                        onClick={() => go({ to: "workflows", launch: workflow.name })}
-                      >
-                        Run
-                      </Button>
-                    }
-                  />
-                )}
-              </For>
-            </RowList>
-          </Show>
-        </Show>
-      </Card>
-      <Show when={runs.error ?? workflows.error}>
+      <Show when={runs.error}>
         {(error) => <Notice kind="error">{api.failureOf(error()).message}</Notice>}
       </Show>
     </Page>

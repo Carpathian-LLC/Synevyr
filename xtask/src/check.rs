@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
 
@@ -42,8 +42,7 @@ pub(crate) const GATES: &[(&str, Gate)] = &[
 ///
 /// Fails naming the first gate that fails. The gates after it don't run.
 pub(crate) fn run_all(root: &Path) -> Result<()> {
-    let cargo = std::env::var_os("CARGO")
-        .context("CARGO is not set. Run this as `cargo xtask check`, which sets it")?;
+    let cargo = cargo("check")?;
     run_gates(GATES, |label, gate| {
         output::line(&format!("==> {label}"));
         match gate {
@@ -70,7 +69,23 @@ pub(crate) fn run_gates<G>(
     Ok(())
 }
 
-fn run_cargo(cargo: &OsStr, root: &Path, args: &[&str]) -> Result<()> {
+/// The cargo running this command, which `cargo xtask <command>` names in `CARGO`.
+///
+/// # Errors
+///
+/// Fails when `CARGO` isn't set, because the runner was started some other way.
+pub(crate) fn cargo(command: &str) -> Result<OsString> {
+    std::env::var_os("CARGO").with_context(|| {
+        format!("CARGO is not set. Run this as `cargo xtask {command}`, which sets it")
+    })
+}
+
+/// Runs `cargo` with `args` in the folder `root`.
+///
+/// # Errors
+///
+/// Fails when cargo can't start or exits with a failure.
+pub(crate) fn run_cargo(cargo: &OsStr, root: &Path, args: &[&str]) -> Result<()> {
     let shown = args.join(" ");
     let status = Command::new(cargo)
         .args(args)

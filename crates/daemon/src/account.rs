@@ -3,13 +3,10 @@
 //! reaches SQLite, a log line or a protocol reply but the account's name and email and the
 //! levels.
 
-mod session;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::future::Future;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use jiff::Timestamp;
 use synevyr_protocol::methods::{AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo};
@@ -17,38 +14,19 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::access::{Decision, Ladder, Level, fresh};
-use crate::carpathian::{Carpathian, CarpathianError, Entitlements, Metadata, SignedIn};
+use crate::carpathian::{Carpathian, CarpathianError, Content, Entitlements, SCOPE};
 use crate::context::lock;
+use crate::login::{Login, Session};
 use crate::secrets::{Secret, SecretStore};
 
 /// The keychain account the refresh token is kept under.
 pub const REFRESH: &str = "carpathian/refresh";
 
-/// How close to its expiry an access token is refreshed before it's used.
-const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
-
 /// The person's Carpathian account.
 pub struct Account {
-    carpathian: Carpathian,
-    secrets: Arc<dyn SecretStore>,
-    /// The access token and the discovery document, held across a refresh so only one runs
-    /// at a time: Carpathian spends a refresh token on first use.
-    session: tokio::sync::Mutex<Session>,
+    login: Login,
     /// What a listing reads without waiting on the network.
     known: Mutex<Known>,
-}
-
-/// What a signed-in daemon holds to call Carpathian.
-#[derive(Default)]
-struct Session {
-    access: Option<Access>,
-    metadata: Option<Metadata>,
-}
-
-/// An access token and when it expires.
-struct Access {
-    token: Secret,
-    expires: Instant,
 }
 
 /// Levels and entitlements, with when each was fetched.
@@ -57,6 +35,9 @@ struct Known {
     levels_fetched: Option<Instant>,
     entitlements: Option<Entitlements>,
     fetched: Option<Instant>,
+    /// The revision of the content last kept, sent back so Carpathian answers 304 while
+    /// nothing changed.
+    revision: Option<String>,
 }
 
 impl Account {
@@ -69,13 +50,9 @@ impl Account {
             levels_fetched: None,
             entitlements: None,
             fetched: None,
+            revision: None,
         };
-        Self {
-            carpathian,
-            secrets,
-            session: tokio::sync::Mutex::default(),
-            known: Mutex::new(known),
-        }
+        Self { login: Login::new(carpathian, secrets, REFRESH, SCOPE), known: Mutex::new(known) }
     }
 
     /// Signs in through the browser, handing the address to open to `show`, then keeps the
@@ -89,15 +66,9 @@ impl Account {
         show: impl FnOnce(String) + Send,
         cancel: &CancellationToken,
     ) -> Result<AccountInfo, CarpathianError> {
-        let SignedIn { metadata, tokens } = self.carpathian.sign_in(show, cancel).await?;
-        let refresh = tokens.refresh.ok_or_else(|| {
-            CarpathianError::Unexpected("the sign-in came without a refresh token".to_owned())
-        })?;
-        let mut session = self.session.lock().await;
-        self.keep(refresh).await?;
-        session.access = Some(Access { token: tokens.access, expires: tokens.expires });
-        session.metadata = Some(metadata);
+        self.login.sign_in(show, cancel).await?;
         self.forget();
+        let mut session = self.login.session().await;
         Ok(self.fetch(&mut session).await?.account)
     }
 
@@ -108,11 +79,17 @@ impl Account {
     ///
     /// Fails when the keychain can't be read or the entry can't be deleted.
     pub async fn sign_out(&self) -> Result<(), CarpathianError> {
-        let mut session = self.session.lock().await;
-        if let Some(refresh) = self.stored().await? {
-            self.revoke(&session, &refresh).await;
-        }
-        self.end(&mut session).await
+        self.forget();
+        self.login.sign_out().await
+    }
+
+    /// Whether a sign-in is kept on this machine. It reads the keychain, never the network.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the keychain can't be read.
+    pub async fn signed_in(&self) -> Result<bool, CarpathianError> {
+        Ok(self.login.stored().await?.is_some())
     }
 
     /// Who's signed in. With a kept sign-in and no fresh account in memory, it asks
@@ -123,11 +100,11 @@ impl Account {
     /// Fails when the keychain can't be read.
     pub async fn status(&self) -> Result<AccountResult, CarpathianError> {
         let signed_out = AccountResult { signed_in: false, account: None };
-        if self.stored().await?.is_none() {
+        if !self.signed_in().await? {
             return Ok(signed_out);
         }
         if !self.entitlements_fresh() {
-            let mut session = self.session.lock().await;
+            let mut session = self.login.session().await;
             match self.fetch(&mut session).await {
                 Ok(_) => {}
                 Err(CarpathianError::SignedOut) => return Ok(signed_out),
@@ -146,10 +123,10 @@ impl Account {
     ///
     /// Fails when the keychain can't be read.
     pub async fn access(&self) -> Result<AccessResult, CarpathianError> {
-        let mut signed_in = self.stored().await?.is_some();
+        let mut signed_in = self.signed_in().await?;
         let mut stale = false;
         if signed_in && !self.entitlements_fresh() {
-            let mut session = self.session.lock().await;
+            let mut session = self.login.session().await;
             match self.fetch(&mut session).await {
                 Ok(_) => {}
                 Err(CarpathianError::SignedOut) => signed_in = false,
@@ -157,7 +134,7 @@ impl Account {
             }
         }
         if !signed_in && !fresh(lock(&self.known).levels_fetched, Instant::now()) {
-            match self.carpathian.levels().await {
+            match self.login.carpathian().levels().await {
                 Ok(ladder) => self.know_levels(ladder),
                 Err(error) => stale = unreached(&error),
             }
@@ -174,8 +151,8 @@ impl Account {
     /// Fails with [`CarpathianError::SignedOut`] without a sign-in, or with Carpathian's
     /// refusal, or when it can't be reached.
     pub async fn apply(&self, application: &ApplyParams) -> Result<LevelInfo, CarpathianError> {
-        let mut session = self.session.lock().await;
-        let carpathian = &self.carpathian;
+        let mut session = self.login.session().await;
+        let carpathian = self.login.carpathian();
         let sent = self.authorized(&mut session, |token| {
             let (carpathian, application) = (carpathian.clone(), application.clone());
             async move { carpathian.apply(&token, &application).await }
@@ -224,13 +201,17 @@ impl Account {
     ///
     /// Fails with what made the entitlements impossible to refresh, other than a sign-out, so
     /// the caller refuses rather than trust an answer Carpathian couldn't confirm.
-    pub async fn admit(&self, category: &str, level: Option<&str>) -> Result<bool, CarpathianError> {
+    pub async fn admit(
+        &self,
+        category: &str,
+        level: Option<&str>,
+    ) -> Result<bool, CarpathianError> {
         let gated = {
             let known = lock(&self.known);
             matches!(needs(&known.ladder, category, level), Needs::Levels(_))
         };
         if gated && !self.entitlements_fresh() {
-            let mut session = self.session.lock().await;
+            let mut session = self.login.session().await;
             if !self.entitlements_fresh() {
                 match self.fetch(&mut session).await {
                     Ok(_) | Err(CarpathianError::SignedOut) => {}
@@ -241,23 +222,47 @@ impl Account {
         Ok(self.admitted(category, level))
     }
 
+    /// The playbooks and skills Carpathian sends for the levels the person holds, or `None`
+    /// when nothing changed since the revision [`Account::kept`] last noted.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`CarpathianError::SignedOut`] without a sign-in, or when Carpathian can't
+    /// be reached or sends something else.
+    pub async fn content(&self) -> Result<Option<Content>, CarpathianError> {
+        let revision = lock(&self.known).revision.clone();
+        let mut session = self.login.session().await;
+        let carpathian = self.login.carpathian();
+        let content = self.authorized(&mut session, |token| {
+            let (carpathian, revision) = (carpathian.clone(), revision.clone());
+            async move { carpathian.content(&token, revision.as_deref()).await }
+        });
+        content.await
+    }
+
+    /// Notes that the content at `revision` is kept, so the next fetch sends it back.
+    pub fn kept(&self, revision: String) {
+        lock(&self.known).revision = Some(revision);
+    }
+
     /// Fetches the levels and entitlements and keeps both. Reads the access token first, so a
     /// signed-out daemon fails without touching the network.
     async fn fetch(&self, session: &mut Session) -> Result<Entitlements, CarpathianError> {
-        let carpathian = &self.carpathian;
+        let carpathian = self.login.carpathian();
         let entitlements = self.authorized(session, |token| {
             let carpathian = carpathian.clone();
             async move { carpathian.entitlements(&token).await }
         });
         let entitlements = entitlements.await?;
-        self.know_levels(self.carpathian.levels().await?);
+        self.know_levels(self.login.carpathian().levels().await?);
         let mut known = lock(&self.known);
         known.entitlements = Some(entitlements.clone());
         known.fetched = Some(Instant::now());
         Ok(entitlements)
     }
 
-    /// Runs `call` with the access token, and once more with a refreshed one after a 401.
+    /// Runs `call` through [`Login::authorized`], dropping the account and entitlements held
+    /// in memory when the sign-in turns out to have ended.
     async fn authorized<T, F, R>(
         &self,
         session: &mut Session,
@@ -265,14 +270,33 @@ impl Account {
     ) -> Result<T, CarpathianError>
     where
         F: Fn(Secret) -> R,
-        R: Future<Output = Result<T, CarpathianError>>,
+        R: std::future::Future<Output = Result<T, CarpathianError>>,
     {
-        let first = call(self.access_token(session).await?).await;
-        if !matches!(first, Err(CarpathianError::Unauthorized)) {
-            return first;
+        let answer = self.login.authorized(session, call).await;
+        if matches!(answer, Err(CarpathianError::SignedOut)) {
+            self.forget();
         }
-        session.access = None;
-        call(self.access_token(session).await?).await
+        answer
+    }
+
+    /// Drops the account and entitlements held in memory.
+    fn forget(&self) {
+        let mut known = lock(&self.known);
+        known.entitlements = None;
+        known.fetched = None;
+        known.revision = None;
+    }
+
+    /// Keeps `ladder` as the levels Carpathian offers now.
+    fn know_levels(&self, ladder: Ladder) {
+        let mut known = lock(&self.known);
+        known.ladder = ladder;
+        known.levels_fetched = Some(Instant::now());
+    }
+
+    /// Whether the entitlements held are younger than the maximum age.
+    fn entitlements_fresh(&self) -> bool {
+        fresh(lock(&self.known).fetched, Instant::now())
     }
 }
 

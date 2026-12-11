@@ -107,14 +107,41 @@ pub async fn list(call: &Call) -> Result<Value, RpcError> {
 ///
 /// Fails when no provider has that name, or the store or keychain refuses.
 pub async fn remove(call: &Call, request: RemoveProviderParams) -> Result<Value, RpcError> {
-    if !call.shared.store.remove_provider(&request.name).await? {
+    if !disconnect(&call.shared, &request.name).await? {
         return Err(RpcError::new(
             ErrorCode::PROVIDER_NOT_FOUND,
             format!("No provider called {} is connected.", request.name),
         ));
     }
-    store_key(&call.shared, &request.name, None).await?;
     result(methods::PROVIDER_REMOVE, &serde_json::json!({}))
+}
+
+/// Disconnects the provider `name` and deletes its key, answering whether it was connected.
+///
+/// # Errors
+///
+/// Fails when the store or keychain refuses.
+pub(crate) async fn disconnect(shared: &Shared, name: &str) -> Result<bool, RpcError> {
+    if !shared.store.remove_provider(name).await? {
+        return Ok(false);
+    }
+    store_key(shared, name, None).await?;
+    Ok(true)
+}
+
+/// Asks the provider `name` for its models again and records them. A provider that isn't
+/// connected, or doesn't answer, keeps what it had.
+///
+/// # Errors
+///
+/// Fails when the provider can't be reached, or the store refuses.
+pub(crate) async fn reread(shared: &Shared, name: &str) -> Result<(), RpcError> {
+    let rows = shared.store.providers().await?;
+    let Some(row) = rows.iter().find(|row| row.name == name) else {
+        return Ok(());
+    };
+    let models = ask_models(shared, row).await.map_err(internal)?;
+    Ok(shared.store.replace_models(name, models).await?)
 }
 
 /// Asks every provider for its models at once and records what each reports. A provider that

@@ -1,6 +1,6 @@
-//! Conformance: chats and workflow model steps that take on a playbook. Its instructions go
-//! first, the model is offered only its tools, and the tools it pre-authorizes run without
-//! asking a person, never at G3.
+//! Conformance: chats and Plays that take on a playbook. Its instructions go first, the model
+//! is offered only its tools, and the tools it pre-authorizes run without asking a person,
+//! never at G3.
 
 #![expect(
     clippy::unwrap_used,
@@ -15,10 +15,11 @@ use synevyr_daemon::tools::MAX_PREAUTHORIZED_CALLS;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     CallStatus, ChatMessage, CompleteParams, CompleteResult, Grade, PlaybookSpec, Role, RunStatus,
-    SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec, WorkflowSpec,
+    SavePlaybookParams,
 };
 use synevyr_testkit::{
-    Reply, call, connected_daemon, conversed, instructions_of, refusal, tools_offered, watched,
+    Reply, WORKSPACE, call, connected_daemon, conversed, instructions_of, model_play, refusal,
+    run_of, tools_offered, watched,
 };
 
 fn ask(playbook: &str) -> CompleteParams {
@@ -31,6 +32,7 @@ fn ask(playbook: &str) -> CompleteParams {
         }],
         playbook: Some(playbook.to_owned()),
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -45,8 +47,9 @@ fn analyst(tools: &[&str], preauthorized: &[&str]) -> SavePlaybookParams {
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
         preauthorized: preauthorized.iter().map(|tool| (*tool).to_owned()).collect(),
         model: None,
+        plays: vec![],
     };
-    SavePlaybookParams { playbook, replaces: None }
+    SavePlaybookParams { playbook, replaces: None, workspace: None }
 }
 
 /// [`conversed`], with each call's status every time it changed, in order.
@@ -209,49 +212,17 @@ async fn session_complete_with_a_playbook_no_one_saved_is_not_found_at_the_playb
     assert_eq!(fake.completions(), Vec::<Value>::new());
 }
 
-fn step(name: &str, kind: StepKind, instruction: &str, playbook: Option<&str>) -> StepSpec {
-    StepSpec {
-        name: name.into(),
-        kind,
-        model: None,
-        instruction: instruction.into(),
-        playbook: playbook.map(str::to_owned),
-    }
-}
-
-fn workflow(steps: Vec<StepSpec>, replaces: Option<&str>) -> SaveWorkflowParams {
-    let workflow = WorkflowSpec { name: "review".into(), description: String::new(), steps };
-    SaveWorkflowParams { workflow, replaces: replaces.map(str::to_owned) }
-}
-
 #[tokio::test]
-async fn workflow_run_step_with_a_playbook_sends_its_instructions_before_the_steps() {
-    let (_daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    let draft = step("Draft", StepKind::Model, "Write it.", Some("Writer"));
-    client.save_workflow(&workflow(vec![draft], None)).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    let done = watched(&mut client, run.id).await;
-    assert_eq!(done.summary.status, RunStatus::Succeeded);
-    assert_eq!(done.steps[0].playbook.as_deref(), Some("Writer"));
-    let writer = instructions_of(&mut client, "Writer").await;
-    let sent = messages(&fake.completions()[0]);
-    let expected = [("system", writer.as_str()), ("system", "Write it."), ("user", "the brief")];
-    let expected = expected.map(|(role, content)| (role.to_owned(), content.to_owned()));
-    assert_eq!(sent, expected);
-}
-
-#[tokio::test]
-async fn workflow_run_resumed_after_restart_counts_the_preauthorized_calls_it_ran_before() {
+async fn playbook_run_resumed_after_restart_counts_the_preauthorized_calls_it_ran_before() {
     // The limit holds for the whole answer, so a restart hands the model no fresh allowance.
     let called = call("math_calculate", json!({"expression": "6*7"}));
     let reply = Reply::CallsEveryTime(vec![called; MAX_PREAUTHORIZED_CALLS + 1]);
     let (daemon, mut client, _fake) = connected_daemon(&["m1"], reply).await;
     client.grade_tool("math.calculate", Grade::G2).await.unwrap();
-    client.save_playbook(&analyst(&["math.calculate"], &["math.calculate"])).await.unwrap();
-    let count = step("Count", StepKind::Model, "Work it out.", Some("Analyst"));
-    client.save_workflow(&workflow(vec![count], None)).await.unwrap();
-    let run = client.run_workflow("review", "six sevens").await.unwrap();
+    let mut counting = analyst(&["math.calculate"], &["math.calculate"]);
+    counting.playbook.plays = vec![model_play("Count", "Work it out.")];
+    client.save_playbook(&counting).await.unwrap();
+    let run = client.run_playbook(&run_of("Analyst", "six sevens")).await.unwrap();
     let waiting = watched(&mut client, run.id).await;
     assert_eq!(waiting.summary.status, RunStatus::Waiting);
     let daemon = daemon.restart().await.unwrap();
@@ -262,52 +233,4 @@ async fn workflow_run_resumed_after_restart_counts_the_preauthorized_calls_it_ra
     let first_round = MAX_PREAUTHORIZED_CALLS + 1;
     assert_eq!(statuses[..first_round], vec![CallStatus::Done; first_round]);
     assert_eq!(statuses[first_round], CallStatus::Waiting, "{statuses:?}");
-}
-
-#[tokio::test]
-async fn workflow_run_step_whose_playbook_was_removed_fails_the_step_and_says_why() {
-    let (_daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    client.save_playbook(&analyst(&[], &[])).await.unwrap();
-    let check = step("Check", StepKind::Approval, "", None);
-    let draft = step("Draft", StepKind::Model, "Write it.", Some("Analyst"));
-    client.save_workflow(&workflow(vec![check.clone(), draft], None)).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    let waiting = watched(&mut client, run.id).await;
-    assert_eq!(waiting.summary.status, RunStatus::Waiting);
-    let plain = step("Draft", StepKind::Model, "Write it.", None);
-    client.save_workflow(&workflow(vec![check, plain], Some("review"))).await.unwrap();
-    client.remove_playbook("Analyst").await.unwrap();
-    client.approve_run(run.id, true).await.unwrap();
-    let failed = watched(&mut client, run.id).await;
-    assert_eq!(failed.summary.status, RunStatus::Failed);
-    let error = failed.steps[1].error.as_deref().unwrap_or_default();
-    assert!(error.contains("No playbook is called Analyst"), "{error}");
-    assert_eq!(fake.completions(), Vec::<Value>::new());
-}
-
-#[tokio::test]
-async fn workflow_run_step_follows_a_playbook_renamed_while_the_run_waits() {
-    let (_daemon, mut client, fake) =
-        connected_daemon(&["m1"], Reply::Text(vec!["draft".into()])).await;
-    client.save_playbook(&analyst(&[], &[])).await.unwrap();
-    let check = step("Check", StepKind::Approval, "", None);
-    let draft = step("Draft", StepKind::Model, "Write it.", Some("Analyst"));
-    client.save_workflow(&workflow(vec![check, draft], None)).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    let waiting = watched(&mut client, run.id).await;
-    assert_eq!(waiting.summary.status, RunStatus::Waiting);
-    let mut renaming = analyst(&[], &[]);
-    renaming.playbook.name = "Auditor".into();
-    renaming.replaces = Some("Analyst".into());
-    client.save_playbook(&renaming).await.unwrap();
-    // Another playbook takes the old name, so a step that kept it would take on the wrong role.
-    let mut other = analyst(&[], &[]);
-    other.playbook.instructions = "Guess.".into();
-    client.save_playbook(&other).await.unwrap();
-    client.approve_run(run.id, true).await.unwrap();
-    let done = watched(&mut client, run.id).await;
-    assert_eq!(done.summary.status, RunStatus::Succeeded, "{:?}", done.steps);
-    let sent = messages(&fake.completions()[0]);
-    assert_eq!(sent[0], ("system".to_owned(), "Show your working.".to_owned()));
 }

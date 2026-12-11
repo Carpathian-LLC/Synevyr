@@ -5,7 +5,6 @@ export interface PlaybookFieldProps {
   label: string;
   playbooks: api.Playbook[];
   value: string;
-  required?: boolean;
   hint?: string | undefined;
   error?: string | undefined;
   onChange: (value: string) => void;
@@ -16,7 +15,7 @@ const NONE = { value: "", label: "No playbook" };
 export function PlaybookField(props: PlaybookFieldProps) {
   const chosen = () => props.playbooks.find((playbook) => playbook.name === props.value);
   const choices = () => [
-    ...(props.required ? [] : [NONE]),
+    NONE,
     ...props.playbooks.map(({ name }) => ({ value: name, label: name })),
     ...(props.value === "" || chosen() ? [] : [{ value: props.value, label: props.value }]),
   ];

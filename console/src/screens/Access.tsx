@@ -16,12 +16,14 @@ const STATUS_WORDS: Record<api.LevelStatus, string> = {
   pending: "Pending",
   approved: "Approved",
   denied: "Denied",
+  ended: "Ended",
 };
 
-const STALE = "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
+const STALE =
+  "Synevyr couldn't get an answer from Carpathian, so this is the last list it got. Try again later.";
 
 export const appliable = (level: api.Level) =>
-  !level.open && (level.status === "not_requested" || level.status === "denied");
+  !level.open && ["not_requested", "denied", "ended"].includes(level.status);
 
 export function LevelStatusPill(props: { level: api.Level }) {
   const kind = () => {
@@ -53,6 +55,14 @@ export function LevelFacts(props: { level: api.Level }) {
           </>
         )}
       </Show>
+      <Show when={props.level.status === "ended" ? props.level.reason : undefined}>
+        {(day) => (
+          <>
+            <dt>Ended on</dt>
+            <dd>{day()}</dd>
+          </>
+        )}
+      </Show>
     </dl>
   );
 }
@@ -64,7 +74,7 @@ export function Access() {
   return (
     <Page
       title="Access"
-      lead="Carpathian's access levels. Each one opens the playbooks in its categories and includes every level below it."
+      lead="Levels you can ask Carpathian for. Each one unlocks more playbooks and includes the levels below it."
     >
       <SignInUnderSettings />
       <Show when={api.loaded(access)}>

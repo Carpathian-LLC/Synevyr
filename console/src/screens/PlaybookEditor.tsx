@@ -1,4 +1,5 @@
 import { For, Show, createResource, createSignal, untrack } from "solid-js";
+import { createStore } from "solid-js/store";
 
 import * as api from "../api";
 import { AccessLock } from "../components/AccessLock";
@@ -8,16 +9,19 @@ import { CategoryField, categoriesIn } from "../components/Categories";
 import { ChoiceGroup, withSaved } from "../components/ChoiceGroup";
 import { DeleteCard } from "../components/DeleteCard";
 import { SwitchField, TextField } from "../components/Field";
+import { Launcher } from "../components/Launcher";
 import { ModelField } from "../components/ModelField";
 import { Notice } from "../components/Notice";
 import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
+import { type PlayDraft, Plays, playFields } from "../components/Plays";
 import { SkillPicker } from "../components/SkillPicker";
 import { Tabs } from "../components/Stat";
 import { createFormFailure } from "../failure";
-import { useNav } from "../nav";
+import { type Route, useNav } from "../nav";
 import { gradeLabel, plainLine } from "../tools";
+import { useWorkspaces } from "../workspace";
 import { Suggestions } from "./Suggestions";
 
 type Tab = "settings" | "suggestions";
@@ -35,18 +39,26 @@ const KEPT = `${LOCKED} This playbook's pre-authorization is kept and works agai
 
 export interface PlaybookEditorProps {
   name: string | null;
+  library?: boolean;
   onRenamed?: (from: string, to: string) => void;
 }
 
 export function PlaybookEditor(props: PlaybookEditorProps) {
+  const library = untrack(() => props.library === true);
   return (
-    <Opened name={props.name} kind="Playbook" back={{ to: "playbooks" }} list={api.playbooks}>
+    <Opened name={props.name} kind="Playbook" back={backTo(library)} list={api.playbooks}>
       {(original) => (
-        <Editor original={original} onRenamed={(from, to) => props.onRenamed?.(from, to)} />
+        <Editor
+          original={original}
+          library={library}
+          onRenamed={(from, to) => props.onRenamed?.(from, to)}
+        />
       )}
     </Opened>
   );
 }
+
+const backTo = (library: boolean): Route => ({ to: library ? "library" : "playbooks" });
 
 interface Choice {
   name: string;
@@ -67,11 +79,15 @@ const toggled = (all: string[], name: string, on: boolean) =>
 
 interface EditorProps {
   original: api.Playbook | undefined;
+  library: boolean;
   onRenamed: (from: string, to: string) => void;
 }
 
 function Editor(props: EditorProps) {
   const go = useNav();
+  const library = untrack(() => props.library);
+  const back = backTo(library);
+  const choice = useWorkspaces();
   const [tools] = createResource(api.tools);
   const [models] = createResource(api.models);
   const [skills] = createResource(api.skills);
@@ -85,6 +101,10 @@ function Editor(props: EditorProps) {
   const [offered, setOffered] = createSignal(original?.tools ?? []);
   const [allowed, setAllowed] = createSignal(original?.preauthorized ?? []);
   const [included, setIncluded] = createSignal(original?.skills ?? []);
+  const [draft, setDraft] = createStore<PlayDraft>({
+    plays: original?.plays.map((play) => ({ ...play })) ?? [],
+  });
+  const [launching, setLaunching] = createSignal<string | null>();
   const [sent, setSent] = createSignal<api.SavePlaybook>();
   const [busy, setBusy] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("settings");
@@ -115,6 +135,7 @@ function Editor(props: EditorProps) {
   };
   const onScreen = () => [
     ...FIELDS,
+    ...playFields(draft.plays),
     ...(sent()?.skills ?? []).flatMap((name, at) => (skillShown(name) ? [`/skills/${at}`] : [])),
     ...(sent()?.tools ?? []).flatMap((name, at) => (shows(name) ? [`/tools/${at}`] : [])),
     ...(sent()?.preauthorized ?? []).flatMap((name, at) =>
@@ -146,6 +167,11 @@ function Editor(props: EditorProps) {
     setIncluded(chosen);
   };
 
+  const placed = (): Partial<api.SavePlaybook> => {
+    if (original) return { replaces: original.name };
+    const workspace = library ? undefined : choice?.current()?.id;
+    return workspace === undefined ? {} : { workspace };
+  };
   const spec = (): api.SavePlaybook => ({
     name: name(),
     description: description(),
@@ -159,8 +185,35 @@ function Editor(props: EditorProps) {
       return offered().includes(kept) && (choice === undefined || allowable(choice) || held);
     }),
     model: model() === ANY_MODEL.value ? null : model(),
-    ...(original ? { replaces: original.name } : {}),
+    plays: draft.plays.map((play) => ({ ...play })),
+    ...placed(),
   });
+
+  const launcher = (play: string | null) => (
+    <Show when={original && launching() === play}>
+      <Launcher
+        title={`Run ${play ?? original?.name ?? ""}`}
+        detail={
+          play === null
+            ? "The first Play works on what you give it here."
+            : "This Play works on what you give it here."
+        }
+        plays={original?.plays.filter((saved) => play === null || saved.name === play) ?? []}
+        start={(input, maxTurns, workspace, automatic) =>
+          api.runPlaybook({
+            playbook: original?.name ?? "",
+            ...(play === null ? {} : { play }),
+            input,
+            max_turns: maxTurns,
+            workspace,
+            ...(automatic.plays.length > 0 ? { automatic: automatic.plays } : {}),
+          })
+        }
+        onClose={() => setLaunching()}
+      />
+    </Show>
+  );
+  const canRun = (play: string) => original?.plays.some((saved) => saved.name === play) ?? false;
 
   const save = async () => {
     if (busy()) return;
@@ -169,8 +222,10 @@ function Editor(props: EditorProps) {
     setBusy(true);
     try {
       const saved = await api.savePlaybook(sending);
-      if (original && original.name !== saved.name) props.onRenamed(original.name, saved.name);
-      go({ to: "playbooks" });
+      if (original && original.name !== saved.name) {
+        props.onRenamed(original.name, saved.name);
+      }
+      go(back);
     } catch (error) {
       failure.fail(error);
       setBusy(false);
@@ -181,7 +236,7 @@ function Editor(props: EditorProps) {
     if (!original) return;
     try {
       await api.removePlaybook(original.name);
-      go({ to: "playbooks" });
+      go(back);
     } catch (error) {
       failure.fail(error);
     }
@@ -190,12 +245,17 @@ function Editor(props: EditorProps) {
   return (
     <Page
       title={original ? original.name : "New Playbook"}
-      lead="A role a model takes on: what it does, the tools it may call and the model it runs on."
+      lead="Tell a model what to do and which tools it may use."
       actions={
         <>
-          <Button icon="back" onClick={() => go({ to: "playbooks" })}>
+          <Button icon="back" onClick={() => go(back)}>
             Back
           </Button>
+          <Show when={(original?.plays.length ?? 0) > 0}>
+            <Button icon="play" onClick={() => setLaunching(null)}>
+              Run Playbook
+            </Button>
+          </Show>
           <Button kind="primary" onClick={() => void save()}>
             Save
           </Button>
@@ -203,6 +263,7 @@ function Editor(props: EditorProps) {
       }
     >
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+      {launcher(null)}
       <Show when={original}>
         {(saved) => (
           <>
@@ -255,6 +316,14 @@ function Editor(props: EditorProps) {
             onChange={setModel}
           />
         </Card>
+        <Plays
+          draft={draft}
+          setDraft={setDraft}
+          failure={failure}
+          canRun={canRun}
+          onRun={(play) => setLaunching(play)}
+          below={launcher}
+        />
         <Card
           title="Skills"
           detail="Know-how this playbook includes. The model gets each one after the instructions, in this order."
@@ -303,7 +372,7 @@ function Editor(props: EditorProps) {
         <Show when={original}>
           <DeleteCard
             thing="Playbook"
-            detail="What it remembered goes with it. A playbook a workflow step uses stays until that step picks another."
+            detail="What it remembered goes with it. You can't delete it while a workflow runs it."
             onDelete={remove}
           />
         </Show>

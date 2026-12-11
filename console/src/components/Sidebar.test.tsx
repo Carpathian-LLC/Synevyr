@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SYNEVYR_PAGE } from "../api";
-import { makerLink, renderSidebar } from "../test-support";
+import { makerLink, renderSidebar, sidebarFooter } from "../test-support";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -17,6 +17,21 @@ const REFUSED = `Synevyr couldn't open ${SYNEVYR_PAGE} in your browser (no brows
 const openPage = () => fireEvent.click(makerLink());
 
 describe("Sidebar", () => {
+  it("sidebar_activity_shows_its_line_in_a_live_region_above_the_footer", () => {
+    renderSidebar("Downloading content");
+    const line = screen.getByText("Downloading content");
+    expect([line.getAttribute("aria-live"), line.nextElementSibling]).toEqual([
+      "polite",
+      sidebarFooter(),
+    ]);
+  });
+
+  it("sidebar_without_activity_keeps_its_empty_live_region_in_place", () => {
+    renderSidebar();
+    const region = sidebarFooter().previousElementSibling;
+    expect([region?.getAttribute("aria-live"), region?.textContent]).toEqual(["polite", ""]);
+  });
+
   it("sidebar_maker_link_browser_refuses_says_what_could_not_be_done", async () => {
     vi.mocked(invoke).mockRejectedValueOnce({ code: 0, message: REFUSED });
     renderSidebar();

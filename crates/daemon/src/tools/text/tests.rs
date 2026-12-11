@@ -26,7 +26,8 @@ fn encode_and_decode_carry_text_through_each_format_and_back() {
 
 #[test]
 fn encode_writes_each_format_as_its_standard_does() {
-    let encoded = |format: &str| ran(TextTool::Encode, &json!({ "text": "a b?>", "format": format }));
+    let encoded =
+        |format: &str| ran(TextTool::Encode, &json!({ "text": "a b?>", "format": format }));
     assert_eq!(encoded("base64")["text"], "YSBiPz4=");
     assert_eq!(encoded("base64url")["text"], "YSBiPz4");
     assert_eq!(encoded("url")["text"], "a%20b%3F%3E");

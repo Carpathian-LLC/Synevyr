@@ -18,6 +18,7 @@ synevyr-protocol.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 rpassword.workspace = true
+serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
 
@@ -25,7 +26,6 @@ tokio.workspace = true
 synevyr-testkit.workspace = true
 assert_cmd.workspace = true
 proptest.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

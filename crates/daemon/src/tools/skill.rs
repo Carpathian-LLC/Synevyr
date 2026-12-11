@@ -11,9 +11,8 @@ use serde_json::{Value, json};
 use synevyr_protocol::methods::{Grade, SkillSpec};
 
 use super::builtin::{Builtin, arguments_of, string as text};
-use super::holds;
 use super::registry::Calling;
-use crate::account_admin::require;
+use crate::account_admin::{admit, require};
 
 /// The most characters of know-how a skill a model makes may hold: room for a page of steps,
 /// while one call can't fill every later briefing that includes it.
@@ -138,7 +137,7 @@ async fn list(at: &Calling<'_>, arguments: &Value) -> Result<String, String> {
     let skills = at.store.skills().await.map_err(|e| e.to_string())?;
     let listed: Vec<Value> = skills
         .into_iter()
-        .filter(|info| holds(at.account, &info.skill.category))
+        .filter(|info| at.account.admitted(&info.skill.category, info.carpathian_level.as_deref()))
         .filter(|info| wanted.is_none_or(|wanted| same(wanted, &info.skill.category)))
         .map(|info| {
             json!({
@@ -157,11 +156,15 @@ async fn read(at: &Calling<'_>, arguments: &Value) -> Result<String, String> {
     let Named { name } = arguments_of(Builtin::Skill(SkillTool::Read), arguments)?;
     let name = name.trim();
     let skills = at.store.skills().await.map_err(|e| e.to_string())?;
+    let unknown = || format!("No skill is called {name}. skill_list names every saved skill.");
     let Some(found) = skills.into_iter().find(|info| info.skill.name == name) else {
-        return Err(format!("No skill is called {name}. skill_list names every saved skill."));
+        return Err(unknown());
     };
+    let level = found.carpathian_level.as_deref();
+    if !admit(at.account, &found.skill.category, level).await.map_err(|e| e.message)? {
+        return Err(unknown());
+    }
     let SkillSpec { name, description, category, text } = found.skill;
-    require(at.account, &category).await.map_err(|e| e.message)?;
     let skill = json!({
         "name": name,
         "description": description,

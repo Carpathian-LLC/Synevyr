@@ -9,6 +9,7 @@ use crate::tools::code::MAX_SECONDS;
 /// `tool`'s schema: a closed object with its properties and the ones it requires.
 pub(super) fn input_schema(tool: Builtin) -> Value {
     let (properties, required) = match tool {
+        Builtin::Clock(clock) => clock.schema(),
         Builtin::Skill(skill) => skill.schema(),
         Builtin::Text(text) => text.schema(),
         Builtin::CodeRun => code_run_properties(),

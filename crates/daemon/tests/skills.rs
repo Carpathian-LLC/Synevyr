@@ -14,13 +14,13 @@ use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     ChatMessage, CompleteParams, PlaybookSpec, Role, SavePlaybookParams, SaveSkillParams, SkillSpec,
 };
-use synevyr_testkit::{Reply, TestDaemon, at, connected_daemon, refusal};
+use synevyr_testkit::{Reply, TestDaemon, WORKSPACE, at, connected_daemon, refusal};
 
 fn logs() -> SkillSpec {
     SkillSpec {
         name: "Log reading".into(),
         description: "Reads auth logs".into(),
-        category: "Defense".into(),
+        category: "Research".into(),
         text: "Read the newest lines first.".into(),
     }
 }
@@ -40,8 +40,9 @@ fn analyst(skills: &[&str]) -> SavePlaybookParams {
         tools: vec![],
         preauthorized: vec![],
         model: None,
+        plays: vec![],
     };
-    SavePlaybookParams { playbook, replaces: None }
+    SavePlaybookParams { playbook, replaces: None, workspace: None }
 }
 
 async fn names(client: &mut Client) -> Vec<String> {
@@ -63,19 +64,29 @@ async fn skill_list_of_a_new_daemon_holds_the_first_starters_each_in_its_starter
     let listed: Vec<(&str, &str)> = skills
         .iter()
         .map(|info| (info.skill.name.as_str(), info.skill.category.as_str()))
-        .filter(|(name, _)| ["Phishing triage", "Plain language", "Source checking"].contains(name))
+        .filter(|(name, _)| ["Claim breakdown", "Plain language", "Source checking"].contains(name))
         .collect();
     let expected = [
-        ("Phishing triage", "Defense"),
+        ("Claim breakdown", "Research"),
         ("Plain language", "Writing"),
         ("Source checking", "Research"),
     ];
     assert_eq!(listed, expected);
     assert!(skills.iter().all(|info| info.updated_at > 0 && !info.skill.text.is_empty()));
     assert!(skills.iter().all(|info| !info.skill.category.is_empty()), "{skills:?}");
-    assert_eq!(included(&mut client, "Writer").await, ["Plain language"]);
-    assert_eq!(included(&mut client, "Researcher").await, ["Source checking"]);
-    assert_eq!(included(&mut client, "Blue team").await, ["Phishing triage"]);
+    let writer = ["Plain language", "Tone change", "Cutting to length", "Headlines and titles"];
+    assert_eq!(included(&mut client, "Writer").await, writer);
+    let researcher = [
+        "Source checking",
+        "Source citing",
+        "Research question",
+        "Search strategy",
+        "Reading notes",
+        "Source synthesis",
+    ];
+    assert_eq!(included(&mut client, "Researcher").await, researcher);
+    let checker = ["Claim breakdown", "Source checking", "Search strategy"];
+    assert_eq!(included(&mut client, "Fact checker").await, checker);
 }
 
 #[tokio::test]
@@ -86,7 +97,7 @@ async fn skill_save_keeps_the_skill_trimmed_and_lists_it() {
     let spec = SkillSpec {
         name: " Log reading ".into(),
         description: " Reads auth logs ".into(),
-        category: " Defense ".into(),
+        category: " Research ".into(),
         text: "\nRead the newest lines first.\n".into(),
     };
     let saved = client.save_skill(&new(spec)).await.unwrap();
@@ -97,7 +108,7 @@ async fn skill_save_keeps_the_skill_trimmed_and_lists_it() {
     assert_eq!(names(&mut client).await, expected);
     let listed = client.skills().await.unwrap().skills;
     let logs = listed.iter().find(|info| info.skill.name == "Log reading").unwrap();
-    assert_eq!(logs.skill.category, "Defense");
+    assert_eq!(logs.skill.category, "Research");
 }
 
 #[tokio::test]
@@ -121,7 +132,7 @@ async fn skill_save_refuses_each_wrong_field_at_its_pointer_and_saves_nothing() 
             at(ErrorCode::INVALID_PARAMS, "/description"),
         ),
         (
-            SkillSpec { category: "Defense\tand more".into(), ..logs() },
+            SkillSpec { category: "Research\tand more".into(), ..logs() },
             at(ErrorCode::INVALID_PARAMS, "/category"),
         ),
         (SkillSpec { text: " ".into(), ..logs() }, at(ErrorCode::INVALID_PARAMS, "/text")),
@@ -153,7 +164,8 @@ async fn skill_save_replacing_renames_it_and_every_playbook_that_includes_it_fol
     expected.push("Clear writing".into());
     expected.sort();
     assert_eq!(names(&mut client).await, expected);
-    assert_eq!(included(&mut client, "Writer").await, ["Clear writing"]);
+    let writer = ["Clear writing", "Tone change", "Cutting to length", "Headlines and titles"];
+    assert_eq!(included(&mut client, "Writer").await, writer);
     assert_eq!(included(&mut client, "Analyst").await, ["Clear writing"]);
 }
 
@@ -173,14 +185,14 @@ async fn skill_remove_deletes_it_and_an_unknown_name_is_not_found_at_the_name() 
 async fn skill_remove_of_one_a_playbook_includes_is_in_use_and_names_the_playbooks() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
-    client.save_playbook(&analyst(&["Phishing triage"])).await.unwrap();
-    let error = client.remove_skill("Phishing triage").await.unwrap_err();
+    client.save_playbook(&analyst(&["Formula building"])).await.unwrap();
+    let error = client.remove_skill("Formula building").await.unwrap_err();
     let error = error.rpc().unwrap();
     assert_eq!((error.code, error.field()), (ErrorCode::SKILL_IN_USE, Some("/name")));
-    assert!(error.message.contains("Analyst, Blue team"), "{error}");
+    assert!(error.message.contains("Analyst, Spreadsheet helper"), "{error}");
     client.remove_playbook("Analyst").await.unwrap();
-    client.remove_playbook("Blue team").await.unwrap();
-    client.remove_skill("Phishing triage").await.unwrap();
+    client.remove_playbook("Spreadsheet helper").await.unwrap();
+    client.remove_skill("Formula building").await.unwrap();
 }
 
 #[tokio::test]
@@ -226,6 +238,7 @@ async fn session_complete_with_a_playbook_sends_each_skill_after_its_instruction
         messages: vec![ChatMessage { role: Role::User, content: "Read this.".into(), echo: None }],
         playbook: Some("Analyst".into()),
         conversation: None,
+        workspace: Some(WORKSPACE),
     };
     client.complete(&ask, |_| {}, pending()).await.unwrap();
     let body = fake.completions().into_iter().next().unwrap();

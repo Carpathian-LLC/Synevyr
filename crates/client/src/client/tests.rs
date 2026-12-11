@@ -52,6 +52,7 @@ pub(super) fn hello_params() -> CompleteParams {
         messages: vec![ChatMessage { role: Role::User, content: "hi".into(), echo: None }],
         playbook: None,
         conversation: None,
+        workspace: Some(1),
     }
 }
 

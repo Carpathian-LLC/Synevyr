@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{Role, Wire};
 
-use super::{complete_request, models_request, parse_event};
+use super::{Reach, complete_request, models_request, parse_event, reach_of};
 use crate::providers::conversation::Echo;
 use crate::providers::tests::{call, data, message, outcome, weather_tool};
 use crate::providers::{CallTurn, Endpoint, Progress, Report, Request, Step, ToolSpec, Turn, sse};
@@ -109,6 +109,65 @@ fn complete_request_without_tools_sends_the_same_bytes_as_before_tools() {
         body,
         r#"{"max_tokens":8192,"messages":[{"content":"hi","role":"user"},{"content":"hey","role":"assistant"}],"model":"c","stream":true,"system":"be brief"}"#
     );
+}
+
+/// The body `complete_request` sends `model` for one user message.
+fn body_for(model: &str) -> Value {
+    let turns = [message(Role::User, "hi")];
+    let request = Request { model, turns: &turns, tools: &[] };
+    let built = complete_request(&reqwest::Client::new(), &endpoint(), &request).build().unwrap();
+    serde_json::from_slice(built.body().unwrap().as_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn reach_of_each_model_on_anthropics_list_is_its_longest_reply_and_thinking() {
+    let newer = Reach { max_tokens: 128_000, adaptive: true };
+    let listed = [
+        ("claude-fable-5-2", newer),
+        ("claude-mythos-5-1", newer),
+        ("claude-fable-5", newer),
+        ("claude-opus-5-5", newer),
+        ("claude-opus-5", newer),
+        ("claude-opus-4-8", newer),
+        ("claude-opus-4-6", newer),
+        ("claude-sonnet-5-5", newer),
+        ("claude-sonnet-4-6", newer),
+        ("claude-haiku-5-5", newer),
+        ("claude-haiku-4-5-20251001", Reach { max_tokens: 64_000, adaptive: false }),
+    ];
+    for (model, reach) in listed {
+        assert_eq!(reach_of(model), reach, "{model}");
+    }
+}
+
+#[test]
+fn reach_of_an_id_from_another_platform_reads_the_family_and_version_after_claude() {
+    let newer = Reach { max_tokens: 128_000, adaptive: true };
+    assert_eq!(reach_of("anthropic.claude-opus-4-6-v1:0"), newer);
+    assert_eq!(reach_of("us.anthropic.claude-sonnet-5-5"), newer);
+    assert_eq!(reach_of("claude-opus-4-7[1m]"), newer);
+}
+
+#[test]
+fn reach_of_an_older_or_unknown_model_is_the_default_without_thinking() {
+    let default = Reach { max_tokens: 8_192, adaptive: false };
+    for model in ["claude-opus-4-5", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022", "c"] {
+        assert_eq!(reach_of(model), default, "{model}");
+    }
+}
+
+#[test]
+fn complete_request_to_a_newer_model_asks_for_its_longest_reply_and_adaptive_thinking() {
+    let body = body_for("claude-opus-5-5");
+    assert_eq!(body["max_tokens"], 128_000);
+    assert_eq!(body["thinking"], json!({"type": "adaptive"}));
+}
+
+#[test]
+fn complete_request_to_claude_haiku_4_5_asks_for_its_longest_reply_and_no_thinking() {
+    let body = body_for("claude-haiku-4-5");
+    assert_eq!(body["max_tokens"], 64_000);
+    assert!(body.get("thinking").is_none(), "{body}");
 }
 
 #[test]

@@ -3,8 +3,8 @@ import { createContext, onCleanup, useContext } from "solid-js";
 export type Section =
   | "home"
   | "chat"
-  | "approvals"
   | "workflows"
+  | "approvals"
   | "runs"
   | "agents"
   | "connections"
@@ -12,27 +12,28 @@ export type Section =
   | "access"
   | "settings"
   | "playbooks"
+  | "library"
   | "toolkit"
   | "skills"
   | "memories"
-  | "workspaces";
+  | "platform-memories"
+  | "files";
 
 export type Route =
-  | { to: Exclude<Section, "chat" | "workflows" | "runs"> }
+  | { to: Exclude<Section, "chat" | "runs"> }
   | { to: "chat"; model?: string | undefined }
-  | { to: "workflows"; launch?: string | undefined }
-  | { to: "workflow"; name: string | null }
   | { to: "runs" }
   | { to: "run"; id: number }
-  | { to: "playbook"; name: string | null }
+  | { to: "workflow"; name: string | null }
+  | { to: "playbook"; name: string | null; library?: boolean }
   | { to: "skill"; name: string | null }
   | { to: "integration"; name: string | null }
   | { to: "level"; id: string };
 
 export function sectionOf(route: Route): Section {
-  if (route.to === "workflow") return "workflows";
   if (route.to === "run") return "runs";
-  if (route.to === "playbook") return "playbooks";
+  if (route.to === "workflow") return "workflows";
+  if (route.to === "playbook") return route.library ? "library" : "playbooks";
   if (route.to === "skill") return "skills";
   if (route.to === "integration") return "integrations";
   if (route.to === "level") return "access";

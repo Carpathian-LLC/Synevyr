@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{
-    Grade, RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepSpec, StepStatus,
-    WorkflowSpec,
+    Grade, RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepStatus,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::{Builtin, MAX_OUTPUT_CHARS, math_calculate, output_of, runs_read_output, time_now};
+use crate::fixtures::spec;
 use crate::state::{StepResult, Store};
 use crate::tools::code::{DEFAULT_SECONDS, MAX_SECONDS, MEMORY_BYTES};
 
@@ -18,7 +18,9 @@ fn parsed(text: &str) -> Value {
 fn run(outputs: &[&str]) -> RunInfo {
     let summary = RunSummary {
         id: 7,
-        workflow: "sum".into(),
+        playbook: "sum".into(),
+        workflow: None,
+        play: None,
         controller: "app".into(),
         status: RunStatus::Succeeded,
         steps_done: u32::try_from(outputs.len()).unwrap(),
@@ -26,7 +28,6 @@ fn run(outputs: &[&str]) -> RunInfo {
         error: None,
         started_at: 0,
         finished_at: Some(1),
-        started_by: None,
     };
     let step = |(position, output): (usize, &&str)| RunStepInfo {
         name: format!("Step {position}"),
@@ -42,6 +43,8 @@ fn run(outputs: &[&str]) -> RunInfo {
         calls: Vec::new(),
         playbook: None,
         goal_check: None,
+        automatic: false,
+        run: None,
     };
     RunInfo {
         summary,
@@ -50,20 +53,12 @@ fn run(outputs: &[&str]) -> RunInfo {
     }
 }
 
-/// A store holding one run of a one-step workflow, its step done with "It is 42.", and the
+/// A store holding one run of a playbook with one Play, its step done with "It is 42.", and the
 /// run's number.
 async fn store_with_a_run() -> (Store, u64) {
     let store = Store::in_memory().unwrap();
-    let step = StepSpec {
-        name: "Count".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Work it out.".into(),
-        playbook: None,
-    };
-    let spec = WorkflowSpec { name: "sum".into(), description: String::new(), steps: vec![step] };
-    let workflow = store.save_workflow(spec).await.unwrap();
-    let run = store.start_run(&workflow, "app", "six sevens").await.unwrap();
+    let playbook = store.save_playbook(spec("sum", &[("Count", StepKind::Model)]), None).await;
+    let run = store.start_run(&playbook.unwrap(), "app", "six sevens").await.unwrap();
     store.begin_step(run.id, 0, StepStatus::Running).await.unwrap();
     let done = StepResult {
         status: StepStatus::Done,
@@ -100,7 +95,11 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
         "text_regex_find",
         "text_regex_replace",
         "text_stats",
+        "time_add",
+        "time_between",
+        "time_convert",
         "time_now",
+        "units_convert",
         "web_fetch",
         "workspace_list",
         "workspace_read",
@@ -113,8 +112,9 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
 fn builtin_floor_is_g2_for_web_fetch_g1_for_what_writes_here_and_g0_for_the_rest() {
     let floors: Vec<Grade> = Builtin::all().into_iter().map(Builtin::floor).collect();
     let (g0, g1, g2) = (Grade::G0, Grade::G1, Grade::G2);
-    let (first, text, last) = ([g1, g0, g0, g1, g0, g1, g0, g0], [g0; 7], [g0, g2, g0, g0, g1]);
-    assert_eq!(floors, [first.as_slice(), &text, &last].concat());
+    let (first, text_and_clock, last) =
+        ([g1, g0, g0, g1, g0, g1, g0, g0], [g0; 12], [g2, g0, g0, g1]);
+    assert_eq!(floors, [first.as_slice(), &text_and_clock, &last].concat());
 }
 
 #[test]
@@ -124,13 +124,6 @@ fn description_of_code_run_names_the_limits_a_run_keeps_to() {
     for limit in [DEFAULT_SECONDS.to_string(), MAX_SECONDS.to_string(), memory] {
         assert!(described.contains(&limit), "{limit} is missing from: {described}");
     }
-}
-
-#[test]
-fn builtin_needs_playbook_only_for_the_memory_tools() {
-    let all = Builtin::all().into_iter();
-    let needing: Vec<&str> = all.filter(|tool| tool.needs_playbook()).map(Builtin::name).collect();
-    assert_eq!(needing, ["memory.search", "memory.suggest"]);
 }
 
 #[test]
@@ -197,7 +190,7 @@ fn math_calculate_that_has_no_value_returns_why() {
 async fn runs_read_output_returns_the_run_and_every_steps_output() {
     let (store, run) = store_with_a_run().await;
     let output = parsed(&runs_read_output(&store, &json!({ "run": run })).await.unwrap());
-    assert_eq!((&output["workflow"], &output["status"]), (&json!("sum"), &json!("succeeded")));
+    assert_eq!((&output["playbook"], &output["status"]), (&json!("sum"), &json!("succeeded")));
     assert_eq!(
         output["steps"],
         json!([{ "step": 0, "name": "Count", "status": "done", "output": "It is 42." }])
@@ -218,13 +211,11 @@ async fn runs_read_output_of_a_step_past_the_last_names_the_steps_there_are() {
     assert_eq!(why, format!("Run {run} has no step 1. Its steps count from 0 to 0."));
 }
 
-/// A workflow saved before `workflow.save` refused one without steps leaves runs with none.
+/// A workflow saved without steps, before migration 29 folded it, leaves runs with none.
 #[tokio::test]
 async fn runs_read_output_of_a_step_in_a_run_without_steps_says_it_has_none() {
     let store = Store::in_memory().unwrap();
-    let spec = WorkflowSpec { name: "empty".into(), description: String::new(), steps: Vec::new() };
-    let workflow = store.save_workflow(spec).await.unwrap();
-    let run = store.start_run(&workflow, "app", "six sevens").await.unwrap().id;
+    let run = store.run_without_steps("empty").await.unwrap();
     let why = runs_read_output(&store, &json!({ "run": run, "step": 0 })).await.unwrap_err();
     assert_eq!(why, format!("Run {run} has no steps, so it has no step 0."));
 }

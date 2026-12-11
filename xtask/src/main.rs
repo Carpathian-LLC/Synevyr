@@ -2,8 +2,9 @@
 //!
 //! `check` runs every gate a change must pass. `console` writes the console bundle the desktop
 //! app embeds, and `console --dev` serves the screens with hot reload for `cargo tauri dev`.
-//! `python` fetches the Python runtime archive the desktop app ships. `index` regenerates the
-//! indexes, and `docs --check` holds the documentation to the structure its standard requires.
+//! `python` fetches the Python runtime archive the desktop app ships. `release` builds the
+//! signed macOS disk image Carpathian's store offers. `index` regenerates the indexes, and
+//! `docs --check` holds the documentation to the structure its standard requires.
 
 mod boundaries;
 mod check;
@@ -12,6 +13,7 @@ mod docs;
 mod index;
 mod output;
 mod python;
+mod release;
 mod walk;
 
 #[cfg(test)]
@@ -22,8 +24,8 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 
-const USAGE: &str =
-    "usage: cargo xtask <check | console [--dev] | python | index [--check] | docs --check>";
+const USAGE: &str = "usage: cargo xtask <check | console [--dev] | python | release | \
+                     index [--check] | docs --check>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,6 +46,7 @@ fn run(args: &[String]) -> Result<()> {
         ["console"] => console::run(&root, console::BUNDLE),
         ["console", "--dev"] => console::run(&root, console::DEV),
         ["python"] => python::fetch(&root),
+        ["release"] => release::run(&root),
         ["index"] => index::write(&root),
         ["index", "--check"] => index::verify(&root),
         ["docs", "--check"] => docs::verify(&root),

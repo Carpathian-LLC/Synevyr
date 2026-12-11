@@ -1,9 +1,10 @@
-import { Show, createResource, createSignal, onCleanup } from "solid-js";
+import { Show, createMemo, createResource, createSignal, onCleanup } from "solid-js";
 
 import * as api from "../api";
-import { useNav } from "../nav";
+import { LIVE_MS, every, useNav } from "../nav";
+import { ago, nowSeconds, plural } from "../text";
 import { Button } from "./Button";
-import { Card, RowList, SettingRow } from "./Card";
+import { Card, Row, RowList, SettingRow } from "./Card";
 import { Notice } from "./Notice";
 import { Swap } from "./Swap";
 
@@ -17,6 +18,22 @@ const held = (levels: api.Level[]) =>
   levels
     .filter((level) => level.open || level.status === "approved")
     .sort((above, below) => below.rank - above.rank)[0];
+
+function contentLine(status: api.ContentStatus): string {
+  switch (status.state) {
+    case "downloading":
+      return "Downloading content.";
+    case "up_to_date": {
+      const kept = `${plural(status.playbooks, "playbook")} and ${plural(status.skills, "skill")}`;
+      const checked = ago(status.checked_at, nowSeconds()).toLowerCase();
+      return `Up to date with ${kept}. Checked ${checked}.`;
+    }
+    case "failed":
+      return `Couldn't download content. ${status.problem}`;
+    case "not_downloaded":
+      return "Not downloaded yet.";
+  }
+}
 
 export function SignInUnderSettings() {
   const go = useNav();
@@ -44,6 +61,16 @@ export function CarpathianAccount() {
   const account = () => api.loaded(status)?.account;
   const [access] = createResource(account, () => api.access());
   const level = () => held(api.loaded(access)?.levels ?? []);
+  const [content, { mutate: showContent, refetch: recheck }] = createResource(account, () =>
+    api.contentStatus(),
+  );
+  const known = createMemo<api.ContentStatus | undefined>(
+    (last) => api.loaded(content) ?? last,
+    undefined,
+  );
+  every(LIVE_MS, () => {
+    void recheck();
+  });
 
   const cancel = () => {
     const id = request();
@@ -76,9 +103,41 @@ export function CarpathianAccount() {
     }
   };
 
+  const check = async () => {
+    setFailure();
+    try {
+      showContent(await api.checkContent());
+    } catch (error) {
+      setFailure(api.failureOf(error).message);
+    }
+  };
+
+  const signUp = async () => {
+    setFailure();
+    try {
+      await api.openCarpathianSignUp();
+    } catch (error) {
+      setFailure(api.failureOf(error).message);
+    }
+  };
+
   const detail = () => {
     if (request() !== undefined) return WAITING;
-    return account() ? SIGNED_IN : SIGNED_OUT;
+    if (account()) return SIGNED_IN;
+    return (
+      <>
+        {SIGNED_OUT} No account yet?{" "}
+        <a
+          href={api.CARPATHIAN_SIGN_UP}
+          onClick={(event) => {
+            event.preventDefault();
+            void signUp();
+          }}
+        >
+          Create Account
+        </a>
+      </>
+    );
   };
 
   return (
@@ -115,6 +174,15 @@ export function CarpathianAccount() {
             <SettingRow name="Email">{found().email}</SettingRow>
             <Show when={level()}>
               {(top) => <SettingRow name="Level">{top().name}</SettingRow>}
+            </Show>
+            <Show when={known()}>
+              {(status) => (
+                <Row
+                  title="Content"
+                  detail={contentLine(status())}
+                  trail={<Button onClick={() => void check()}>Check Now</Button>}
+                />
+              )}
             </Show>
           </RowList>
         )}

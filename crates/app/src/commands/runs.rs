@@ -1,35 +1,34 @@
-//! The commands the Workflows, Runs and Approvals screens and a run's page call: start a run,
+//! The commands the Playbooks, Runs and Approvals screens and a run's page call: start a run,
 //! follow it, decide what it waits on, send its model an instruction and stop it.
 
 #[cfg(test)]
 mod tests;
 
-use synevyr_protocol::methods::{ApproveRunParams, RunInfo, RunSummary, RunWorkflowParams};
+use synevyr_protocol::methods::{ApproveRunParams, RunInfo, RunPlaybookParams, RunSummary};
 use tauri::State;
 use tauri::ipc::Channel;
 
 use crate::backend::Backend;
 use crate::error::CommandError;
 
-/// Starts a run of `workflow` on `input`. With `max_turns`, from 1 to 64, each model step
-/// works toward its goal for up to that many turns; without it, each step answers once.
+/// Starts a run of a playbook's Plays in order, or of the one Play `run.play` names, in the
+/// workspace `run.workspace` names. With `run.max_turns`, from 1 to 64, each model Play works
+/// toward its goal for up to that many turns; without it, each answers once.
 #[tauri::command]
-pub async fn run_workflow(
+pub async fn run_playbook(
     backend: State<'_, Backend>,
-    workflow: String,
-    input: String,
-    max_turns: Option<u32>,
+    run: RunPlaybookParams,
 ) -> Result<RunSummary, CommandError> {
-    backend.start_run(&RunWorkflowParams { workflow, input, max_turns }).await
+    backend.start_playbook_run(&run).await
 }
 
-/// The most recent runs of `workflow`, or of every workflow, newest first.
+/// The most recent runs of `playbook`, or of every playbook, newest first.
 #[tauri::command]
 pub async fn runs(
     backend: State<'_, Backend>,
-    workflow: Option<String>,
+    playbook: Option<String>,
 ) -> Result<Vec<RunSummary>, CommandError> {
-    backend.runs(workflow.as_deref()).await
+    backend.runs(playbook.as_deref()).await
 }
 
 /// Run `run` with every step.

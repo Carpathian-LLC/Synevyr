@@ -28,7 +28,6 @@ const scanner = (granted: boolean) =>
 
 const showPlaybooks = async (playbooks: api.Playbook[]) => {
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("memories", () => []);
   answer("skills", () => []);
@@ -39,7 +38,7 @@ const showPlaybooks = async (playbooks: api.Playbook[]) => {
   answer("access", () => ({ signed_in: true, stale: false, levels: ladder() }));
   render(() => <App />);
   await settle();
-  await press("Playbooks");
+  await press("Playbook Library");
 };
 
 const edit = async (name: string) => {

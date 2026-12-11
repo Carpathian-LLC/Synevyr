@@ -1,18 +1,17 @@
-//! Which folder holds each playbook's workspace. A playbook's name can hold characters no file
-//! system takes, and two names can differ only in case, so each workspace's folder is named by
-//! a number instead. The number follows a rename, and a number is never given twice, so a
-//! playbook made with a removed one's name never finds the old one's files.
+//! The workspaces a person makes. A name can hold characters no file system takes, so each
+//! workspace's folder is named by its id instead, and an id is never given twice, so a
+//! workspace made with a removed one's name never finds the old one's files.
 
 #[cfg(test)]
 mod tests;
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 
-use super::columns::unsigned;
+use super::columns::{key, now, unsigned};
 use super::{StateError, Store};
 
-/// The workspaces table. Removing a playbook drops its number, and the daemon deletes the
-/// folder of a number no playbook holds.
+/// The table that numbered each playbook's workspace (migration 17). Migration 27 drops it,
+/// since workspaces now belong to the person rather than to a playbook.
 pub(super) const MIGRATION: &str = "
     CREATE TABLE playbook_workspaces (
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -21,85 +20,187 @@ pub(super) const MIGRATION: &str = "
     ) STRICT;
 ";
 
-/// Gives the playbook `?1` names a number when it has none, and does nothing when no playbook
-/// has that name. A playbook that holds a number is left out of the insert rather than met
-/// with `ON CONFLICT DO NOTHING`, since SQLite spends a number on each insert a conflict
-/// skips.
-const NUMBER: &str = "
-    INSERT INTO playbook_workspaces (playbook) SELECT name FROM playbooks WHERE name = ?1
-    AND name NOT IN (SELECT playbook FROM playbook_workspaces)
+/// The workspaces table (migration 27), and the workspace each run works in. Removing a
+/// workspace leaves its runs with none. No folder existed for a playbook's workspace before
+/// this, so nothing on disk moves.
+pub(super) const CREATED_MIGRATION: &str = "
+    DROP TABLE playbook_workspaces;
+    CREATE TABLE workspaces (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT NOT NULL UNIQUE,
+        description TEXT NOT NULL,
+        created_at  INTEGER NOT NULL
+    ) STRICT;
+    ALTER TABLE runs ADD COLUMN workspace INTEGER REFERENCES workspaces(id) ON DELETE SET NULL;
 ";
 
-/// [`NUMBER`] for every playbook that has none, in name order.
-const NUMBER_EVERY: &str = "
-    INSERT INTO playbook_workspaces (playbook) SELECT name FROM playbooks
-    WHERE name NOT IN (SELECT playbook FROM playbook_workspaces) ORDER BY name
-";
-
-impl Store {
-    /// The number of `playbook`'s workspace folder, given the first time it's asked for, or
-    /// `None` when no playbook has that name.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the store can't be read or written.
-    pub async fn playbook_workspace(&self, playbook: &str) -> Result<Option<u64>, StateError> {
-        let playbook = playbook.to_owned();
-        self.run(move |connection| {
-            connection.execute(NUMBER, [&playbook])?;
-            number_of(connection, &playbook)
-        })
-        .await
-    }
-
-    /// Every playbook, by name, with its workspace folder's number, giving one to each playbook
-    /// that has none yet.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the store can't be read or written.
-    pub async fn playbook_workspaces(&self) -> Result<Numbered, StateError> {
-        self.run(|connection| {
-            let transaction = connection.transaction()?;
-            transaction.execute(NUMBER_EVERY, [])?;
-            let playbooks = transaction
-                .prepare(
-                    "SELECT playbook, id FROM playbook_workspaces
-                     JOIN playbooks ON playbooks.name = playbook_workspaces.playbook
-                     ORDER BY playbook",
-                )?
-                .query_map([], |row| Ok((row.get(0)?, unsigned(row.get(1)?))))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let highest = transaction
-                .query_row(
-                    "SELECT seq FROM sqlite_sequence WHERE name = 'playbook_workspaces'",
-                    [],
-                    |row| row.get(0).map(unsigned),
-                )
-                .optional()?
-                .unwrap_or(0);
-            transaction.commit()?;
-            Ok(Numbered { playbooks, highest })
-        })
-        .await
-    }
+/// A workspace as the store keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRow {
+    /// Its id, which also names its folder.
+    pub id: u64,
+    /// Its name, unique among workspaces.
+    pub name: String,
+    /// What the person said it's for, or empty.
+    pub description: String,
 }
 
-/// Every playbook's workspace number, as [`Store::playbook_workspaces`] found them.
+/// What [`Store::rename_workspace`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceRename {
+    /// The workspace has its new name. `old` is the name it had.
+    Renamed {
+        /// The name it had before.
+        old: String,
+    },
+    /// No workspace has that id.
+    NotFound,
+    /// Another workspace already has the new name.
+    NameTaken,
+}
+
+/// Every workspace, as [`Store::workspaces`] found them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Numbered {
-    /// Each playbook, by name, with its number.
-    pub playbooks: Vec<(String, u64)>,
-    /// The highest number given so far, removed playbooks' included. A number given later is
-    /// higher, so a folder with a number above this one belongs to a playbook made since.
+    /// Each workspace, by name.
+    pub workspaces: Vec<WorkspaceRow>,
+    /// The highest id given so far, removed workspaces' included. An id given later is
+    /// higher, so a folder numbered above this one belongs to a workspace made since.
     pub highest: u64,
 }
 
-/// The number `playbook` holds, if it holds one.
-fn number_of(connection: &Connection, playbook: &str) -> Result<Option<u64>, rusqlite::Error> {
+impl Store {
+    /// Saves a workspace named `name`, or returns `None` when another one has that name.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written.
+    pub async fn create_workspace(
+        &self,
+        name: &str,
+        description: &str,
+    ) -> Result<Option<WorkspaceRow>, StateError> {
+        let (name, description) = (name.to_owned(), description.to_owned());
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            if id_named(&transaction, &name)?.is_some() {
+                return Ok(None);
+            }
+            transaction.execute(
+                "INSERT INTO workspaces (name, description, created_at) VALUES (?1, ?2, ?3)",
+                params![name, description, now()],
+            )?;
+            let id = unsigned(transaction.last_insert_rowid());
+            transaction.commit()?;
+            Ok(Some(WorkspaceRow { id, name, description }))
+        })
+        .await
+    }
+
+    /// The workspace with id `id`, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn workspace(&self, id: u64) -> Result<Option<WorkspaceRow>, StateError> {
+        self.run(move |connection| {
+            connection
+                .query_row(
+                    "SELECT id, name, description FROM workspaces WHERE id = ?1",
+                    [key(id)],
+                    row_of,
+                )
+                .optional()
+        })
+        .await
+    }
+
+    /// Every workspace by name, with the highest id given so far.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn workspaces(&self) -> Result<Numbered, StateError> {
+        self.run(|connection| {
+            let workspaces = connection
+                .prepare("SELECT id, name, description FROM workspaces ORDER BY name, id")?
+                .query_map([], row_of)?
+                .collect::<Result<Vec<_>, _>>()?;
+            let highest = connection
+                .query_row("SELECT seq FROM sqlite_sequence WHERE name = 'workspaces'", [], |row| {
+                    row.get(0).map(unsigned)
+                })
+                .optional()?
+                .unwrap_or(0);
+            Ok(Numbered { workspaces, highest })
+        })
+        .await
+    }
+
+    /// Gives the workspace with id `id` the name `name`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written.
+    pub async fn rename_workspace(
+        &self,
+        id: u64,
+        name: &str,
+    ) -> Result<WorkspaceRename, StateError> {
+        let name = name.to_owned();
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            let old: Option<String> = transaction
+                .query_row("SELECT name FROM workspaces WHERE id = ?1", [key(id)], |row| row.get(0))
+                .optional()?;
+            let Some(old) = old else {
+                return Ok(WorkspaceRename::NotFound);
+            };
+            if id_named(&transaction, &name)?.is_some_and(|other| other != id) {
+                return Ok(WorkspaceRename::NameTaken);
+            }
+            transaction
+                .execute("UPDATE workspaces SET name = ?1 WHERE id = ?2", params![name, key(id)])?;
+            transaction.commit()?;
+            Ok(WorkspaceRename::Renamed { old })
+        })
+        .await
+    }
+
+    /// Deletes the workspace with id `id`, with its playbooks, workflows and project memories,
+    /// leaving its runs with no workspace. One of its playbooks that another workspace's
+    /// workflow runs moves to the Playbook Library instead, so that workflow keeps working.
+    /// Returns whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written.
+    pub async fn remove_workspace(&self, id: u64) -> Result<bool, StateError> {
+        self.run(move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute(
+                "UPDATE playbooks SET workspace = NULL WHERE workspace = ?1 AND name IN
+                 (SELECT playbook FROM workflow_boxes WHERE workspace <> ?1)",
+                [key(id)],
+            )?;
+            let removed = transaction.execute("DELETE FROM workspaces WHERE id = ?1", [key(id)])?;
+            transaction.commit()?;
+            Ok(removed > 0)
+        })
+        .await
+    }
+}
+
+/// The id of the workspace named `name`, if one has that name.
+fn id_named(connection: &Connection, name: &str) -> Result<Option<u64>, rusqlite::Error> {
     connection
-        .query_row("SELECT id FROM playbook_workspaces WHERE playbook = ?1", [playbook], |row| {
+        .query_row("SELECT id FROM workspaces WHERE name = ?1", [name], |row| {
             row.get(0).map(unsigned)
         })
         .optional()
+}
+
+/// A [`WorkspaceRow`] from a row of `id, name, description`.
+fn row_of(row: &rusqlite::Row<'_>) -> Result<WorkspaceRow, rusqlite::Error> {
+    Ok(WorkspaceRow { id: unsigned(row.get(0)?), name: row.get(1)?, description: row.get(2)? })
 }

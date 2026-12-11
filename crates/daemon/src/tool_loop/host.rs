@@ -16,7 +16,7 @@ pub struct Place {
     pub seq: usize,
 }
 
-/// Where the loop reports as it goes. A chat sends each change to its client; a workflow run
+/// Where the loop reports as it goes. A chat sends each change to its client; a run
 /// records it in the store, where watchers read it. Both pass on the standing approvals a
 /// person gives their calls, and a run also passes on the instructions a person sends the model.
 pub trait Host: Send {
@@ -96,5 +96,11 @@ pub trait Host: Send {
     fn standing(&mut self, tool: &str) -> Option<String> {
         let _ = tool;
         None
+    }
+
+    /// Whether every call runs without asking, at any grade, since a person set the run's
+    /// Play to run automatically. Only a run's step can be.
+    fn automatic(&self) -> bool {
+        false
     }
 }

@@ -10,6 +10,7 @@
 //! tool in one answer.
 
 mod builtin;
+mod clock;
 mod code;
 mod gate;
 mod integrated;
@@ -19,7 +20,7 @@ mod registry;
 mod skill;
 #[cfg(test)]
 mod tests;
-mod text;
+pub(crate) mod text;
 pub mod web_fetch;
 mod workspace;
 
@@ -28,6 +29,7 @@ pub(crate) use gate::{Decision, Gate, Waiting};
 pub(crate) use integrated::{
     Conflict, Connection, Integrated, IntegratedTool, close_client, named,
 };
+pub(crate) use memory::kept_for;
 pub(crate) use registry::{Calling, Registry, Tool};
 use synevyr_protocol::methods::Grade;
 

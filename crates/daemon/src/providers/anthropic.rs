@@ -15,9 +15,23 @@ use super::{
 
 /// The API version Synevyr is written against, sent on every request as Anthropic requires.
 const API_VERSION: &str = "2023-06-01";
-/// Anthropic requires a reply length. Anthropic's model list (November 2026) gives every
-/// current model an output cap well above this, so no current model refuses it.
-const MAX_TOKENS: u32 = 8_192;
+/// The reply length asked of a model this file doesn't know. Every Claude model writes at
+/// least this much.
+const DEFAULT_MAX_TOKENS: u32 = 8_192;
+/// The longest reply Claude Haiku 4.5 writes, from Anthropic's model list (December 2026).
+const HAIKU_4_5_MAX_TOKENS: u32 = 64_000;
+/// The longest reply the newer models write, from Anthropic's model list (December 2026):
+/// Opus and Sonnet from 4.6 on, Haiku from 5 on, and every Fable and Mythos model.
+const NEWER_MAX_TOKENS: u32 = 128_000;
+/// The first Opus and Sonnet version that writes [`NEWER_MAX_TOKENS`] and takes adaptive
+/// thinking.
+const NEWER_FROM: (u32, u32) = (4, 6);
+/// The first Haiku version that does.
+const NEWER_HAIKU_FROM: (u32, u32) = (5, 0);
+/// Claude Haiku 4.5, the one older model with a longer reply than [`DEFAULT_MAX_TOKENS`].
+const HAIKU_4_5: (u32, u32) = (4, 5);
+/// A version number past this is a release date in a model id, not a minor version.
+const LAST_MINOR: u32 = 99;
 /// How many models one listing returns, the API's maximum.
 const MODEL_PAGE: &str = "1000";
 /// `message_start` counts the prompt; `message_delta` gives the stop reason and the reply's
@@ -40,9 +54,46 @@ pub fn models_request(http: &Client, endpoint: &Endpoint) -> RequestBuilder {
     authorized(request, endpoint)
 }
 
+/// How long a reply a Claude model may write, and whether it takes adaptive thinking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reach {
+    max_tokens: u32,
+    adaptive: bool,
+}
+
+/// What `model` may write, read from its id. Ids from other platforms work too, since only
+/// the family and version after `claude-` count, such as `opus-4-6` in
+/// `anthropic.claude-opus-4-6-v1:0`. A model the id doesn't place gets
+/// [`DEFAULT_MAX_TOKENS`] and no thinking setting, as every model got before.
+fn reach_of(model: &str) -> Reach {
+    let name = model.rsplit_once("claude-").map_or("", |(_, name)| name);
+    let mut parts = name.split(['-', '.', '@', ':', '[']);
+    let family = parts.next().unwrap_or_default();
+    let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
+    let major = number();
+    let minor = number().filter(|minor| *minor <= LAST_MINOR).unwrap_or(0);
+    let version = major.map(|major| (major, minor));
+    let newer = match family {
+        "fable" | "mythos" => true,
+        "opus" | "sonnet" => version >= Some(NEWER_FROM),
+        "haiku" => version >= Some(NEWER_HAIKU_FROM),
+        _ => false,
+    };
+    if newer {
+        return Reach { max_tokens: NEWER_MAX_TOKENS, adaptive: true };
+    }
+    let max_tokens = if family == "haiku" && version == Some(HAIKU_4_5) {
+        HAIKU_4_5_MAX_TOKENS
+    } else {
+        DEFAULT_MAX_TOKENS
+    };
+    Reach { max_tokens, adaptive: false }
+}
+
 /// `POST /v1/messages`, streaming. System messages become the `system` field, since the API
 /// takes instructions there rather than in the conversation. Tools go in `tools` only when the
-/// request offers some.
+/// request offers some. The reply may run as long as the model writes, and a model that takes
+/// adaptive thinking is asked for it.
 pub fn complete_request(
     http: &Client,
     endpoint: &Endpoint,
@@ -59,12 +110,16 @@ pub fn complete_request(
         })
         .collect();
     let messages: Vec<Value> = request.turns.iter().filter_map(message_of).collect();
+    let reach = reach_of(request.model);
     let mut body = json!({
         "model": request.model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": reach.max_tokens,
         "messages": messages,
         "stream": true,
     });
+    if reach.adaptive {
+        set_field(&mut body, "thinking", json!({ "type": "adaptive" }));
+    }
     if !system.is_empty() {
         set_field(&mut body, "system", Value::String(system.join("\n\n")));
     }

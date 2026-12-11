@@ -47,7 +47,7 @@ export function Runs() {
           fallback={
             <Show when={api.loaded(runs)}>
               <div class="empty">
-                {all().length === 0 ? "No runs yet. Start one from Workflows." : "No runs match."}
+                {all().length === 0 ? "No runs yet. Start one from Playbooks." : "No runs match."}
               </div>
             </Show>
           }
@@ -57,7 +57,7 @@ export function Runs() {
               {(run) => (
                 <Row
                   lead={<RunStatusBadge status={run.status} />}
-                  title={run.workflow}
+                  title={api.runName(run)}
                   detail={run.error ?? `Run ${run.id}, started by ${run.controller}`}
                   onOpen={() => go({ to: "run", id: run.id })}
                   trail={

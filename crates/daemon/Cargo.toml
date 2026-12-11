@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 synevyr-protocol.workspace = true
 synevyr-sandbox.workspace = true
+aws-lc-rs.workspace = true
 base64.workspace = true
 dom_query.workspace = true
 encoding_rs.workspace = true
@@ -22,12 +23,16 @@ process-wrap.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["process"] }
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 

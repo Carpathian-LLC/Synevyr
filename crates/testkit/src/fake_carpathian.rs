@@ -5,9 +5,12 @@
 //! when the daemon breaks the contract.
 
 mod api;
+mod connect;
 mod content;
 mod oauth;
+mod relay;
 
+pub use connect::APP_ID;
 pub use content::sample_content;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -55,6 +58,13 @@ pub struct CarpathianSettings {
     /// Every published playbook and skill, as `{"playbooks": [...], "skills": [...]}`, each
     /// naming its level. `GET /content` sends the ones on the levels the person holds.
     pub content: Value,
+    /// The organization a remote connect sign-in picks, as `{"id", "name"}`.
+    pub organization: Value,
+    /// How `POST /ai-key` refuses, as a status and error code, such as
+    /// `(409, "ai_not_active")`. `None` issues a key.
+    pub ai_refusal: Option<(u16, String)>,
+    /// The models `GET /ai/v1/models` lists.
+    pub ai_models: Vec<String>,
 }
 
 impl Default for CarpathianSettings {
@@ -68,6 +78,9 @@ impl Default for CarpathianSettings {
             levels: ladder(),
             account: json!({ "name": "Ada Lovelace", "email": "ada@example.com" }),
             content: sample_content(),
+            organization: json!({ "id": "org-1", "name": "Analytical Engines" }),
+            ai_refusal: None,
+            ai_models: vec!["carpathian-large".to_owned()],
         }
     }
 }
@@ -89,6 +102,7 @@ pub struct CarpathianVisit {
 struct Grant {
     challenge: String,
     redirect_uri: String,
+    scope: String,
 }
 
 #[derive(Default)]
@@ -104,12 +118,16 @@ struct State {
     decisions: BTreeMap<String, Value>,
     applications: Vec<Value>,
     visits: Vec<CarpathianVisit>,
+    scopes: HashMap<String, String>,
+    app: Option<Value>,
+    ai_key: Option<String>,
 }
 
 /// The fake's own address and what it holds, shared with each connection it serves.
 struct Server {
     issuer: String,
     state: Mutex<State>,
+    relay: relay::Relay,
 }
 
 impl Server {
@@ -131,6 +149,11 @@ impl Answer {
         Self { status, headers, body: body.to_string() }
     }
 
+    /// `204 No Content`, with no body.
+    const fn no_content() -> Self {
+        Self { status: 204, headers: Vec::new(), body: String::new() }
+    }
+
     fn error(status: u16, error: &str, description: &str) -> Self {
         Self::json(status, &json!({ "error": error, "error_description": description }))
     }
@@ -141,6 +164,7 @@ pub struct FakeCarpathian {
     server: Arc<Server>,
     port: u16,
     task: JoinHandle<()>,
+    inbox: relay::Inbox,
 }
 
 impl FakeCarpathian {
@@ -154,14 +178,15 @@ impl FakeCarpathian {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let issuer = Issuer::on_this_machine(port).as_str().to_owned();
-        let server = Arc::new(Server { issuer, state: Mutex::default() });
+        let (relay, inbox) = relay::relay();
+        let server = Arc::new(Server { issuer, state: Mutex::default(), relay });
         let serving = Arc::clone(&server);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 tokio::spawn(serve(stream, Arc::clone(&serving)));
             }
         });
-        Ok(Self { server, port, task })
+        Ok(Self { server, port, task, inbox })
     }
 
     /// The issuer a daemon signs in at, for [`crate::TestDaemon::start_with_carpathian`].
@@ -332,6 +357,7 @@ impl State {
         let grant = Grant {
             challenge: request.challenge.clone(),
             redirect_uri: request.redirect_uri.clone(),
+            scope: request.scope.clone(),
         };
         self.codes.insert(code.clone(), grant);
         code
@@ -368,7 +394,15 @@ async fn serve(mut stream: TcpStream, server: Arc<Server>) {
         if state.settings.offline {
             return;
         }
-        route(&server.issuer, &mut state, &visit)
+        if visit.path == relay::PATH {
+            None
+        } else {
+            Some(route(&server.issuer, &mut state, &visit))
+        }
+    };
+    let Some(answer) = answer else {
+        relay::accept(stream, server, &visit).await;
+        return;
     };
     // A failed write means the daemon left, which the test sees in what it got.
     let _ = http::respond_with(&mut stream, answer.status, &answer.headers, answer.body.as_bytes())
@@ -385,6 +419,12 @@ fn route(issuer: &str, state: &mut State, visit: &CarpathianVisit) -> Answer {
         ("GET", "/synevyr/v1/entitlements") => api::entitlements(state, visit),
         ("POST", "/synevyr/v1/applications") => api::applications(state, visit),
         ("GET", "/synevyr/v1/content") => content::content(state, visit),
+        ("POST", "/synevyr/v1/apps") => connect::register(state, visit),
+        ("PATCH", "/synevyr/v1/apps/self") => connect::update(state, visit),
+        ("DELETE", "/synevyr/v1/apps/self") => connect::remove(state, visit),
+        ("POST", "/synevyr/v1/ai-key") => connect::ai_key(issuer, state, visit),
+        ("DELETE", "/synevyr/v1/ai-key") => connect::drop_ai_key(state, visit),
+        ("GET", "/ai/v1/models") => connect::models(state, visit),
         _ => Answer::error(404, "not_found", "No such endpoint."),
     }
 }

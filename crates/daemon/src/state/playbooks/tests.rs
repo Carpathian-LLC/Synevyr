@@ -1,8 +1,9 @@
-use synevyr_protocol::methods::{PlaybookInfo, PlaybookSpec, StepKind, StepStatus};
+use synevyr_protocol::methods::{BoxWork, PlaybookInfo, PlaybookSpec, StepKind, StepStatus};
+use synevyr_testkit::workflow_of as workflow;
 
-use super::{PlaybookSave, Removal};
-use crate::state::workflows::tests::spec;
-use crate::state::{StateError, Store};
+use super::{Placement, PlaybookSave, Removal};
+use crate::fixtures::{playbook, spec};
+use crate::state::{StateError, Store, WorkflowSave};
 
 impl Store {
     /// Saves `spec` over the playbook `replaces` names, or as a new one, for a test that needs
@@ -12,7 +13,18 @@ impl Store {
         spec: PlaybookSpec,
         replaces: Option<&str>,
     ) -> Result<PlaybookInfo, StateError> {
-        match self.save_playbook_over(spec, replaces.map(str::to_owned), Vec::new()).await? {
+        self.save_placed(spec, replaces, Placement::default()).await
+    }
+
+    /// Saves `spec` as [`Store::save_playbook`] does, where `placement` puts it.
+    pub(crate) async fn save_placed(
+        &self,
+        spec: PlaybookSpec,
+        replaces: Option<&str>,
+        placement: Placement,
+    ) -> Result<PlaybookInfo, StateError> {
+        let replaces = replaces.map(str::to_owned);
+        match self.save_playbook_over(spec, replaces, Vec::new(), placement).await? {
             PlaybookSave::Saved(info) => Ok(*info),
             refused @ (PlaybookSave::NameTaken
             | PlaybookSave::NoSkill(_)
@@ -20,19 +32,6 @@ impl Store {
                 panic!("a fixture's playbook was refused: {refused:?}")
             }
         }
-    }
-}
-
-pub(crate) fn playbook(name: &str, tools: &[&str], preauthorized: &[&str]) -> PlaybookSpec {
-    PlaybookSpec {
-        name: name.into(),
-        description: format!("{name} things"),
-        category: "Testing".into(),
-        instructions: format!("Be a {name}."),
-        skills: vec![],
-        tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
-        preauthorized: preauthorized.iter().map(|tool| (*tool).to_owned()).collect(),
-        model: None,
     }
 }
 
@@ -46,7 +45,8 @@ async fn playbooks_of_a_new_store_are_the_starters_by_name_with_no_model() {
     let playbooks = store.playbooks().await.unwrap();
     let listed = names(&playbooks);
     assert!(listed.is_sorted(), "{listed:?}");
-    assert!(["Blue team", "Researcher", "Writer"].iter().all(|name| listed.contains(name)));
+    assert!(["Researcher", "Writer"].iter().all(|name| listed.contains(name)));
+    assert!(!listed.contains(&"Blue team"), "{listed:?}");
     assert!(playbooks.iter().all(|info| info.playbook.model.is_none()));
     assert!(playbooks.iter().all(|info| !info.playbook.instructions.is_empty()));
 }
@@ -54,7 +54,7 @@ async fn playbooks_of_a_new_store_are_the_starters_by_name_with_no_model() {
 #[tokio::test]
 async fn playbooks_of_a_new_store_file_the_first_starters_under_their_categories() {
     let store = Store::in_memory().unwrap();
-    let first = [("Writer", "Writing"), ("Researcher", "Research"), ("Blue team", "Defense")];
+    let first = [("Writer", "Writing"), ("Researcher", "Research")];
     for (name, category) in first {
         let saved = store.playbook(name).await.unwrap().unwrap().playbook;
         assert_eq!(saved.category, category, "{name}");
@@ -77,9 +77,6 @@ async fn playbook_starters_offer_the_tools_their_roles_need() {
     let researcher = tools("Researcher").await;
     assert_eq!(researcher.0, ["web.fetch", "time.now", "math.calculate"]);
     assert_eq!(researcher.1, ["web.fetch"]);
-    let blue = tools("Blue team").await;
-    assert_eq!(blue.0, ["web.fetch", "time.now", "math.calculate", "runs.read_output"]);
-    assert_eq!(blue.1, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -103,12 +100,18 @@ async fn open_seeds_the_starters_once_so_an_edit_and_a_delete_survive_a_reopen()
 async fn save_playbook_over_a_name_another_playbook_holds_changes_nothing() {
     let store = Store::in_memory().unwrap();
     let before = store.playbook("Writer").await.unwrap();
-    let taken = store.save_playbook_over(playbook("Writer", &[], &[]), None, Vec::new());
+    let taken = store.save_playbook_over(
+        playbook("Writer", &[], &[]),
+        None,
+        Vec::new(),
+        Placement::default(),
+    );
     assert_eq!(taken.await.unwrap(), PlaybookSave::NameTaken);
     let renamed_onto = store.save_playbook_over(
         playbook("Writer", &[], &[]),
         Some("Researcher".into()),
         Vec::new(),
+        Placement::default(),
     );
     assert_eq!(renamed_onto.await.unwrap(), PlaybookSave::NameTaken);
     assert_eq!(store.playbook("Writer").await.unwrap(), before);
@@ -122,8 +125,8 @@ async fn save_playbook_over_including_a_skill_no_longer_saved_names_it_and_chang
     let store = Store::in_memory().unwrap();
     let mut spec = playbook("Analyst", &[], &[]);
     spec.skills = vec!["Plain language".into(), "Ghost".into()];
-    let saved = store.save_playbook_over(spec, None, Vec::new()).await.unwrap();
-    assert_eq!(saved, PlaybookSave::NoSkill("Ghost".into()));
+    let saved = store.save_playbook_over(spec, None, Vec::new(), Placement::default()).await;
+    assert_eq!(saved.unwrap(), PlaybookSave::NoSkill("Ghost".into()));
     assert_eq!(store.playbook("Analyst").await.unwrap(), None);
 }
 
@@ -136,30 +139,31 @@ async fn save_playbook_over_keeps_tool_order_and_marks_only_preauthorized_ones()
     assert_eq!(store.playbook("Analyst").await.unwrap().unwrap(), saved);
 }
 
-#[tokio::test]
-async fn save_playbook_over_a_rename_moves_the_workflow_steps_that_use_it() {
-    let store = Store::in_memory().unwrap();
-    let mut workflow = spec("review", &[("Draft", StepKind::Model)]);
-    if let Some(step) = workflow.steps.first_mut() {
-        step.playbook = Some("Writer".into());
-    }
-    store.save_workflow(workflow).await.unwrap();
-    let renamed = playbook("Editor", &[], &[]);
-    store.save_playbook(renamed, Some("Writer")).await.unwrap();
-    assert_eq!(store.playbook("Writer").await.unwrap(), None);
-    let steps = store.workflow("review").await.unwrap().unwrap().steps;
-    assert_eq!(steps[0].playbook.as_deref(), Some("Editor"));
+/// Saves a workflow called `name`, in a new workspace of that name, whose one box runs the
+/// playbook `runs`, and returns the workspace's id.
+async fn running(store: &Store, name: &str, runs: &str) -> u64 {
+    let workspace = store.create_workspace(name, "").await.unwrap().unwrap().id;
+    let saved = store.save_workflow(workspace, workflow(name, &[runs]), None).await.unwrap();
+    assert!(matches!(saved, WorkflowSave::Saved(_)), "{saved:?}");
+    workspace
 }
 
 #[tokio::test]
-async fn remove_playbook_a_workflow_uses_names_the_workflows_and_keeps_it() {
+async fn save_playbook_over_a_rename_moves_the_workflow_boxes_that_run_it() {
+    let store = Store::in_memory().unwrap();
+    let workspace = running(&store, "review", "Writer").await;
+    let renamed = playbook("Editor", &[], &[]);
+    store.save_playbook(renamed, Some("Writer")).await.unwrap();
+    assert_eq!(store.playbook("Writer").await.unwrap(), None);
+    let saved = store.workflow(workspace, "review").await.unwrap().unwrap().workflow;
+    assert_eq!(saved.boxes[0].work, BoxWork::Playbook { playbook: "Editor".into() });
+}
+
+#[tokio::test]
+async fn remove_playbook_a_workflow_runs_names_the_workflows_and_keeps_it() {
     let store = Store::in_memory().unwrap();
     for name in ["review", "audit"] {
-        let mut workflow = spec(name, &[("Draft", StepKind::Model), ("Polish", StepKind::Model)]);
-        for step in &mut workflow.steps {
-            step.playbook = Some("Writer".into());
-        }
-        store.save_workflow(workflow).await.unwrap();
+        running(&store, name, "Writer").await;
     }
     let removal = store.remove_playbook("Writer").await.unwrap();
     assert_eq!(removal, Removal::InUse(vec!["audit".into(), "review".into()]));
@@ -172,14 +176,11 @@ async fn remove_playbook_no_playbook_has_that_name_is_not_found() {
     assert_eq!(store.remove_playbook("Ghost").await.unwrap(), Removal::NotFound);
 }
 
-/// A run of `review`, whose approval comes first and whose model step takes on `Writer`,
+/// A run of `Writer`, whose approval comes first and whose model step takes on `Writer`,
 /// waiting at its approval.
 async fn waiting_run_using_writer(store: &Store) -> u64 {
-    let mut workflow = spec("review", &[("Check", StepKind::Approval), ("Draft", StepKind::Model)]);
-    if let Some(step) = workflow.steps.get_mut(1) {
-        step.playbook = Some("Writer".into());
-    }
-    let saved = store.save_workflow(workflow).await.unwrap();
+    let writer = spec("Writer", &[("Check", StepKind::Approval), ("Draft", StepKind::Model)]);
+    let saved = store.save_playbook(writer, Some("Writer")).await.unwrap();
     let id = store.start_run(&saved, "app", "in").await.unwrap().id;
     store.begin_step(id, 0, StepStatus::Waiting).await.unwrap();
     id

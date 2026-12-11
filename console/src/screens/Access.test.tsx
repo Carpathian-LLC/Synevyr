@@ -28,13 +28,14 @@ const ACCEPTS = "I accept Carpathian's Acceptable Use Policy";
 const PREVIEW = "Shared With Carpathian";
 const UNREACHABLE =
   "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
+const STALE =
+  "Synevyr couldn't get an answer from Carpathian, so this is the last list it got. Try again later.";
 const REFUSED_BROWSER =
   "Synevyr couldn't open https://carpathian.ai/legal/aup in your browser (no browser is set).";
 const SIGNED_OUT = "You're signed out. Sign in under Settings to apply for a level.";
 
 function accessDaemon(levels: api.Level[], signedIn = true, stale = false) {
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("memories", () => []);
   answer("account_status", () =>
@@ -123,9 +124,16 @@ describe("Access", () => {
     expect(cardOf("Red Team").queryByRole("button", { name: "Apply" })).not.toBeNull();
   });
 
-  it("access_page_stale_list_says_carpathian_couldn_t_be_reached", async () => {
+  it("access_page_ended_level_shows_the_day_it_ended_and_offers_apply_again", async () => {
+    await showAccess(ladder({ status: "ended", reason: "2026-01-01" }));
+    expect(cardOf("Red Team").queryByText("Ended")).not.toBeNull();
+    expect(cardOf("Red Team").queryByText("2026-01-01")).not.toBeNull();
+    expect(cardOf("Red Team").queryByRole("button", { name: "Apply" })).not.toBeNull();
+  });
+
+  it("access_page_stale_list_says_carpathian_gave_no_answer_and_to_try_later", async () => {
     await showAccess(ladder(), true, true);
-    expect(screen.queryByText(UNREACHABLE)).not.toBeNull();
+    expect(screen.queryByText(STALE)).not.toBeNull();
   });
 
   it("access_page_list_that_can_t_reach_carpathian_shows_only_the_plain_sentence", async () => {

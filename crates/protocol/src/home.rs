@@ -94,8 +94,8 @@ impl Home {
         self.root.join(DAEMON_LOG)
     }
 
-    /// The folder holding every workspace: one each playbook's models write and run code in,
-    /// and one shared by answers given with no playbook.
+    /// The folder holding every workspace the person made, each in a folder named by its id,
+    /// where models write files and run code.
     #[must_use]
     pub fn workspaces(&self) -> PathBuf {
         self.root.join(WORKSPACES)

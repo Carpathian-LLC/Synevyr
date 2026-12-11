@@ -7,7 +7,12 @@
 //! the flag migration is matched on those names; `MERGE_MIGRATION` then folds the ten into the
 //! five used now: Research, Writing, Data, Defense and Security Testing. The Defense and Security
 //! Testing starters now come from Carpathian, so none is seeded here, and `retired` takes them
-//! out of a store that has them.
+//! out of a store that has them. `everyday` seeds more everyday skills after the flag, flagging
+//! each as it goes, and `plays` gives each starter playbook that holds no Plays its Plays.
+//! `wider` seeds more everyday skills the same way, adds a closing line to the older ones a
+//! person hasn't edited, and includes some of the new ones in the starter playbooks.
+//! `unattended` rewrites the starters that told a model to stop and ask the person, so each
+//! works on with no one there to answer, again only where a person hasn't edited it.
 
 #[cfg(test)]
 mod tests;
@@ -93,11 +98,15 @@ macro_rules! seeding {
     };
 }
 
+pub(super) mod everyday;
 pub(super) mod general;
+pub(super) mod plays;
 pub(super) mod recon;
 pub(super) mod retired;
 pub(super) mod review;
+pub(super) mod unattended;
 pub(super) mod web;
+pub(super) mod wider;
 
 /// A category for every playbook and skill, empty for the ones a person saved, and the first
 /// starters filed by name, as `first_starters!` lists them.

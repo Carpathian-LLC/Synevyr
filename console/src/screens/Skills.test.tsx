@@ -28,7 +28,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetDaemon();
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("memories", () => []);
   answer("playbooks", () => []);
@@ -59,11 +58,18 @@ describe("Skills", () => {
       card.queryByText("Writes so a busy reader gets the point on the first read."),
     ).not.toBeNull();
     expect(card.queryByText("Writer, Editor")).not.toBeNull();
+    expect(card.queryByText("Used in")).not.toBeNull();
+  });
+
+  it("skills_card_from_carpathian_shows_where_it_came_from_and_no_edit", async () => {
+    await openSkills([skill({ carpathian_level: "defense-team" })]);
+    expect(cardOf("Plain language").queryByText("From Carpathian")).not.toBeNull();
+    expect(cardOf("Plain language").queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("skills_not_in_any_playbook_says_so", async () => {
     await openSkills([skill({})]);
-    expect(cardOf("Plain language").queryByText("No playbook yet")).not.toBeNull();
+    expect(cardOf("Plain language").queryByText("Not in any playbook yet")).not.toBeNull();
   });
 
   it("skills_grouped_under_each_category_with_the_uncategorized_last", async () => {

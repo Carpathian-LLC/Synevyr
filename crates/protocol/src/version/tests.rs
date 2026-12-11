@@ -36,9 +36,20 @@ fn negotiate_no_shared_major_fails() {
 }
 
 #[test]
-fn supported_serves_current_and_protocol_one_zero_clients() {
+fn supported_serves_protocol_two_clients() {
+    assert_eq!(CURRENT, v(2, 5));
     assert_eq!(negotiate(SUPPORTED, &[CURRENT]), Some(CURRENT));
-    assert_eq!(negotiate(SUPPORTED, &[v(1, 0)]), Some(v(1, 0)));
+    assert_eq!(negotiate(SUPPORTED, &[v(2, 4)]), Some(v(2, 4)));
+    assert_eq!(negotiate(SUPPORTED, &[v(2, 3)]), Some(v(2, 3)));
+    assert_eq!(negotiate(SUPPORTED, &[v(2, 1)]), Some(v(2, 1)));
+    assert_eq!(negotiate(SUPPORTED, &[v(2, 0)]), Some(v(2, 0)));
+}
+
+/// Protocol 1 shipped in no release, so a client still on it is told to update.
+#[test]
+fn supported_refuses_protocol_one_clients() {
+    assert_eq!(negotiate(SUPPORTED, &[v(1, 6)]), None);
+    assert_eq!(negotiate(SUPPORTED, &[v(1, 0)]), None);
 }
 
 #[test]

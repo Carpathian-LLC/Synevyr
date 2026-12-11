@@ -4,13 +4,17 @@
 //! catalog entry determines it. Keys are never stored here; they live in the OS keychain.
 
 mod auto;
+mod carpathian;
 mod columns;
+mod connect;
 mod echoes;
+mod folded;
 mod goal_checks;
-mod hooks;
 mod integrations;
+mod library;
 mod memories;
 mod playbooks;
+mod plays;
 mod runs;
 mod skills;
 mod starters;
@@ -22,15 +26,17 @@ mod tools;
 mod workflows;
 mod workspaces;
 
-pub use hooks::{Firing, HookSave};
+pub use carpathian::{Held, Sent};
+pub use connect::{ConnectRow, PeerRow};
 pub use integrations::{IntegrationRow, ServerRow, ToolRow};
 pub use memories::Suggestion;
-pub use playbooks::{PlaybookSave, Removal};
-pub use runs::{INTERRUPTED, RunPlan, StepResult};
+pub use playbooks::{Placement, PlaybookSave, Removal};
+pub use plays::{MAX_PLAYS, PlayStart};
+pub use runs::{INTERRUPTED, RunPlan, RunSetup, StepResult, StepSpec};
 pub use suggestions::{Keep, SuggestionDraft, editable_text};
 pub use tools::{CallAt, StoredCall, StoredRound};
 pub use workflows::WorkflowSave;
-pub use workspaces::Numbered;
+pub use workspaces::{Numbered, WorkspaceRename, WorkspaceRow};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -163,11 +169,25 @@ const MIGRATIONS: &[&str] = &[
     starters::FLAG_MIGRATION,
     goal_checks::MIGRATION,
     suggestions::MIGRATION,
-    hooks::MIGRATION,
+    folded::HOOKS_MIGRATION,
     auto::MIGRATION,
     starters::MERGE_MIGRATION,
     skills::MADE_IN_MIGRATION,
     starters::retired::MIGRATION,
+    carpathian::MIGRATION,
+    workspaces::CREATED_MIGRATION,
+    plays::MIGRATION,
+    folded::MIGRATION,
+    connect::MIGRATION,
+    starters::everyday::MIGRATION,
+    starters::plays::MIGRATION,
+    plays::AUTOMATIC_MIGRATION,
+    workflows::MIGRATION,
+    starters::wider::MIGRATION,
+    tools::ROUND_NOTE_MIGRATION,
+    memories::PROJECT_MIGRATION,
+    library::MIGRATION,
+    starters::unattended::MIGRATION,
 ];
 
 /// The state store failed.

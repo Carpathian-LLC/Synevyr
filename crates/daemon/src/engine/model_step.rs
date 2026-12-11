@@ -1,17 +1,15 @@
-//! A workflow's model step: asks its model through the tool loop, records each round and call
-//! in the store, and streams the output so far to watchers.
+//! A run's model step: asks its model through the tool loop, records each round and call in
+//! the store, and streams the output so far to watchers.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use synevyr_protocol::methods::{
-    CallStatus, GoalCheck, HookEvent, StepSpec, StepStatus, ToolCallInfo,
-};
+use synevyr_protocol::methods::{GoalCheck, StepStatus, ToolCallInfo};
 
 use super::{Driver, End, PARTIAL_EVERY, Step, conversation, failed_step, stopped};
 use crate::context::Shared;
 use crate::model_log::{Caller, RunStep};
-use crate::state::{CallAt, INTERRUPTED, StateError, StepResult, StoredRound};
+use crate::state::{CallAt, INTERRUPTED, StateError, StepResult, StepSpec, StoredRound};
 use crate::tool_loop::{self, Ask, Halt, Host, Place, Resumed};
 
 impl Driver<'_> {
@@ -24,7 +22,7 @@ impl Driver<'_> {
         input: &str,
         resumed: Option<Resumed>,
     ) -> Result<Step, StateError> {
-        let Self { shared, id, controller, cancel, max_turns } = *self;
+        let Self { shared, id, controller, cancel, max_turns, workspace } = *self;
         if resumed.is_none() {
             shared.store.begin_step(id, position, StepStatus::Running).await?;
             shared.engine.announce(id);
@@ -41,8 +39,10 @@ impl Driver<'_> {
             cancel,
             playbook: playbook.as_deref(),
             max_turns,
+            workspace,
         };
-        let mut host = RunHost { shared, run: id, position, last: None };
+        let automatic = step.automatic;
+        let mut host = RunHost { shared, run: id, position, last: None, automatic };
         let (result, next) = match tool_loop::converse(shared, ask, &mut host, resumed).await {
             Ok(answer) => {
                 let done = StepResult {
@@ -82,6 +82,8 @@ struct RunHost<'a> {
     position: usize,
     /// When the output so far was last announced.
     last: Option<Instant>,
+    /// Whether every call runs without asking, as the step's Play was set to.
+    automatic: bool,
 }
 
 impl RunHost<'_> {
@@ -92,7 +94,7 @@ impl RunHost<'_> {
 
 impl Host for RunHost<'_> {
     fn text(&mut self, text: &str) {
-        let Self { shared, run, position, last } = self;
+        let Self { shared, run, position, last, .. } = self;
         if let Some(active) = shared.engine.lock().get_mut(run) {
             active.partial.get_or_insert_with(|| (*position, String::new())).1.push_str(text);
         }
@@ -125,9 +127,6 @@ impl Host for RunHost<'_> {
         let (result, grant) = (call.result.clone(), call.grant.clone());
         self.shared.store.update_call(self.at(place), call.status, result, grant).await?;
         self.shared.engine.announce(self.run);
-        if call.status == CallStatus::Waiting {
-            super::hooks::fire(self.shared, self.run, HookEvent::Waiting).await;
-        }
         Ok(())
     }
 
@@ -158,5 +157,9 @@ impl Host for RunHost<'_> {
 
     fn standing(&mut self, tool: &str) -> Option<String> {
         self.shared.engine.standing(self.run, tool)
+    }
+
+    fn automatic(&self) -> bool {
+        self.automatic
     }
 }

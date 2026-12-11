@@ -6,11 +6,12 @@ use super::{MAX_MADE_SKILL_CHARS, SkillTool, run};
 use crate::account::Account;
 use crate::account::tests::signed_in_at;
 use crate::fixtures::signed_out_account;
-use crate::state::{Removal, Store};
+use crate::state::{Removal, Sent, Store};
 use crate::tools::Calling;
 
 fn in_chat<'a>(store: &'a Store, account: &'a Account) -> Calling<'a> {
-    Calling { store, account, playbook: None, made_in: MadeIn::Chat(Some("c-9".into())) }
+    let made_in = MadeIn::Chat(Some("c-9".into()));
+    Calling { store, account, playbook: None, workspace: None, made_in }
 }
 
 fn made(name: &str, category: &str) -> Value {
@@ -127,7 +128,7 @@ async fn skill_list_leaves_out_categories_the_person_lacks_and_says_which_a_mode
 }
 
 #[tokio::test]
-async fn skill_read_returns_the_know_how_and_refuses_a_missing_or_gated_skill() {
+async fn skill_read_returns_the_know_how_and_answers_a_gated_skill_as_a_missing_one() {
     let (store, account) = (Store::in_memory().unwrap(), signed_out_account().unwrap());
     saved(&store, "Notes", "Writing").await;
     saved(&store, "Ports", "Security Testing").await;
@@ -138,5 +139,23 @@ async fn skill_read_returns_the_know_how_and_refuses_a_missing_or_gated_skill() 
     let missing = run(SkillTool::Read, &at, &json!({ "name": "Nope" })).await.unwrap_err();
     assert!(missing.starts_with("No skill is called Nope."), "{missing}");
     let gated = run(SkillTool::Read, &at, &json!({ "name": "Ports" })).await.unwrap_err();
-    assert_eq!(gated, "Security Testing isn't open to this person.");
+    assert_eq!(gated, missing.replace("Nope", "Ports"));
+}
+
+#[tokio::test]
+async fn skill_list_and_read_leave_out_a_skill_sent_for_a_level_the_person_lacks() {
+    let (store, account) = (Store::in_memory().unwrap(), signed_out_account().unwrap());
+    let skill = SkillSpec {
+        name: "Timeline".into(),
+        description: "Orders events.".into(),
+        category: "Writing".into(),
+        text: "List each event.".into(),
+    };
+    let sent = Sent { level: "defense-team".into(), item: skill };
+    store.keep_carpathian(Vec::new(), vec![sent]).await.unwrap();
+    let at = in_chat(&store, &account);
+    let all = listed(&run(SkillTool::List, &at, &json!({})).await.unwrap());
+    assert!(all.iter().all(|skill| skill["name"] != "Timeline"), "{all:?}");
+    let read = run(SkillTool::Read, &at, &json!({ "name": "Timeline" })).await.unwrap_err();
+    assert!(read.starts_with("No skill is called Timeline."), "{read}");
 }

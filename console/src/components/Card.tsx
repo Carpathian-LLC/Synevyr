@@ -7,6 +7,7 @@ export interface CardProps extends ParentProps {
   title?: JSX.Element;
   detail?: JSX.Element;
   icon?: IconName;
+  logo?: { src: string; name: string };
   actions?: JSX.Element;
   approval?: boolean;
 }
@@ -18,6 +19,9 @@ export function Card(props: CardProps) {
         <div class="card-header">
           <div class="card-heading">
             <Show when={props.icon}>{(name) => <Icon name={name()} />}</Show>
+            <Show when={props.logo}>
+              {(logo) => <img class="card-logo" src={logo().src} alt={logo().name} />}
+            </Show>
             <div>
               <h2 class="card-title">{props.title}</h2>
               <Show when={props.detail}>

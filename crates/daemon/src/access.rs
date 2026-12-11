@@ -67,22 +67,32 @@ impl Decision {
     /// Whether this decision holds its level at `now`: Carpathian approved it and it hasn't
     /// ended.
     fn holds(&self, now: Timestamp) -> bool {
-        self.status == Decided::Approved && self.ended(now).is_none()
+        self.status == Decided::Approved && self.ending(now) == Ending::Lasts
     }
 
-    /// Why the approval no longer holds at `now`, or `None` while it lasts. An expiry Synevyr
-    /// can't read counts as ended, so a malformed one never opens a level.
-    fn ended(&self, now: Timestamp) -> Option<String> {
-        let expires_at = self.expires_at.as_deref()?;
+    /// Whether the approval still lasts at `now`. An expiry Synevyr can't read counts as
+    /// ended, so a malformed one never opens a level.
+    fn ending(&self, now: Timestamp) -> Ending {
+        let Some(expires_at) = self.expires_at.as_deref() else {
+            return Ending::Lasts;
+        };
         match expires_at.parse::<Timestamp>() {
-            Ok(end) if end > now => None,
-            Ok(end) => Some(format!(
-                "Your access ended on {}. Apply again to renew it.",
-                end.strftime("%Y-%m-%d")
-            )),
-            Err(_) => Some(UNREADABLE_EXPIRY.to_owned()),
+            Ok(end) if end > now => Ending::Lasts,
+            Ok(end) => Ending::EndedOn(end.strftime("%Y-%m-%d").to_string()),
+            Err(_) => Ending::Unreadable,
         }
     }
+}
+
+/// Where an approval stands against its expiry.
+#[derive(Debug, PartialEq, Eq)]
+enum Ending {
+    /// It has no expiry, or its expiry is still ahead.
+    Lasts,
+    /// It ended on this day, written `YYYY-MM-DD` in UTC.
+    EndedOn(String),
+    /// Synevyr can't read its expiry.
+    Unreadable,
 }
 
 /// The ladder of levels, lowest rank first, each id, rank and category held once.
@@ -242,9 +252,10 @@ fn level_info(
     } else {
         match own {
             Some(decision @ Decision { status: Decided::Approved, .. }) => {
-                match decision.ended(now) {
-                    None => (LevelStatus::Approved, None),
-                    Some(ended) => (LevelStatus::Denied, Some(ended)),
+                match decision.ending(now) {
+                    Ending::Lasts => (LevelStatus::Approved, None),
+                    Ending::EndedOn(day) => (LevelStatus::Ended, Some(day)),
+                    Ending::Unreadable => (LevelStatus::Denied, Some(UNREADABLE_EXPIRY.to_owned())),
                 }
             }
             Some(Decision { status: Decided::Pending, .. }) => (LevelStatus::Pending, None),

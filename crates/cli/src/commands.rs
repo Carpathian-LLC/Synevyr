@@ -5,6 +5,7 @@ mod memories;
 mod playbooks;
 mod skills;
 mod toolkit;
+mod workflows;
 mod workspaces;
 
 use std::cell::Cell;
@@ -15,8 +16,11 @@ use anyhow::{Context, bail};
 pub use integrations::{
     KeyFrom, ServerArgs, add_integration, integrations, refresh_integration, remove_integration,
 };
-pub use memories::{keep_memory, memories, remove_memory, write_memory};
-pub use playbooks::{playbooks, remove_playbook, save_playbook, show_playbook};
+pub use memories::{keep_memory, memories, promote_memory, remove_memory, write_memory};
+pub use playbooks::{
+    copy_playbook, playbooks, remove_playbook, run_playbook, save_playbook, show_playbook,
+    update_playbook,
+};
 pub use skills::{remove_skill, save_skill, show_skill, skills};
 use synevyr_client::Client;
 use synevyr_daemon::{Daemon, DaemonLog, KeychainStore};
@@ -26,8 +30,11 @@ use synevyr_protocol::methods::{
 };
 use toolkit::Cursor;
 pub use toolkit::{auto_tool, decide_call, grade_tool, parse_auto, parse_grade, tools};
+pub use workflows::{remove_workflow, run_workflow, save_workflow, show_workflow, workflows};
 pub use workspaces::{
-    clear_workspace, delete_workspace_file, read_workspace_file, workspace_files, workspaces,
+    clear_workspace, create_workspace, delete_workspace_file, make_workspace_path,
+    move_workspace_path, read_workspace_file, remove_workspace, rename_workspace,
+    save_workspace_file, workspace_files, workspaces,
 };
 
 use crate::output;
@@ -169,11 +176,12 @@ pub async fn models(home: &Home) -> anyhow::Result<()> {
 
 /// `synevyr ask`: streams the answer, then names the model that gave it. A tool call that
 /// waits for a person is asked about at the terminal, or declined when there's none. With a
-/// `playbook`, the model takes on that role.
+/// `playbook`, the model takes on that role. Its tools keep files in `workspace`.
 pub async fn ask(
     home: &Home,
     model: Option<String>,
     playbook: Option<String>,
+    workspace: u64,
     prompt: &str,
 ) -> anyhow::Result<()> {
     let mut client = connect(home).await?;
@@ -182,6 +190,7 @@ pub async fn ask(
         messages: vec![ChatMessage { role: Role::User, content: prompt.to_owned(), echo: None }],
         playbook,
         conversation: None,
+        workspace: Some(workspace),
     };
     let terminal = toolkit::terminal_lines();
     let cursor = Cell::new(Cursor::LineStart);

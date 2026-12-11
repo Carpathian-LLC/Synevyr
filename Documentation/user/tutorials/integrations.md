@@ -32,6 +32,7 @@ By the end of this tutorial you'll have connected a server on your machine and o
 You need:
 
 - Synevyr running, with at least one provider connected and a model that takes tools. [Your first answer through Synevyr](first-answer.md) and [Tools models call](tools.md) walk through both.
+- A workspace to chat in. The examples use workspace 1, and [Workspaces](workspaces.md) shows how to make one.
 - An MCP server: a program you can run, or an address and maybe a key. The server's own documentation gives you the command or the address. The names `notes-server` and `tools.example.com` below stand in for yours, and so do the tools they list.
 
 Your server needs to speak a version of MCP that Synevyr speaks. Each version is named by a date, and Synevyr speaks five: 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. You don't pick one. Synevyr asks for the newest, and a server that turns it down and lists the versions it speaks is asked again at the newest one on both lists. A server that answers with an older version Synevyr speaks connects at that version. One that shares no version with Synevyr can't connect, and the error names the versions each side speaks, so you know whether to update the server or Synevyr. A server at an address that still uses the HTTP with server-sent events transport from 2024-11-05, which MCP has since replaced, can't connect either.
@@ -40,7 +41,7 @@ Your server needs to speak a version of MCP that Synevyr speaks. Each version is
 
 ### 1. Connect a server on your machine
 
-Select **Integrations**, under **Platform** in the sidebar. Until you connect one, it reads "No integrations yet" and "Connect a program on this machine or a server at an address." Choose **Add Integration**, at the top of the page, then fill in:
+Select **Integrations**, under **Platform** in the sidebar. It opens on the **Servers** tab; the **Apps** tab holds remote connect, which [its own tutorial](remote-connect.md) covers, and a card that reads "More App Integrations Coming Soon!" where other apps will go. Until you connect a server, the Servers tab reads "No integrations yet" and "Connect a program on this machine or a server at an address." Choose **Add Integration**, at the top of the page, then fill in:
 
 - **Name**: `notes`. Up to 32 lowercase letters, digits and dashes, starting with a letter. Each tool's name starts with it, so two servers that both offer `search` never clash.
 - **Server**: **A program on this machine**.
@@ -226,7 +227,7 @@ Synevyr's own tools come first, then each integration's, by the integration's na
 Ask something only your notes know:
 
 ```console
-$ synevyr ask "What did I write about the budget?"
+$ synevyr ask --workspace 1 "What did I write about the budget?"
 notes.search wants to run at G3 with {"query":"budget"}. Allow it? [y/N] y
 
 Your notes from March say the budget closes on the 30th.

@@ -3,20 +3,55 @@ use std::fmt::Write as _;
 
 use synevyr_protocol::methods::{Grade, PlaybookInfo, SkillInfo};
 
-use super::{CATEGORY_MIGRATION, FLAG_MIGRATION, MERGE_MIGRATION, general, recon, review, web};
+use super::{
+    CATEGORY_MIGRATION, FLAG_MIGRATION, MERGE_MIGRATION, everyday, general, recon, review, web,
+};
+use crate::fixtures::boosters;
+use crate::state::tests::migrated_before;
 use crate::state::{MIGRATIONS, Store};
 use crate::tools::Builtin;
 
-/// How many playbooks and skills a new store holds: the first three of each, and the ones
-/// filed by category after them.
-const STARTER_PLAYBOOKS: usize = 28;
-const STARTER_SKILLS: usize = 32;
+/// How many playbooks and skills a new store holds: the first two of each, and the ones filed
+/// by category after them, less the Defense and Security Testing ones migration 25 retired, the
+/// 25 everyday skills migration 31 adds, and the 53 `wider` adds.
+const STARTER_PLAYBOOKS: usize = 12;
+const STARTER_SKILLS: usize = 92;
 
 /// The fewest starter playbooks a category holds, so each category offers a choice.
 const MIN_PLAYBOOKS_PER_CATEGORY: usize = 2;
 
-/// Every category a starter is filed under.
-const CATEGORIES: [&str; 5] = ["Research", "Writing", "Data", "Defense", "Security Testing"];
+/// Every category a starter playbook is filed under. Carpathian sends the gated ones.
+const PLAYBOOK_CATEGORIES: [&str; 3] = ["Research", "Writing", "Data"];
+
+/// Every category a starter skill is filed under: the playbooks' categories, and five that
+/// hold only skills.
+const SKILL_CATEGORIES: [&str; 8] =
+    ["Research", "Writing", "Data", "Coding", "Planning", "Support", "Studying", "Business"];
+
+/// Phrases that stop the work to ask the person or wait on them, matched without case. A starter
+/// works from what the request and the workspace show, and states what it assumed instead, so a
+/// Play runs with no one there to answer.
+const ASKING: [&str; 19] = [
+    "ask the person",
+    "ask the user",
+    "ask which",
+    "ask what",
+    "ask how",
+    "ask who",
+    "ask whether",
+    "ask for the",
+    "ask for examples",
+    "or ask",
+    "and ask",
+    "ask them",
+    "wait for",
+    "wait until",
+    "check with the person",
+    "confirm with the person",
+    "the person to confirm",
+    "unless the person agrees",
+    "before going on",
+];
 
 /// Each category `MERGE_MIGRATION` folds into another, spelled as a person might have saved it,
 /// with the category it files that playbook or skill under.
@@ -30,13 +65,7 @@ const MERGED: [(&str, &str); 6] = [
 ];
 
 /// The starters that only read public sources, so a fetch can run without asking each time.
-const PREAUTHORIZED: [&str; 5] = [
-    "Comparison analyst",
-    "Fact checker",
-    "Passive recon",
-    "Researcher",
-    "Vulnerability researcher",
-];
+const PREAUTHORIZED: [&str; 3] = ["Comparison analyst", "Fact checker", "Researcher"];
 
 async fn starters() -> (Vec<PlaybookInfo>, Vec<SkillInfo>) {
     let store = Store::in_memory().unwrap();
@@ -75,19 +104,26 @@ async fn a_new_store_holds_every_starter_playbook_and_skill() {
 }
 
 #[tokio::test]
-async fn every_starter_is_filed_under_a_known_category_each_holding_playbooks_and_skills() {
-    let (playbooks, skills) = starters().await;
+async fn every_starter_playbook_is_filed_under_a_known_category_each_holding_a_choice() {
+    let (playbooks, _) = starters().await;
     for info in &playbooks {
         let category = info.playbook.category.as_str();
-        assert!(CATEGORIES.contains(&category), "{}: {category:?}", info.playbook.name);
+        assert!(PLAYBOOK_CATEGORIES.contains(&category), "{}: {category:?}", info.playbook.name);
     }
-    for info in &skills {
-        let category = info.skill.category.as_str();
-        assert!(CATEGORIES.contains(&category), "{}: {category:?}", info.skill.name);
-    }
-    for category in CATEGORIES {
+    for category in PLAYBOOK_CATEGORIES {
         let held = playbooks.iter().filter(|info| info.playbook.category == category).count();
         assert!(held >= MIN_PLAYBOOKS_PER_CATEGORY, "{category} holds {held} playbooks");
+    }
+}
+
+#[tokio::test]
+async fn every_starter_skill_is_filed_under_a_known_category_each_holding_one() {
+    let (_, skills) = starters().await;
+    for info in &skills {
+        let category = info.skill.category.as_str();
+        assert!(SKILL_CATEGORIES.contains(&category), "{}: {category:?}", info.skill.name);
+    }
+    for category in SKILL_CATEGORIES {
         assert!(skills.iter().any(|info| info.skill.category == category), "{category}");
     }
 }
@@ -226,9 +262,6 @@ async fn migration_keeps_a_persons_own_playbook_and_skill_holding_a_starters_nam
     let skills = store.skills().await.unwrap();
     let scope = skills.iter().find(|info| info.skill.name == "Scope check").unwrap();
     assert_eq!((scope.skill.text.as_str(), scope.skill.category.as_str()), ("My own check.", ""));
-    let mapper = store.playbook("Surface mapper").await.unwrap().unwrap().playbook;
-    assert!(!mapper.skills.contains(&"Scope check".to_owned()), "{mapper:?}");
-    assert_ne!(mapper.skills.len(), 0, "{mapper:?}");
 }
 
 /// A first starter skill a person deleted stays deleted, and the starters that would have
@@ -242,7 +275,7 @@ async fn migration_seeds_a_starter_without_a_first_starter_skill_a_person_delete
     let skills = store.skills().await.unwrap();
     assert!(skills.iter().all(|info| info.skill.name != "Source checking"));
     let checker = store.playbook("Fact checker").await.unwrap().unwrap().playbook;
-    assert_eq!(checker.skills, ["Claim breakdown"]);
+    assert_eq!(checker.skills, ["Claim breakdown", "Search strategy"]);
 }
 
 /// The names in `table` whose starter flag is off, sorted.
@@ -326,18 +359,88 @@ async fn merge_migration_leaves_a_category_it_does_not_fold_as_it_was() {
 #[tokio::test]
 async fn merge_migration_files_the_starters_seeded_under_old_categories_and_keeps_their_flag() {
     let (_folder, store) = opened_before(MERGE_MIGRATION, "");
-    let filed = [
-        ("Passive recon", "Defense"),
-        ("Cloud config reviewer", "Defense"),
-        ("Scan planner", "Security Testing"),
-        ("Web app tester", "Security Testing"),
-        ("API tester", "Security Testing"),
-        ("Report writer", "Writing"),
-    ];
-    for (name, category) in filed {
-        let playbook = store.playbook(name).await.unwrap().unwrap().playbook;
-        assert_eq!(playbook.category, category, "{name}");
-    }
+    let playbook = store.playbook("Report writer").await.unwrap().unwrap().playbook;
+    assert_eq!(playbook.category, "Writing");
     assert_eq!(unflagged(&store, "playbooks"), Vec::<String>::new());
     assert_eq!(unflagged(&store, "skills"), Vec::<String>::new());
+}
+
+/// A person's own skill holding an everyday starter's name is theirs, so migration 31 keeps it
+/// as it was and unflagged, and seeds the rest.
+#[tokio::test]
+async fn everyday_migration_keeps_a_persons_own_skill_holding_a_starters_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("state.sqlite3");
+    migrated_before(&path, everyday::MIGRATION)
+        .execute_batch(
+            "INSERT INTO skills (name, category, description, text, updated_at)
+             VALUES ('Code review', 'Mine', '', 'My own review.', 1);",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    let skills = store.skills().await.unwrap();
+    let mine = skills.iter().find(|info| info.skill.name == "Code review").unwrap();
+    let kept = (mine.skill.text.as_str(), mine.skill.category.as_str());
+    assert_eq!(kept, ("My own review.", "Mine"));
+    assert_eq!(unflagged(&store, "skills"), ["Code review"]);
+    assert_eq!(skills.len(), STARTER_SKILLS);
+}
+
+#[tokio::test]
+async fn every_starter_skill_playbook_and_play_reads_without_shouting_or_scripted_rituals() {
+    let store = Store::in_memory().unwrap();
+    let connection = store.connection.lock().unwrap();
+    let mut statement = connection
+        .prepare(
+            "SELECT 'skill ' || name, description || ' ' || text FROM skills WHERE starter = 1
+             UNION ALL
+             SELECT 'playbook ' || name, description || ' ' || instructions FROM playbooks
+             WHERE starter = 1
+             UNION ALL
+             SELECT 'play ' || playbook || ': ' || name, name || ' ' || instructions FROM plays
+             WHERE playbook IN (SELECT name FROM playbooks WHERE starter = 1)",
+        )
+        .unwrap();
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    let mut read = 0;
+    for row in rows {
+        let (starter, text): (String, String) = row.unwrap();
+        assert_eq!(boosters(&text), Vec::<&str>::new(), "{starter}");
+        read += 1;
+    }
+    assert!(read > STARTER_SKILLS + STARTER_PLAYBOOKS, "{read}");
+}
+
+/// The sentences in `text` that open with "Ask", and the phrases in it that stop to ask or wait.
+fn asking(text: &str) -> Vec<String> {
+    let lower = text.to_lowercase();
+    let opened = text
+        .split(['.', ':', '?', '!', '\n'])
+        .map(str::trim_start)
+        .filter(|sentence| sentence.starts_with("Ask "))
+        .map(str::to_owned);
+    let phrases = ASKING.into_iter().filter(|phrase| lower.contains(phrase)).map(str::to_owned);
+    opened.chain(phrases).collect()
+}
+
+#[tokio::test]
+async fn every_starter_skill_and_playbook_works_on_without_asking_or_waiting() {
+    let store = Store::in_memory().unwrap();
+    let connection = store.connection.lock().unwrap();
+    let mut statement = connection
+        .prepare(
+            "SELECT 'skill ' || name, description || ' ' || text FROM skills WHERE starter = 1
+             UNION ALL
+             SELECT 'playbook ' || name, description || ' ' || instructions FROM playbooks
+             WHERE starter = 1",
+        )
+        .unwrap();
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    let mut read = 0;
+    for row in rows {
+        let (starter, text): (String, String) = row.unwrap();
+        assert_eq!(asking(&text), Vec::<String>::new(), "{starter}");
+        read += 1;
+    }
+    assert_eq!(read, STARTER_SKILLS + STARTER_PLAYBOOKS);
 }

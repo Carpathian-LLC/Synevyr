@@ -2,13 +2,13 @@
 //! client reaches it, and started inside the app when none is running.
 
 mod accounts;
-mod hooks;
 mod integrations;
 mod runs;
 mod streams;
 mod suggestions;
 #[cfg(test)]
 mod tests;
+mod workflows;
 mod workspaces;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,10 +17,10 @@ use synevyr_client::{Client, ClientError};
 use synevyr_daemon::{Daemon, Issuer, PythonRuntime, SecretStore};
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{
-    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, DecideCallParams, Grade,
-    KeepMemoryParams, ListMemoriesParams, MemoryInfo, ModelsResult, PlaybookInfo, ProviderInfo,
-    SavePlaybookParams, SaveSkillParams, SaveWorkflowParams, SkillInfo, StatusResult, ToolCallInfo,
-    ToolInfo, WorkflowInfo, WriteMemoryParams,
+    AddProviderParams, CatalogEntry, CompleteParams, CompleteResult, CopyPlaybookParams,
+    DecideCallParams, Grade, KeepMemoryParams, ListMemoriesParams, MemoryInfo, ModelsResult,
+    PlaybookInfo, ProviderInfo, SavePlaybookParams, SaveSkillParams, SkillInfo, StatusResult,
+    ToolCallInfo, ToolInfo, WriteMemoryParams,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -185,23 +185,6 @@ impl Backend {
         Ok(self.client().await?.decide_call_with(params).await?)
     }
 
-    /// Every workflow with its most recent run.
-    pub async fn workflows(&self) -> Result<Vec<WorkflowInfo>, CommandError> {
-        Ok(self.client().await?.workflows().await?.workflows)
-    }
-
-    /// Saves a workflow, or edits the saved one `params.replaces` names.
-    pub async fn save_workflow(
-        &self,
-        params: &SaveWorkflowParams,
-    ) -> Result<WorkflowInfo, CommandError> {
-        Ok(self.client().await?.save_workflow(params).await?)
-    }
-
-    pub async fn remove_workflow(&self, name: &str) -> Result<(), CommandError> {
-        Ok(self.client().await?.remove_workflow(name).await?)
-    }
-
     /// Every playbook, by name.
     pub async fn playbooks(&self) -> Result<Vec<PlaybookInfo>, CommandError> {
         Ok(self.client().await?.playbooks().await?.playbooks)
@@ -215,7 +198,20 @@ impl Backend {
         Ok(self.client().await?.save_playbook(params).await?)
     }
 
-    /// Deletes a playbook no saved workflow uses.
+    /// Copies a playbook into a workspace, or into the Playbook Library.
+    pub async fn copy_playbook(
+        &self,
+        params: &CopyPlaybookParams,
+    ) -> Result<PlaybookInfo, CommandError> {
+        Ok(self.client().await?.copy_playbook(params).await?)
+    }
+
+    /// Brings a workspace playbook up to date with the Playbook Library playbook it copies.
+    pub async fn update_playbook(&self, name: &str) -> Result<PlaybookInfo, CommandError> {
+        Ok(self.client().await?.update_playbook(name).await?)
+    }
+
+    /// Deletes a playbook no workflow's box runs.
     pub async fn remove_playbook(&self, name: &str) -> Result<(), CommandError> {
         Ok(self.client().await?.remove_playbook(name).await?)
     }
@@ -248,12 +244,17 @@ impl Backend {
         Ok(self.client().await?.keep_memory(params).await?)
     }
 
-    /// Saves a kept memory the user wrote for a playbook.
+    /// Saves a kept memory the user wrote, for one workspace or the platform.
     pub async fn write_memory(
         &self,
         params: &WriteMemoryParams,
     ) -> Result<MemoryInfo, CommandError> {
         Ok(self.client().await?.write_memory(params).await?)
+    }
+
+    /// Makes memory `id` a platform memory.
+    pub async fn promote_memory(&self, id: u64) -> Result<MemoryInfo, CommandError> {
+        Ok(self.client().await?.promote_memory(id).await?)
     }
 
     /// Discards a suggested memory or forgets a kept one.

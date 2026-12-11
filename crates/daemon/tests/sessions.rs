@@ -10,7 +10,10 @@ use std::future::pending;
 use serde_json::{Value, json};
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{ChatMessage, CompleteParams, CompleteResult, Role, Wire};
-use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, code, connected_daemon_through};
+use synevyr_testkit::{
+    FakeProvider, Reply, TestDaemon, WORKSPACE, call, code, connected_daemon_through,
+    make_workspace,
+};
 
 /// The key each fake provider is added with: the hosted presets ask for one.
 const KEY: &str = "k";
@@ -21,6 +24,7 @@ fn ask(model: Option<&str>) -> CompleteParams {
         messages: vec![ChatMessage { role: Role::User, content: "hello".into(), echo: None }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -67,6 +71,7 @@ async fn session_complete_routes_a_named_model_to_the_provider_that_offers_it() 
 async fn session_complete_with_no_provider_says_how_to_add_one() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    make_workspace(&mut client).await;
     assert_eq!(code(client.complete(&ask(None), |_| {}, pending()).await), ErrorCode::NO_PROVIDER);
 }
 

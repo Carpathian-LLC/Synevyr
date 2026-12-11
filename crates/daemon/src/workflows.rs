@@ -1,187 +1,190 @@
-//! `workflow.save`, `workflow.list`, `workflow.remove` and `workflow.run`.
+//! `workflow.list`, `workflow.get`, `workflow.save`, `workflow.remove` and `workflow.run`: the
+//! workflows each workspace keeps, the rules a saved one is held to, and the run the engine
+//! drives through one.
 
-#[cfg(test)]
-mod tests;
-
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::Value;
-use synevyr_protocol::hidden::hidden;
 use synevyr_protocol::methods::{
-    self, RemoveWorkflowParams, RunWorkflowParams, SaveWorkflowParams, StepKind, StepSpec,
-    WorkflowSpec, WorkflowsResult,
+    self, Arrow, ArrowRule, BoxWork, ListWorkflowsParams, MAX_BOXES, RunWorkflowParams,
+    SaveWorkflowParams, WorkflowParams, WorkflowSpec, WorkflowsResult,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, result};
-use crate::engine;
-use crate::state::{RunPlan, WorkflowSave};
+use crate::engine::{WorkflowPlan, start_workflow};
+use crate::plays::run_setup;
+use crate::state::WorkflowSave;
+use crate::workspace_admin::known;
 
-/// The longest name a workflow or step can have.
-const MAX_NAME: usize = 64;
-/// The most steps a workflow can have.
-const MAX_STEPS: usize = 50;
-
-/// Checks the workflow and saves it: as an edit of the workflow saved as `replaces`, renaming
-/// that one when the names differ, or as a new workflow when there's no `replaces`. Names
-/// are saved trimmed, so `replaces` is trimmed the same way before it's looked up, and
-/// checked no further.
+/// Every workflow in the workspace, by name.
 ///
 /// # Errors
 ///
-/// Fails with `INVALID_PARAMS` naming the first thing wrong with the workflow or with a
-/// blank `replaces`, `PLAYBOOK_NOT_FOUND` when a step names a
-/// playbook that isn't saved, or `WORKFLOW_EXISTS` when another workflow holds its name,
-/// pointing at that param in the error's data. A refused save changes nothing, so it never
-/// overwrites or deletes another workflow.
+/// Fails with `WORKSPACE_NOT_FOUND` when no workspace has the id.
+pub async fn list(call: &Call, params: ListWorkflowsParams) -> Result<Value, RpcError> {
+    known(&call.shared.store, params.workspace).await?;
+    let workflows = call.shared.store.workflows(params.workspace).await?;
+    result(methods::WORKFLOW_LIST, &WorkflowsResult { workflows })
+}
+
+/// One workflow of the workspace, with its boxes and arrows.
+///
+/// # Errors
+///
+/// Fails with `WORKSPACE_NOT_FOUND` or `WORKFLOW_NOT_FOUND`.
+pub async fn get(call: &Call, params: WorkflowParams) -> Result<Value, RpcError> {
+    known(&call.shared.store, params.workspace).await?;
+    let found = call.shared.store.workflow(params.workspace, &params.name).await?;
+    let info = found.ok_or_else(|| not_found("/name", &params.name))?;
+    result(methods::WORKFLOW_GET, &info)
+}
+
+/// Checks the workflow and saves it in its workspace: as an edit of the workflow saved as
+/// `replaces`, renaming that one when the names differ, or as a new workflow.
+///
+/// # Errors
+///
+/// Fails with `WORKSPACE_NOT_FOUND`, with `INVALID_PARAMS` at the first thing wrong with the
+/// workflow, with `PLAYBOOK_NOT_FOUND` at a box whose playbook the person may not use, the
+/// same error as for one that isn't saved, with `WORKFLOW_NOT_FOUND` at `/replaces`, or with
+/// `WORKFLOW_EXISTS` at `/name` when another workflow in the workspace holds the name. A
+/// refused save changes nothing.
 pub async fn save(call: &Call, params: SaveWorkflowParams) -> Result<Value, RpcError> {
+    let shared = &call.shared;
+    known(&shared.store, params.workspace).await?;
+    let replaces = crate::names::replaced(params.replaces, "The workflow being edited")?;
     let spec = checked(params.workflow)?;
-    let replaces = replaced(params.replaces, "The workflow being edited")?;
+    for (at, workflow_box) in spec.boxes.iter().enumerate() {
+        if let BoxWork::Playbook { playbook } = &workflow_box.work {
+            crate::playbooks::usable(shared, &format!("/boxes/{at}/playbook"), playbook).await?;
+        }
+    }
     let name = spec.name.clone();
-    match call.shared.store.save_workflow_over(spec, replaces).await? {
-        WorkflowSave::Saved(saved) => result(methods::WORKFLOW_SAVE, &saved),
+    let boxes = spec.boxes.clone();
+    match shared.store.save_workflow(params.workspace, spec, replaces.clone()).await? {
+        WorkflowSave::Saved(info) => result(methods::WORKFLOW_SAVE, &info),
         WorkflowSave::NameTaken => {
-            let why = format!("A workflow called {name} is already saved. Choose another name.");
+            let why = format!("This workspace already has a workflow called {name}.");
             Err(RpcError::with_field(ErrorCode::WORKFLOW_EXISTS, "/name", why))
         }
-        WorkflowSave::NoPlaybook(at, playbook) => {
-            Err(crate::playbooks::not_found(&format!("/steps/{at}/playbook"), &playbook))
+        WorkflowSave::NotFound => Err(not_found("/replaces", &replaces.unwrap_or(name))),
+        WorkflowSave::NoPlaybook(at) => {
+            let playbook = match boxes.get(at).map(|at| &at.work) {
+                Some(BoxWork::Playbook { playbook }) => playbook.as_str(),
+                Some(BoxWork::Wait) | None => "",
+            };
+            Err(crate::playbooks::not_found(&format!("/boxes/{at}/playbook"), playbook))
         }
     }
 }
 
-/// Every workflow with its most recent run.
+/// Deletes a workflow from its workspace. Its runs stay in the history.
 ///
 /// # Errors
 ///
-/// Fails when the store can't be read.
-pub async fn list(call: &Call) -> Result<Value, RpcError> {
-    let workflows = call.shared.store.workflows().await?;
-    result(methods::WORKFLOW_LIST, &WorkflowsResult { workflows })
-}
-
-/// Deletes a workflow and keeps its runs.
-///
-/// # Errors
-///
-/// Fails with `WORKFLOW_NOT_FOUND` when there's no workflow by that name.
-pub async fn remove(call: &Call, params: RemoveWorkflowParams) -> Result<Value, RpcError> {
-    if !call.shared.store.remove_workflow(&params.name).await? {
-        return Err(not_found(&params.name));
+/// Fails with `WORKSPACE_NOT_FOUND`, or `WORKFLOW_NOT_FOUND` at `/name`.
+pub async fn remove(call: &Call, params: WorkflowParams) -> Result<Value, RpcError> {
+    known(&call.shared.store, params.workspace).await?;
+    if !call.shared.store.remove_workflow(params.workspace, &params.name).await? {
+        return Err(not_found("/name", &params.name));
     }
     result(methods::WORKFLOW_REMOVE, &Value::Null)
 }
 
-/// Starts a run, with the calling client as its controller, and answers at once.
+/// Starts a run of the workflow in its workspace, with the calling client as its controller,
+/// and answers at once. With `automatic`, every box goes without stopping.
 ///
 /// # Errors
 ///
-/// Fails with `WORKFLOW_NOT_FOUND` when there's no workflow by that name, or with
-/// `INVALID_PARAMS` pointing at `/input` when the input is blank, leaving the first step
-/// nothing to work on, or at `/max_turns` when the turn limit is 0 or above
-/// [`methods::MAX_TURNS`].
+/// Fails as `playbook.run` does for the input, turn limit and workspace, with
+/// `WORKFLOW_NOT_FOUND` at `/workflow`, or with `INVALID_PARAMS` at `/workflow` when it has no
+/// boxes.
 pub async fn run(call: &Call, params: RunWorkflowParams) -> Result<Value, RpcError> {
-    if params.input.trim().is_empty() {
-        let why = "The run needs an input for the first step to work on.";
-        return Err(RpcError::invalid_field("/input", why));
+    let store = &call.shared.store;
+    let name = &params.workflow;
+    let setup = run_setup(call, &params.input, params.max_turns, Some(params.workspace)).await?;
+    let saved = store.workflow(params.workspace, name).await?;
+    let saved = saved.ok_or_else(|| not_found("/workflow", name))?;
+    if saved.workflow.boxes.is_empty() {
+        let why = format!("{name} has no boxes to run. Add a playbook to it first.");
+        return Err(RpcError::invalid_field("/workflow", why));
     }
-    let max_turns = params.max_turns;
-    if max_turns.is_some_and(|turns| turns == 0 || turns > methods::MAX_TURNS) {
-        let why = format!("A run takes 1 to {} turns a step.", methods::MAX_TURNS);
-        return Err(RpcError::invalid_field("/max_turns", why));
-    }
-    let started =
-        call.shared.store.start_run_of(&params.workflow, &call.client, &params.input, max_turns);
-    let (run, steps) = started.await?.ok_or_else(|| not_found(&params.workflow))?;
-    let controller = run.controller.clone();
-    let plan = RunPlan { id: run.id, controller, steps, from: 0, input: params.input, max_turns };
-    engine::start(&Arc::clone(&call.shared), plan);
+    let started = store.start_workflow_run(name, &call.client, &params.input, setup).await?;
+    let (run, workflow) = started.ok_or_else(|| not_found("/workflow", name))?;
+    let (controller, input, automatic) = (call.client.clone(), params.input, params.automatic);
+    let plan = WorkflowPlan { id: run.id, controller, workflow, input, setup, automatic };
+    start_workflow(&Arc::clone(&call.shared), plan);
     result(methods::WORKFLOW_RUN, &run)
 }
 
-/// `WORKFLOW_NOT_FOUND` for `name`.
-pub fn not_found(name: &str) -> RpcError {
-    RpcError::new(ErrorCode::WORKFLOW_NOT_FOUND, format!("No workflow is called {name}."))
+/// `WORKFLOW_NOT_FOUND` for `name`, which the param at `field` holds.
+fn not_found(field: &str, name: &str) -> RpcError {
+    let why = format!("No workflow in this workspace is called {name}.");
+    RpcError::with_field(ErrorCode::WORKFLOW_NOT_FOUND, field, why)
 }
 
-/// `spec` with its names and description trimmed, or an error pointing at what's wrong with
-/// it.
+/// `spec` trimmed, or an error at the first thing wrong with it: its name or description,
+/// more than [`MAX_BOXES`] boxes, two boxes with one id, an arrow to or from no box, or a rule
+/// missing what it checks for.
 fn checked(spec: WorkflowSpec) -> Result<WorkflowSpec, RpcError> {
-    let name =
-        named(&spec.name, "The workflow").map_err(|why| RpcError::invalid_field("/name", why))?;
-    if spec.steps.is_empty() {
-        return Err(RpcError::invalid_field("/steps", format!("{name} needs at least one step.")));
+    let name = crate::names::named(&spec.name, "The workflow")
+        .map_err(|why| RpcError::invalid_field("/name", why))?;
+    let description = crate::playbooks::described(&spec.description)?;
+    if spec.boxes.len() > MAX_BOXES {
+        let why = format!("{name} has {} boxes. The most is {MAX_BOXES}.", spec.boxes.len());
+        return Err(RpcError::invalid_field("/boxes", why));
     }
-    if spec.steps.len() > MAX_STEPS {
-        let why = format!("{name} has {} steps. The most is {MAX_STEPS}.", spec.steps.len());
-        return Err(RpcError::invalid_field("/steps", why));
+    let mut ids = HashSet::new();
+    for (at, workflow_box) in spec.boxes.iter().enumerate() {
+        if !ids.insert(workflow_box.id) {
+            let why = format!("Two boxes have the id {}. Give each its own.", workflow_box.id);
+            return Err(RpcError::invalid_field(&format!("/boxes/{at}/id"), why));
+        }
     }
-    let steps = spec
-        .steps
+    let arrows = spec
+        .arrows
         .into_iter()
         .enumerate()
-        .map(|(at, step)| checked_step(at, step))
+        .map(|(at, arrow)| checked_arrow(at, arrow, &ids))
         .collect::<Result<_, _>>()?;
-    let description = crate::playbooks::described(&spec.description)?;
-    Ok(WorkflowSpec { name, description, steps })
+    Ok(WorkflowSpec { name, description, boxes: spec.boxes, arrows })
 }
 
-/// The step at index `at` trimmed, or an error pointing at its field under `/steps/{at}`.
-fn checked_step(at: usize, step: StepSpec) -> Result<StepSpec, RpcError> {
-    let invalid =
-        |key: &str, why: String| RpcError::invalid_field(&format!("/steps/{at}/{key}"), why);
-    let name = named(&step.name, "Every step").map_err(|why| invalid("name", why))?;
-    let model = trimmed(step.model);
-    let instruction = step.instruction.trim().to_owned();
-    let playbook = trimmed(step.playbook);
-    let extra = match (&model, instruction.is_empty(), &playbook) {
-        (Some(_), _, _) => Some("model"),
-        (None, false, _) => Some("instruction"),
-        (None, true, Some(_)) => Some("playbook"),
-        (None, true, None) => None,
-    };
-    if let (StepKind::Approval, Some(key)) = (step.kind, extra) {
-        let why = format!("{name} is an approval, so it takes no model, instruction or playbook.");
-        return Err(invalid(key, why));
+/// The arrow at index `at`, its rules trimmed, or an error pointing at its field under
+/// `/arrows/{at}`. `ids` are the workflow's box ids.
+fn checked_arrow(at: usize, arrow: Arrow, ids: &HashSet<u32>) -> Result<Arrow, RpcError> {
+    for (field, id) in [("from", arrow.from), ("to", arrow.to)] {
+        if !ids.contains(&id) {
+            let why = format!("No box has the id {id}.");
+            return Err(RpcError::invalid_field(&format!("/arrows/{at}/{field}"), why));
+        }
     }
-    Ok(StepSpec { name, kind: step.kind, model, instruction, playbook })
+    let mut rules = Vec::with_capacity(arrow.rules.len());
+    for (index, rule) in arrow.rules.into_iter().enumerate() {
+        let field = |key: &str| format!("/arrows/{at}/rules/{index}/{key}");
+        rules.push(match rule {
+            ArrowRule::ModelDecides { purpose } => {
+                let purpose = filled(&purpose, &field("purpose"), "Say what this path is for.")?;
+                ArrowRule::ModelDecides { purpose }
+            }
+            ArrowRule::AnswerMentions { words } => {
+                let words = filled(&words, &field("words"), "Type the words to look for.")?;
+                ArrowRule::AnswerMentions { words }
+            }
+            ArrowRule::FileExists { file } => {
+                let file = filled(&file, &field("file"), "Type the file's name.")?;
+                ArrowRule::FileExists { file }
+            }
+            same @ (ArrowRule::Always | ArrowRule::YouDecide | ArrowRule::Otherwise) => same,
+        });
+    }
+    Ok(Arrow { from: arrow.from, to: arrow.to, rules })
 }
 
-/// `value` trimmed, or `None` when it's blank.
-pub(crate) fn trimmed(value: Option<String>) -> Option<String> {
-    value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
-}
-
-/// `replaces` trimmed, as the name it looks up was when it was saved, or an error at
-/// `/replaces` when it's blank. It's never held to the other rules of [`named`]: it can only
-/// find a name already saved, so a name saved under older rules can still be edited and
-/// renamed. `what` says what it names, such as "The workflow being edited". Playbooks and
-/// skills follow the same rule.
-pub(crate) fn replaced(replaces: Option<String>, what: &str) -> Result<Option<String>, RpcError> {
-    let Some(old) = replaces else {
-        return Ok(None);
-    };
-    let old = old.trim();
-    if old.is_empty() {
-        return Err(RpcError::invalid_field("/replaces", format!("{what} needs a name.")));
-    }
-    Ok(Some(old.to_owned()))
-}
-
-/// `name` trimmed, when it is 1 to 64 characters with no character that hides text on screen,
-/// such as a line break or a bidi override. The reason for a name that isn't never repeats it,
-/// since the name is what's wrong. Playbook and skill names follow the same rule.
-pub(crate) fn named(name: &str, what: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(format!("{what} needs a name."));
-    }
-    if name.chars().count() > MAX_NAME {
-        return Err(format!("The name is longer than {MAX_NAME} characters."));
-    }
-    if name.chars().any(|c| hidden(c).is_some()) {
-        let why = "The name has a line break, tab or other hidden character. Use one line of text.";
-        return Err(why.to_owned());
-    }
-    Ok(name.to_owned())
+/// `text` trimmed, or an error at `field` saying `why` when nothing is left of it.
+fn filled(text: &str, field: &str, why: &str) -> Result<String, RpcError> {
+    let text = text.trim();
+    if text.is_empty() { Err(RpcError::invalid_field(field, why)) } else { Ok(text.to_owned()) }
 }

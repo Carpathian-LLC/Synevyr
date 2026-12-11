@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{Grade, MadeIn};
+use synevyr_protocol::methods::{Grade, ListMemoriesParams, MadeIn};
 use synevyr_testkit::{FakeSite, Page};
 
 use super::{Builtin, Calling, Registry, Tool};
@@ -11,18 +11,24 @@ use crate::tools::named;
 
 const PAGE: &str = "<html><head><title>Kyiv</title></head><body><p>The capital.</p></body></html>";
 
-/// What `registry` returns for a call of `tool` in a signed-out person's chat, in `playbook`
-/// when given.
-async fn ran(
+/// What `registry` returns for a call of `tool` in a signed-out person's chat that works in
+/// the workspace `workspace`.
+async fn ran_in(
     registry: &Registry,
     store: &Store,
     tool: Tool,
     arguments: &Value,
-    playbook: Option<&str>,
+    workspace: Option<u64>,
 ) -> Result<String, String> {
     let account = signed_out_account().unwrap();
-    let at = Calling { store, account: &account, playbook, made_in: MadeIn::Chat(None) };
+    let made_in = MadeIn::Chat(None);
+    let at = Calling { store, account: &account, playbook: None, workspace, made_in };
     registry.run(&at, tool, arguments).await
+}
+
+/// A workspace named `name` made through `registry`, by its id.
+async fn made(registry: &Registry, store: &Store, name: &str) -> u64 {
+    registry.workspaces().create(store, name, "").await.unwrap().unwrap().0.id
 }
 
 /// A registry with the `docs` integration's `search` tool in place.
@@ -145,7 +151,7 @@ async fn run_of_web_fetch_returns_the_pages_title_and_text() {
     let store = Store::in_memory().unwrap();
     let arguments = json!({ "url": site.url("/") });
     let fetch = Tool::Builtin(Builtin::WebFetch);
-    let fetched = ran(&Registry::allowing_loopback(), &store, fetch, &arguments, None).await;
+    let fetched = ran_in(&Registry::allowing_loopback(), &store, fetch, &arguments, None).await;
     let page: Value = serde_json::from_str(&fetched.unwrap()).unwrap();
     assert_eq!((&page["title"], &page["status"]), (&json!("Kyiv"), &json!(200)));
     assert!(page["text"].as_str().unwrap().contains("The capital."), "{page}");
@@ -157,47 +163,67 @@ async fn run_of_web_fetch_to_this_machine_by_default_is_refused_and_says_why() {
     let store = Store::in_memory().unwrap();
     let arguments = json!({ "url": site.url("/") });
     let fetch = Tool::Builtin(Builtin::WebFetch);
-    let refused = ran(&Registry::default(), &store, fetch, &arguments, None).await;
+    let refused = ran_in(&Registry::default(), &store, fetch, &arguments, None).await;
     let why = refused.unwrap_err();
     assert!(why.contains("a loopback address on this machine"), "{why}");
     assert!(site.visits().is_empty(), "the fetch reached the site");
 }
 
 #[tokio::test]
-async fn run_of_a_memory_tool_without_a_playbook_is_refused_and_saves_nothing() {
+async fn run_of_memory_suggest_without_a_workspace_suggests_a_platform_memory() {
     let store = Store::in_memory().unwrap();
     let suggest = Tool::Builtin(Builtin::MemorySuggest);
     let draft = json!({ "text": "Readers are engineers." });
-    let why = ran(&Registry::default(), &store, suggest, &draft, None).await.unwrap_err();
-    assert!(why.contains("memory_suggest") && why.contains("playbook"), "{why}");
-    assert_eq!(store.memories(None, None).await.unwrap(), []);
+    ran_in(&Registry::default(), &store, suggest, &draft, None).await.unwrap();
+    let saved = store.memories(ListMemoriesParams::default()).await.unwrap();
+    assert_eq!(saved.iter().map(|memory| memory.workspace).collect::<Vec<_>>(), [None]);
 }
 
 #[tokio::test]
-async fn run_of_memory_suggest_with_a_playbook_saves_it_for_that_playbook() {
-    let store = Store::in_memory().unwrap();
-    let suggest = Tool::Builtin(Builtin::MemorySuggest);
-    let draft = json!({ "text": "Readers are engineers." });
-    ran(&Registry::default(), &store, suggest, &draft, Some("Writer")).await.unwrap();
-    let saved = store.memories(Some("Writer".into()), None).await.unwrap();
-    assert_eq!(saved.len(), 1);
-}
-
-#[tokio::test]
-async fn run_of_a_workspace_tool_works_in_the_answers_playbooks_workspace_or_the_general_one() {
+async fn run_of_memory_suggest_in_a_workspace_saves_it_for_that_workspace() {
     let folder = tempfile::tempdir().unwrap();
     let registry = Registry::working_in(folder.path());
     let store = Store::in_memory().unwrap();
+    let site = made(&registry, &store, "Site").await;
+    let suggest = Tool::Builtin(Builtin::MemorySuggest);
+    let draft = json!({ "text": "Readers are engineers." });
+    ran_in(&registry, &store, suggest, &draft, Some(site)).await.unwrap();
+    let saved = store.memories(ListMemoriesParams::default()).await.unwrap();
+    assert_eq!(saved.iter().map(|memory| memory.workspace).collect::<Vec<_>>(), [Some(site)]);
+}
+
+#[tokio::test]
+async fn run_of_a_workspace_tool_works_in_the_chats_own_workspace() {
+    let folder = tempfile::tempdir().unwrap();
+    let registry = Registry::working_in(folder.path());
+    let store = Store::in_memory().unwrap();
+    let (site, shop) =
+        (made(&registry, &store, "Site").await, made(&registry, &store, "Shop").await);
     let (write, read) =
         (registry.find("workspace_write").unwrap(), registry.find("workspace_read").unwrap());
-    let note = |text: &str| json!({ "path": "note.txt", "text": text });
-    ran(&registry, &store, write.clone(), &note("general"), None).await.unwrap();
-    ran(&registry, &store, write, &note("writer"), Some("Writer")).await.unwrap();
-    let path = json!({ "path": "note.txt" });
-    let general = ran(&registry, &store, read.clone(), &path, None).await.unwrap();
-    let writer = ran(&registry, &store, read, &path, Some("Writer")).await.unwrap();
+    let note = |text: &str| json!({ "path": "notes/note.txt", "text": text });
+    ran_in(&registry, &store, write.clone(), &note("site"), Some(site)).await.unwrap();
+    ran_in(&registry, &store, write, &note("shop"), Some(shop)).await.unwrap();
+    let path = json!({ "path": "notes/note.txt" });
+    let in_site = ran_in(&registry, &store, read.clone(), &path, Some(site)).await.unwrap();
+    let in_shop = ran_in(&registry, &store, read, &path, Some(shop)).await.unwrap();
     let text = |read: &str| serde_json::from_str::<Value>(read).unwrap()["text"].clone();
-    assert_eq!((text(&general), text(&writer)), (json!("general"), json!("writer")));
+    assert_eq!((text(&in_site), text(&in_shop)), (json!("site"), json!("shop")));
+    assert!(folder.path().join(format!("{site}/notes/note.txt")).is_file());
+}
+
+#[tokio::test]
+async fn run_of_a_workspace_tool_without_a_workspace_or_with_a_removed_one_says_so() {
+    let folder = tempfile::tempdir().unwrap();
+    let registry = Registry::working_in(folder.path());
+    let store = Store::in_memory().unwrap();
+    let list = registry.find("workspace_list").unwrap();
+    let none = ran_in(&registry, &store, list.clone(), &json!({}), None).await.unwrap_err();
+    assert!(none.contains("no workspace"), "{none}");
+    let site = made(&registry, &store, "Site").await;
+    registry.workspaces().remove(&store, site).await.unwrap();
+    let removed = ran_in(&registry, &store, list, &json!({}), Some(site)).await.unwrap_err();
+    assert!(removed.contains("was removed"), "{removed}");
 }
 
 #[tokio::test]
@@ -205,23 +231,14 @@ async fn run_of_code_run_runs_python_in_the_workspace_and_returns_what_it_printe
     let folder = tempfile::tempdir().unwrap();
     let registry = Registry::working_in(folder.path());
     let store = Store::in_memory().unwrap();
+    let site = Some(made(&registry, &store, "Site").await);
     let code = json!({ "code": "open('sum.txt', 'w').write(str(6 * 7)); print('wrote')" });
     let code_run = Tool::Builtin(Builtin::CodeRun);
-    let output = ran(&registry, &store, code_run, &code, None).await.unwrap();
+    let output = ran_in(&registry, &store, code_run, &code, site).await.unwrap();
     let output: Value = serde_json::from_str(&output).unwrap();
     let ending = (&output["ending"], &output["stdout"]);
     assert_eq!(ending, (&json!("exited"), &json!("wrote\n")), "{output}");
     let read = registry.find("workspace.read").unwrap();
-    let sum = ran(&registry, &store, read, &json!({ "path": "sum.txt" }), None).await.unwrap();
+    let sum = ran_in(&registry, &store, read, &json!({ "path": "sum.txt" }), site).await.unwrap();
     assert!(sum.contains("\"text\":\"42\""), "{sum}");
-}
-
-#[test]
-fn needs_playbook_is_true_for_the_memory_tools_alone() {
-    let registry = Registry::default();
-    assert!(registry.find("memory_search").unwrap().needs_playbook());
-    assert!(registry.find("memory.suggest").unwrap().needs_playbook());
-    assert!(!registry.find("time.now").unwrap().needs_playbook());
-    assert!(!registry.find("code.run").unwrap().needs_playbook());
-    assert!(!registry.find("workspace.write").unwrap().needs_playbook());
 }

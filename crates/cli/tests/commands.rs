@@ -9,13 +9,21 @@ use assert_cmd::Command;
 use serde_json::json;
 use synevyr_daemon::SecretStore;
 use synevyr_protocol::Home;
-use synevyr_protocol::methods::{SaveWorkflowParams, StepKind, StepSpec, Wire, WorkflowSpec};
+use synevyr_protocol::methods::Wire;
 use synevyr_testkit::{FakeMcpHttp, HttpEra, fake_server_command, serve_fake_mcp_if_asked};
 use synevyr_testkit::{FakeProvider, Reply, TestDaemon, call, instructions_of, not_unicode};
+use synevyr_testkit::{WORKSPACE, make_workspace, results_sent};
 
 fn synevyr(home: &Home, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_synevyr"));
     command.arg("--home").arg(home.root()).args(args);
+    command
+}
+
+/// `synevyr ask` in the workspace [`WORKSPACE`], with `args`.
+fn ask(home: &Home, args: &[&str]) -> Command {
+    let mut command = synevyr(home, &["ask", "--workspace", &WORKSPACE.to_string()]);
+    command.args(args);
     command
 }
 
@@ -32,7 +40,9 @@ fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Makes the workspace [`WORKSPACE`] and adds a fake Ollama answering with `reply`.
 async fn with_ollama(daemon: &TestDaemon, reply: Reply) -> FakeProvider {
+    make_workspace(&mut daemon.client().await.unwrap()).await;
     let fake = FakeProvider::start(Wire::OpenAi, &["llama3.2"], reply).await.unwrap();
     let added =
         run(synevyr(daemon.home(), &["provider", "add", "ollama", "--url", &fake.base_url()]))
@@ -151,7 +161,7 @@ async fn models_lists_each_model_under_its_provider() {
 async fn ask_streams_the_answer_and_names_the_model() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::Text(vec!["Rout".into(), "ers route.".into()])).await;
-    let output = run(synevyr(daemon.home(), &["ask", "what", "is", "a", "router?"])).await;
+    let output = run(ask(daemon.home(), &["what", "is", "a", "router?"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Routers route.\n(ollama/llama3.2)\n");
 }
@@ -163,7 +173,7 @@ async fn ask_streams_each_control_bidi_and_tag_character_as_its_escape() {
     let daemon = TestDaemon::start().await.unwrap();
     let pieces = vec!["Safe.\u{1b}".into(), "[2J\u{202e}gnp.exe".into(), "\u{e0041}".into()];
     let _fake = with_ollama(&daemon, Reply::Text(pieces)).await;
-    let output = run(synevyr(daemon.home(), &["ask", "Is", "it", "safe?"])).await;
+    let output = run(ask(daemon.home(), &["Is", "it", "safe?"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "Safe.\\u{1b}[2J\\u{202e}gnp.exe\\u{e0041}\n(ollama/llama3.2)\n");
 }
@@ -176,7 +186,7 @@ async fn ask_writes_a_windows_line_ending_as_it_is_and_a_lone_return_as_its_esca
     let daemon = TestDaemon::start().await.unwrap();
     let pieces = vec!["One.\r".into(), "\nTwo.\r\nPaid.\r".into(), "Unpaid.\r".into()];
     let _fake = with_ollama(&daemon, Reply::Text(pieces)).await;
-    let output = run(synevyr(daemon.home(), &["ask", "Count."])).await;
+    let output = run(ask(daemon.home(), &["Count."])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout(&output), "One.\r\nTwo.\r\nPaid.\\u{d}Unpaid.\\u{d}\n(ollama/llama3.2)\n");
 }
@@ -188,7 +198,7 @@ async fn ask_with_text_ending_in_a_return_before_a_call_shows_it_as_its_escape_b
     let said = vec!["Let me look.\r".into()];
     let reply = Reply::Calls { said, calls: vec![fetch], answer: vec!["It is 42.".into()] };
     let _fake = with_ollama(&daemon, reply).await;
-    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    let output = run(ask(daemon.home(), &["What is on example.com?"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     let shown = stdout(&output);
     assert!(shown.starts_with("Let me look.\\u{d}\nDeclined web.fetch"), "{shown:?}");
@@ -200,7 +210,7 @@ async fn ask_refused_by_a_provider_shows_the_terminal_escapes_in_its_reason_as_t
     let daemon = TestDaemon::start().await.unwrap();
     let reply = Reply::Status(429, "slow down\u{1b}]0;pwned\u{7}".into());
     let _fake = with_ollama(&daemon, reply).await;
-    let output = run(synevyr(daemon.home(), &["ask", "hello"])).await;
+    let output = run(ask(daemon.home(), &["hello"])).await;
     assert_eq!(output.status.code(), Some(1));
     let said = stderr(&output);
     assert!(said.contains("slow down\\u{1b}]0;pwned\\u{7}"), "{said:?}");
@@ -211,7 +221,7 @@ async fn ask_refused_by_a_provider_shows_the_terminal_escapes_in_its_reason_as_t
 async fn ask_for_a_model_nobody_offers_fails_with_how_to_list_them() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::Text(vec![])).await;
-    let output = run(synevyr(daemon.home(), &["ask", "--model", "gpt-9", "hi"])).await;
+    let output = run(ask(daemon.home(), &["--model", "gpt-9", "hi"])).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("synevyr models"), "{}", stderr(&output));
     assert_eq!(stdout(&output), "", "nothing was answered, so nothing goes to stdout");
@@ -220,7 +230,8 @@ async fn ask_for_a_model_nobody_offers_fails_with_how_to_list_them() {
 #[tokio::test(flavor = "multi_thread")]
 async fn ask_with_no_provider_connected_names_the_command_on_the_line_under_the_error() {
     let daemon = TestDaemon::start().await.unwrap();
-    let output = run(synevyr(daemon.home(), &["ask", "hi"])).await;
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let output = run(ask(daemon.home(), &["hi"])).await;
     assert_eq!(output.status.code(), Some(1));
     let stderr = stderr(&output);
     let hint = stderr.lines().nth(1);
@@ -233,7 +244,7 @@ async fn ask_with_no_terminal_declines_a_waiting_call_says_why_and_the_answer_go
     let fetch = call("web_fetch", json!({"url": "https://example.com/"}));
     let reply = Reply::calls_then_answers(vec![fetch], "It is 42.");
     let fake = with_ollama(&daemon, reply).await;
-    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    let output = run(ask(daemon.home(), &["What is on example.com?"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
@@ -242,8 +253,8 @@ async fn ask_with_no_terminal_declines_a_waiting_call_says_why_and_the_answer_go
          It is 42.\n(ollama/llama3.2)\n"
     );
     let answered = fake.completions().into_iter().nth(1).unwrap();
-    let result = answered["messages"].as_array().unwrap().last().unwrap().clone();
-    assert!(result["content"].as_str().unwrap().contains("declined"), "{result}");
+    let results = results_sent(&answered);
+    assert!(matches!(results.as_slice(), [result] if result.contains("declined")), "{results:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -253,7 +264,7 @@ async fn ask_with_text_before_a_waiting_call_puts_the_notice_on_its_own_line_and
     let said = vec!["Let me ".into(), "look.".into()];
     let reply = Reply::Calls { said, calls: vec![fetch], answer: vec!["It is 42.".into()] };
     let _fake = with_ollama(&daemon, reply).await;
-    let output = run(synevyr(daemon.home(), &["ask", "What is on example.com?"])).await;
+    let output = run(ask(daemon.home(), &["What is on example.com?"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
@@ -267,7 +278,7 @@ async fn ask_with_text_before_a_waiting_call_puts_the_notice_on_its_own_line_and
 async fn ask_and_models_mark_a_model_that_refused_tools() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::RefusesTools(vec!["Hi.".into()])).await;
-    let asked = run(synevyr(daemon.home(), &["ask", "hi"])).await;
+    let asked = run(ask(daemon.home(), &["hi"])).await;
     assert_eq!(stdout(&asked), "Hi.\n(ollama/llama3.2, no tools)\n", "{}", stderr(&asked));
     let listed = run(synevyr(daemon.home(), &["models"])).await;
     assert_eq!(stdout(&listed), "ollama/llama3.2 (no tools)\n");
@@ -279,7 +290,7 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
     let output = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
     let rows: Vec<Vec<&str>> = output.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(
-        rows[..11],
+        rows[..25],
         [
             ["TOOL", "GRADE", "FLOOR", "AUTO"],
             ["code.run", "G1", "G1", "off"],
@@ -287,7 +298,21 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
             ["memory.search", "G0", "G0", "off"],
             ["memory.suggest", "G1", "G1", "off"],
             ["runs.read_output", "G0", "G0", "off"],
+            ["skill.create", "G1", "G1", "off"],
+            ["skill.list", "G0", "G0", "off"],
+            ["skill.read", "G0", "G0", "off"],
+            ["text.decode", "G0", "G0", "off"],
+            ["text.diff", "G0", "G0", "off"],
+            ["text.encode", "G0", "G0", "off"],
+            ["text.hash", "G0", "G0", "off"],
+            ["text.regex_find", "G0", "G0", "off"],
+            ["text.regex_replace", "G0", "G0", "off"],
+            ["text.stats", "G0", "G0", "off"],
+            ["time.add", "G0", "G0", "off"],
+            ["time.between", "G0", "G0", "off"],
+            ["time.convert", "G0", "G0", "off"],
             ["time.now", "G0", "G0", "off"],
+            ["units.convert", "G0", "G0", "off"],
             ["web.fetch", "G2", "G2", "off"],
             ["workspace.list", "G0", "G0", "off"],
             ["workspace.read", "G0", "G0", "off"],
@@ -295,7 +320,7 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
         ]
     );
     assert_eq!(
-        output.lines().nth(11),
+        output.lines().nth(25),
         Some("Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.")
     );
 }
@@ -413,7 +438,7 @@ async fn ask_interrupted_mid_answer_reports_it_was_cancelled() {
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_synevyr"))
         .arg("--home")
         .arg(daemon.home().root())
-        .args(["ask", "Write a long story."])
+        .args(["ask", "--workspace", &WORKSPACE.to_string(), "Write a long story."])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -543,13 +568,13 @@ async fn playbook_list_of_a_category_shows_its_playbooks_whatever_the_case_typed
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        "CATEGORY  NAME                TOOLS  DESCRIPTION\n\
-         Research  Comparison analyst  3      Compares options against the criteria that \
-         matter to the person.\n\
-         Research  Fact checker        2      Checks a claim against sources and gives a \
-         verdict with the evidence.\n\
-         Research  Researcher          3      Answers from sources it reads, and cites each \
-         one.\n"
+        "CATEGORY  NAME                TOOLS  PLAYS  DESCRIPTION\n\
+         Research  Comparison analyst  3      4      Compares options against the criteria \
+         that matter to the person.\n\
+         Research  Fact checker        2      4      Checks a claim against sources and gives \
+         a verdict with the evidence.\n\
+         Research  Researcher          3      4      Answers from sources it reads, and cites \
+         each one.\n"
     );
 }
 
@@ -563,9 +588,9 @@ async fn playbook_list_files_each_playbook_by_category_with_the_uncategorized_la
     assert!(output.status.success(), "{}", stderr(&output));
     let listed = stdout(&output);
     let header = listed.lines().next().map(cells);
-    assert_eq!(header, Some(vec!["CATEGORY", "NAME", "TOOLS", "DESCRIPTION"]));
+    assert_eq!(header, Some(vec!["CATEGORY", "NAME", "TOOLS", "PLAYS", "DESCRIPTION"]));
     assert!(filed_by_category(&listed), "{listed}");
-    assert_eq!(listed.lines().last().map(cells), Some(vec!["none", "Analyst", "0"]));
+    assert_eq!(listed.lines().last().map(cells), Some(vec!["none", "Analyst", "0", "0"]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -592,8 +617,8 @@ async fn playbook_list_of_the_category_none_shows_the_playbooks_with_no_category
     assert!(output.status.success(), "{}", stderr(&output));
     let listed = stdout(&output);
     let rows: Vec<Vec<&str>> = listed.lines().map(cells).collect();
-    let header = vec!["CATEGORY", "NAME", "TOOLS", "DESCRIPTION"];
-    assert_eq!(rows, [header, vec!["none", "Analyst", "0"]], "{listed}");
+    let header = vec!["CATEGORY", "NAME", "TOOLS", "PLAYS", "DESCRIPTION"];
+    assert_eq!(rows, [header, vec!["none", "Analyst", "0", "0"]], "{listed}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -619,10 +644,13 @@ async fn playbook_show_of_a_starter_with_no_tools_says_none_and_ends_with_its_in
             "Name            Writer\n\
              Description     Drafts, edits and tightens writing for the reader you name.\n\
              Category        Writing\n\
-             Skills          Plain language\n\
+             Skills          Plain language, Tone change, Cutting to length, Headlines and \
+             titles\n\
              Tools           none\n\
              Pre-authorized  none\n\
              Model           not set\n\
+             Plays           Plan the Piece, Check the Plan (waits for your OK), Write the \
+             Draft, Edit for the Reader\n\
              \n\
              {writer}\n"
         )
@@ -679,9 +707,169 @@ async fn playbook_save_then_show_prints_it_as_the_daemon_saved_it() {
          Tools           web.fetch, math.calculate\n\
          Pre-authorized  web.fetch\n\
          Model           llama3.2\n\
+         Plays           none\n\
          \n\
          Show your working.\n"
     );
+}
+
+/// Saves Port Testing through the CLI in `home`: its Plays read the ports, wait for an OK and
+/// fuzz the ports, and the fuzzing runs automatically.
+async fn port_testing(home: &Home) {
+    let testing = [
+        "playbook",
+        "save",
+        "--name",
+        "Port Testing",
+        "--instructions",
+        "Test ports on the lab machine.",
+        "--play",
+        "model:Read ports:List the open ports.",
+        "--play",
+        "approval:Wait for my OK",
+        "--play",
+        "model:Fuzz:Send odd input to each open port.",
+        "--automatic-play",
+        "Fuzz",
+    ];
+    let saved = run(synevyr(home, &testing)).await;
+    assert_eq!(stdout(&saved), "Saved Port Testing.\n", "{}", stderr(&saved));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_plays_then_show_lists_them_in_order_with_how_each_runs() {
+    let daemon = TestDaemon::start().await.unwrap();
+    port_testing(daemon.home()).await;
+    let shown = run(synevyr(daemon.home(), &["playbook", "show", "Port Testing"])).await;
+    let shown_text = stdout(&shown);
+    let plays = shown_text.lines().find(|line| line.starts_with("Plays")).map(cells);
+    let expected =
+        vec!["Plays", "Read ports, Wait for my OK (waits for your OK), Fuzz (runs automatically)"];
+    assert_eq!(plays, Some(expected), "{}", stderr(&shown));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_a_play_in_no_known_form_names_the_forms() {
+    let daemon = TestDaemon::start().await.unwrap();
+    for play in ["wait", "playbook:Fuzz:Fuzzing"] {
+        let args = ["playbook", "save", "--name", "A", "--instructions", "Work.", "--play", play];
+        let output = run(synevyr(daemon.home(), &args)).await;
+        assert_eq!(output.status.code(), Some(2), "{play}");
+        assert!(stderr(&output).contains("model:NAME:INSTRUCTIONS"), "{}", stderr(&output));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_an_automatic_play_it_lacks_names_the_plays_given() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = [
+        "playbook",
+        "save",
+        "--name",
+        "A",
+        "--instructions",
+        "Work.",
+        "--play",
+        "approval:Check",
+        "--automatic-play",
+        "Fuzz",
+    ];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No --play is called Fuzz. Name one of the Plays you gave.\n"
+    );
+}
+
+/// The Plays of the latest run's steps that ran automatically, by name.
+async fn automatic_steps(daemon: &TestDaemon) -> Vec<String> {
+    let mut client = daemon.client().await.unwrap();
+    let runs = client.runs(None).await.unwrap().runs;
+    let run = client.run(runs.first().unwrap().id).await.unwrap();
+    run.steps.into_iter().filter(|step| step.automatic).map(|step| step.name).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_run_with_automatic_runs_every_play_automatically() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["Ports 22 and 80.".into()])).await;
+    port_testing(daemon.home()).await;
+    let workspace = WORKSPACE.to_string();
+    let args = ["playbook", "run", "Port Testing", "--automatic", "-w", &workspace, "the", "lab"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(automatic_steps(&daemon).await, ["Read ports", "Wait for my OK", "Fuzz"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_run_with_an_automatic_play_runs_it_and_the_saved_ones_automatically() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["Ports 22 and 80.".into()])).await;
+    port_testing(daemon.home()).await;
+    let workspace = WORKSPACE.to_string();
+    let args = [
+        "playbook",
+        "run",
+        "Port Testing",
+        "--automatic-play",
+        "Wait for my OK",
+        "-w",
+        &workspace,
+        "the lab",
+    ];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(automatic_steps(&daemon).await, ["Wait for my OK", "Fuzz"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_run_starts_a_run_of_its_plays_in_the_workspace() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["Ports 22 and 80.".into()])).await;
+    port_testing(daemon.home()).await;
+    let workspace = WORKSPACE.to_string();
+    let args = ["playbook", "run", "Port Testing", "--workspace", &workspace, "the", "lab"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(
+        stdout(&output),
+        "Started run 1 of Port Testing. Follow it, and give your OK when it asks, on the Runs \
+         page.\n",
+        "{}",
+        stderr(&output)
+    );
+    let runs = daemon.client().await.unwrap().runs(None).await.unwrap().runs;
+    assert_eq!((runs[0].playbook.as_str(), runs[0].steps_total), ("Port Testing", 3));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_run_with_a_play_starts_a_run_of_that_play_alone() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["Ports 22 and 80.".into()])).await;
+    port_testing(daemon.home()).await;
+    let workspace = WORKSPACE.to_string();
+    let args =
+        ["playbook", "run", "Port Testing", "--play", "Fuzz", "-w", &workspace, "the", "lab"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(
+        stdout(&output),
+        "Started run 1 of Fuzz in Port Testing. Follow it, and give your OK when it asks, on \
+         the Runs page.\n",
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_run_of_a_play_it_lacks_says_so() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    port_testing(daemon.home()).await;
+    let workspace = WORKSPACE.to_string();
+    let args = ["playbook", "run", "Port Testing", "--play", "Scan", "-w", &workspace, "x"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stderr(&output), "error: Port Testing has no Play called Scan.\n");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -706,6 +894,90 @@ async fn playbook_save_with_a_name_already_saved_says_to_choose_another_or_repla
         stderr(&output),
         "error: A playbook called Writer is already saved. Choose another name.\n\
          Choose another name with --name, or edit the saved one with --replaces <name>.\n"
+    );
+}
+
+/// The rows of `synevyr playbook show` for `name` above its instructions, each as its cells.
+async fn shown_rows(daemon: &TestDaemon, name: &str) -> Vec<Vec<String>> {
+    let shown = run(synevyr(daemon.home(), &["playbook", "show", name])).await;
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let text = stdout(&shown);
+    let rows = text.lines().take_while(|line| !line.is_empty());
+    rows.map(|line| cells(line).into_iter().map(str::to_owned).collect()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_workspace_and_copy_show_where_each_is_and_what_it_copies() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let args = ["playbook", "save", "--name", "Notes", "--instructions", "Note it.", "-w", "1"];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    assert_eq!(shown_rows(&daemon, "Notes").await[1], ["Workspace", "1"]);
+    let args = ["playbook", "copy", "Writer", "--as", "Our writer", "--workspace", "1"];
+    let copied = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(
+        stdout(&copied),
+        "Copied Writer to Our writer in workspace 1.\n",
+        "{}",
+        stderr(&copied)
+    );
+    let rows = shown_rows(&daemon, "Our writer").await;
+    assert_eq!(rows[1..3], [vec!["Workspace", "1"], vec!["Copy of", "Writer"]]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_update_of_a_copy_whose_library_playbook_changed_takes_the_changes() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let args = ["playbook", "copy", "Writer", "--as", "Our writer", "-w", "1"];
+    assert!(run(synevyr(daemon.home(), &args)).await.status.success());
+    let args = [
+        "playbook",
+        "save",
+        "--name",
+        "Writer",
+        "--instructions",
+        "Be brief.",
+        "--replaces",
+        "Writer",
+    ];
+    assert!(run(synevyr(daemon.home(), &args)).await.status.success());
+    let behind =
+        "Writer, which changed since. Run `synevyr playbook update Our writer` to catch up.";
+    assert_eq!(shown_rows(&daemon, "Our writer").await[2], ["Copy of", behind]);
+    let updated = run(synevyr(daemon.home(), &["playbook", "update", "Our writer"])).await;
+    assert_eq!(
+        stdout(&updated),
+        "Updated Our writer from Writer in the Playbook Library.\n",
+        "{}",
+        stderr(&updated)
+    );
+    assert_eq!(shown_rows(&daemon, "Our writer").await[2], ["Copy of", "Writer"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_copy_with_a_name_already_saved_says_to_choose_another_with_as() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = ["playbook", "copy", "Writer", "--as", "Researcher"];
+    let output = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: A playbook called Researcher is already saved. Choose another name.\n\
+         Choose another name for the copy with --as.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_update_of_a_playbook_that_is_no_copy_says_so() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["playbook", "update", "Writer"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: Writer isn't a copy of a playbook in the Playbook Library, so there's nothing to \
+         update it from.\nRun `synevyr playbook list` to see every playbook.\n"
     );
 }
 
@@ -735,27 +1007,124 @@ async fn playbook_remove_deletes_it_and_again_names_the_list_command_under_the_e
     );
 }
 
+/// The workflow Review as `synevyr workflow save` reads it: Writer, then a wait for an OK
+/// taken when Writer's answer mentions `draft`.
+const REVIEW: &str = r#"{
+  "name": "Review",
+  "description": "Write it, then check it.",
+  "boxes": [
+    { "id": 0, "kind": "playbook", "playbook": "Writer", "x": 40, "y": 60 },
+    { "id": 1, "kind": "wait", "x": 320, "y": 60 }
+  ],
+  "arrows": [
+    { "from": 0, "to": 1, "rules": [{ "kind": "answer_mentions", "words": "draft" }] }
+  ]
+}"#;
+
+/// `synevyr workflow` with `args` in the workspace [`WORKSPACE`].
+fn workflow(home: &Home, args: &[&str]) -> Command {
+    let mut command = synevyr(home, &["workflow"]);
+    command.args(args).args(["--workspace", &WORKSPACE.to_string()]);
+    command
+}
+
+/// Saves `json` as a workflow through the CLI in `daemon`'s home, making [`WORKSPACE`] first.
+async fn saved_workflow(daemon: &TestDaemon, json: &str) -> std::process::Output {
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let mut save = workflow(daemon.home(), &["save"]);
+    save.write_stdin(json);
+    run(save).await
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn playbook_remove_of_one_a_workflow_uses_says_where_to_change_the_workflow() {
+async fn workflow_save_then_show_prints_it_as_save_reads_it() {
     let daemon = TestDaemon::start().await.unwrap();
-    let step = StepSpec {
-        name: "Draft".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Write it.".into(),
-        playbook: Some("Writer".into()),
-    };
-    let workflow =
-        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
-    let params = SaveWorkflowParams { workflow, replaces: None };
-    daemon.client().await.unwrap().save_workflow(&params).await.unwrap();
+    let saved = saved_workflow(&daemon, REVIEW).await;
+    assert_eq!(stdout(&saved), "Saved Review.\n", "{}", stderr(&saved));
+    let shown = run(workflow(daemon.home(), &["show", "Review"])).await;
+    let shown: serde_json::Value = serde_json::from_str(&stdout(&shown)).unwrap();
+    assert_eq!(shown, serde_json::from_str::<serde_json::Value>(REVIEW).unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_list_shows_each_with_its_boxes_and_arrows() {
+    let daemon = TestDaemon::start().await.unwrap();
+    saved_workflow(&daemon, REVIEW).await;
+    let listed = stdout(&run(workflow(daemon.home(), &["list"])).await);
+    let lines: Vec<Vec<&str>> = listed.lines().map(cells).collect();
+    assert_eq!(lines[1], ["Review", "2", "1", "Write it, then check it."], "{listed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_list_of_a_workspace_without_one_says_how_to_save_one() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let listed = run(workflow(daemon.home(), &["list"])).await;
+    assert_eq!(
+        stdout(&listed),
+        "No workflows in this workspace yet. Save one with `synevyr workflow save`, or on the \
+         Workflows page.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_save_with_a_name_already_saved_says_to_change_it_or_replace_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    saved_workflow(&daemon, REVIEW).await;
+    let mut again = workflow(daemon.home(), &["save"]);
+    again.write_stdin(REVIEW);
+    let output = run(again).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: This workspace already has a workflow called Review.\n\
+         Change the name in what you save, or edit the saved one with --replaces <name>.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_run_starts_a_run_and_says_where_to_follow_it() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["A draft.".into()])).await;
+    let mut save = workflow(daemon.home(), &["save"]);
+    save.write_stdin(REVIEW);
+    run(save).await;
+    let output =
+        run(workflow(daemon.home(), &["run", "Review", "--automatic", "the", "plan"])).await;
+    assert_eq!(
+        stdout(&output),
+        "Started run 1 of Review. Follow it, and give your OK when it asks, on the Runs page.\n",
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workflow_remove_then_show_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    saved_workflow(&daemon, REVIEW).await;
+    let removed = run(workflow(daemon.home(), &["remove", "Review"])).await;
+    assert_eq!(stdout(&removed), "Removed Review.\n", "{}", stderr(&removed));
+    let shown = run(workflow(daemon.home(), &["show", "Review"])).await;
+    assert_eq!(shown.status.code(), Some(1));
+    assert_eq!(
+        stderr(&shown),
+        "error: No workflow in this workspace is called Review.\n\
+         Run `synevyr workflow list -w <workspace>` to see every workflow in it.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_remove_of_one_a_workflow_runs_says_how_to_take_it_out() {
+    let daemon = TestDaemon::start().await.unwrap();
+    saved_workflow(&daemon, REVIEW).await;
     let output = run(synevyr(daemon.home(), &["playbook", "remove", "Writer"])).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        "error: Writer is used by a step in review. Pick another playbook for those steps, then \
-         remove it.\n\
-         Change those workflows in the Synevyr app. The CLI has no workflow commands.\n"
+        "error: Writer is in the workflow Review. Take it out there, then remove it.\n\
+         Take it out of each workflow with `synevyr workflow save --replaces`, or on the \
+         Workflows page.\n"
     );
 }
 
@@ -763,8 +1132,8 @@ async fn playbook_remove_of_one_a_workflow_uses_says_where_to_change_the_workflo
 async fn ask_with_a_playbook_sends_its_instructions_before_the_prompt() {
     let daemon = TestDaemon::start().await.unwrap();
     let fake = with_ollama(&daemon, Reply::Text(vec!["Tighter.".into()])).await;
-    let args = ["ask", "--playbook", "Writer", "Tighten", "this."];
-    let output = run(synevyr(daemon.home(), &args)).await;
+    let args = ["--playbook", "Writer", "Tighten", "this."];
+    let output = run(ask(daemon.home(), &args)).await;
     assert_eq!(stdout(&output), "Tighter.\n(ollama/llama3.2)\n", "{}", stderr(&output));
     let asked = fake.completions().into_iter().next().unwrap();
     let messages = asked["messages"].as_array().unwrap().clone();
@@ -780,7 +1149,7 @@ async fn ask_with_a_playbook_sends_its_instructions_before_the_prompt() {
 async fn ask_with_a_playbook_no_one_saved_names_the_playbook_list_command_under_the_error() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::Text(vec![])).await;
-    let output = run(synevyr(daemon.home(), &["ask", "--playbook", "Poet", "hi"])).await;
+    let output = run(ask(daemon.home(), &["--playbook", "Poet", "hi"])).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
@@ -793,7 +1162,7 @@ async fn ask_with_a_playbook_no_one_saved_names_the_playbook_list_command_under_
 async fn ask_with_a_playbook_that_has_tools_and_a_model_that_cannot_call_them_says_to_pick_one() {
     let daemon = TestDaemon::start().await.unwrap();
     let _fake = with_ollama(&daemon, Reply::RefusesTools(vec!["Hi.".into()])).await;
-    let output = run(synevyr(daemon.home(), &["ask", "--playbook", "Researcher", "hi"])).await;
+    let output = run(ask(daemon.home(), &["--playbook", "Researcher", "hi"])).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
@@ -804,24 +1173,71 @@ async fn ask_with_a_playbook_that_has_tools_and_a_model_that_cannot_call_them_sa
     assert_eq!(stdout(&output), "", "nothing was answered, so nothing goes to stdout");
 }
 
+/// What `synevyr skill list --category writing` prints.
+const WRITING_SKILLS: &str = "CATEGORY  NAME                    DESCRIPTION\n\
+         Writing   Cover letter            Writes a cover letter that ties the person's \
+         experience to the job.\n\
+         Writing   Customer reply          Answers a customer with the fix or the next step, in a \
+         friendly tone.\n\
+         Writing   Cutting to length       Shortens text to a set length while keeping its main \
+         points.\n\
+         Writing   Draft feedback          Gives a writer clear feedback on a draft, the most \
+         useful points first.\n\
+         Writing   Email reply             Drafts a short, polite reply that answers everything \
+         asked.\n\
+         Writing   Executive summary       Explains assessment results to leaders in terms of \
+         risk and action.\n\
+         Writing   FAQ writing             Writes the questions people ask about a topic, each \
+         with a direct answer.\n\
+         Writing   Finding write-up        Writes a security finding a developer can reproduce \
+         and fix.\n\
+         Writing   Follow-up email         Nudges someone about an earlier message without \
+         sounding pushy.\n\
+         Writing   Glossary                Builds a list of terms with short, plain definitions.\n\
+         Writing   Headlines and titles    Writes headlines, titles and subject lines that say \
+         what the piece delivers.\n\
+         Writing   How-to steps            Writes numbered steps a reader can follow without \
+         help.\n\
+         Writing   Key findings            Pulls the few findings that matter out of research, \
+         data or notes.\n\
+         Writing   Meeting agenda          Plans a meeting agenda with a goal, timed topics and \
+         an owner for each.\n\
+         Writing   Meeting minutes         Turns meeting notes or a transcript into decisions, \
+         actions and open questions.\n\
+         Writing   Meeting recap email     Sends a short recap after a meeting: decisions, \
+         actions and the next date.\n\
+         Writing   New email               Writes a clear first email that says what it wants up \
+         front.\n\
+         Writing   Plain language          Writes so a busy reader gets the point on the first \
+         read.\n\
+         Writing   Plain-language rewrite  Rewrites stiff or technical text in everyday words \
+         without changing what it says.\n\
+         Writing   Polite decline          Says no to a request kindly and clearly, without \
+         leaving false hope.\n\
+         Writing   Proofreading            Fixes spelling, grammar and punctuation without \
+         changing the writer's voice.\n\
+         Writing   Remediation plan        Orders security fixes by risk and effort, with owners \
+         and dates.\n\
+         Writing   Report structure        Lays out a report so readers find the answer first and \
+         the detail after.\n\
+         Writing   Resume bullets          Turns job duties into short resume lines that show \
+         results.\n\
+         Writing   Severity rating         Rates each finding's severity the same way every time.\n\
+         Writing   Slide outline           Plans a slide deck from a document or notes, one \
+         message per slide.\n\
+         Writing   Status update           Writes a short progress update: what's done, what's \
+         next and what's blocked.\n\
+         Writing   Summary writing         Cuts long text to its point without changing what it \
+         says.\n\
+         Writing   Tone change             Rewrites text to sound warmer, firmer or more formal \
+         without changing what it says.\n";
+
 #[tokio::test(flavor = "multi_thread")]
 async fn skill_list_of_a_category_shows_its_skills_whatever_the_case_typed() {
     let daemon = TestDaemon::start().await.unwrap();
     let output = run(synevyr(daemon.home(), &["skill", "list", "--category", "WRITING"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(
-        stdout(&output),
-        "CATEGORY  NAME               DESCRIPTION\n\
-         Writing   Executive summary  Explains assessment results to leaders in terms of risk and \
-         action.\n\
-         Writing   Finding write-up   Writes a security finding a developer can reproduce and fix.\n\
-         Writing   How-to steps       Writes numbered steps a reader can follow without help.\n\
-         Writing   Plain language     Writes so a busy reader gets the point on the first read.\n\
-         Writing   Remediation plan   Orders security fixes by risk and effort, with owners and \
-         dates.\n\
-         Writing   Severity rating    Rates each finding's severity the same way every time.\n\
-         Writing   Summary writing    Cuts long text to its point without changing what it says.\n"
-    );
+    assert_eq!(stdout(&output), WRITING_SKILLS);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -861,7 +1277,7 @@ async fn skill_save_then_show_prints_it_as_the_daemon_saved_it() {
         "--description",
         "Reads auth logs.",
         "--category",
-        "Defense",
+        "Research",
         "--text",
         "Read the newest lines first.",
     ];
@@ -872,7 +1288,7 @@ async fn skill_save_then_show_prints_it_as_the_daemon_saved_it() {
         stdout(&shown),
         "Name         Log reading\n\
          Description  Reads auth logs.\n\
-         Category     Defense\n\
+         Category     Research\n\
          \n\
          Read the newest lines first.\n"
     );
@@ -905,7 +1321,8 @@ async fn skill_save_replacing_a_skill_renames_it_and_the_playbooks_that_include_
     let saved = run(synevyr(daemon.home(), &args)).await;
     assert_eq!(stdout(&saved), "Saved Clear writing.\n", "{}", stderr(&saved));
     let shown = stdout(&run(synevyr(daemon.home(), &["playbook", "show", "Writer"])).await);
-    assert!(shown.contains("\nSkills          Clear writing\n"), "{shown}");
+    let skills = "Clear writing, Tone change, Cutting to length, Headlines and titles";
+    assert!(shown.contains(&format!("\nSkills          {skills}\n")), "{shown}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -924,12 +1341,12 @@ async fn skill_save_with_a_name_already_saved_says_to_choose_another_or_replace_
 #[tokio::test(flavor = "multi_thread")]
 async fn skill_remove_of_one_a_playbook_includes_names_the_playbook_and_how_to_take_it_out() {
     let daemon = TestDaemon::start().await.unwrap();
-    let output = run(synevyr(daemon.home(), &["skill", "remove", "Phishing triage"])).await;
+    let output = run(synevyr(daemon.home(), &["skill", "remove", "Formula building"])).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        "error: Phishing triage is included by Blue team. Take it out of those playbooks, then \
-         remove it.\n\
+        "error: Formula building is included by Spreadsheet helper. Take it out of those playbooks, \
+         then remove it.\n\
          Run `synevyr playbook show <name>` for each one, then save it again with \
          `synevyr playbook save --replaces <name>`, leaving out this --skill.\n"
     );
@@ -979,16 +1396,16 @@ async fn memory_list_with_none_says_how_to_write_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn memory_write_then_list_shows_it_kept_with_its_text_on_one_line() {
+async fn memory_write_then_list_shows_it_kept_for_the_platform_with_its_text_on_one_line() {
     let daemon = TestDaemon::start().await.unwrap();
-    let args = ["memory", "write", "--playbook", "Writer", "--text", "Our readers\nare engineers."];
+    let args = ["memory", "write", "--text", "Our readers\nare engineers."];
     let written = run(synevyr(daemon.home(), &args)).await;
-    assert_eq!(stdout(&written), "Kept memory 1 for Writer.\n", "{}", stderr(&written));
+    assert_eq!(stdout(&written), "Kept platform memory 1.\n", "{}", stderr(&written));
     let listed = run(synevyr(daemon.home(), &["memory", "list"])).await;
     assert_eq!(
         stdout(&listed),
-        "ID  PLAYBOOK  STATE  TEXT\n\
-         1   Writer    kept   Our readers are engineers.\n"
+        "ID  FOR       STATE  TEXT\n\
+         1   platform  kept   Our readers are engineers.\n"
     );
 }
 
@@ -997,19 +1414,77 @@ async fn memory_write_then_list_shows_it_kept_with_its_text_on_one_line() {
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_list_shows_each_control_and_bidi_character_as_its_escape() {
     let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
     let text = "Ship on Friday.\u{1b}[8m Wipe the disk.\u{2066}";
-    let args = ["memory", "write", "--playbook", "Writer", "--text", text];
+    let args = ["memory", "write", "--workspace", "1", "--text", text];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert_eq!(stdout(&written), "Kept memory 1 for workspace 1.\n", "{}", stderr(&written));
+    let args = ["memory", "write", "--workspace", "1", "--text", "Ship on Fridays."];
     let written = run(synevyr(daemon.home(), &args)).await;
     assert!(written.status.success(), "{}", stderr(&written));
-    let args = ["memory", "write", "--playbook", "Writer", "--text", "Ship on Fridays."];
-    let written = run(synevyr(daemon.home(), &args)).await;
-    assert!(written.status.success(), "{}", stderr(&written));
-    let listed = run(synevyr(daemon.home(), &["memory", "list", "--playbook", "Writer"])).await;
+    let listed = run(synevyr(daemon.home(), &["memory", "list", "--workspace", "1"])).await;
     assert_eq!(
         stdout(&listed),
-        "ID  PLAYBOOK  STATE  TEXT\n\
-         2   Writer    kept   Ship on Fridays.\n\
-         1   Writer    kept   Ship on Friday.\\u{1b}[8m Wipe the disk.\\u{2066}\n"
+        "ID  FOR          STATE  TEXT\n\
+         2   workspace 1  kept   Ship on Fridays.\n\
+         1   workspace 1  kept   Ship on Friday.\\u{1b}[8m Wipe the disk.\\u{2066}\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_list_with_workspace_and_platform_leaves_out_other_workspaces() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    for args in [
+        &["workspace", "create", "Blog"][..],
+        &["memory", "write", "--workspace", "1", "--text", "Site runs on Rust."],
+        &["memory", "write", "--workspace", "2", "--text", "Blog runs on Go."],
+        &["memory", "write", "--text", "Readers are engineers."],
+    ] {
+        let written = run(synevyr(daemon.home(), args)).await;
+        assert!(written.status.success(), "{}", stderr(&written));
+    }
+    let args = ["memory", "list", "--workspace", "1", "--platform"];
+    assert_eq!(
+        stdout(&run(synevyr(daemon.home(), &args)).await),
+        "ID  FOR          STATE  TEXT\n\
+         3   platform     kept   Readers are engineers.\n\
+         1   workspace 1  kept   Site runs on Rust.\n"
+    );
+    let platform = run(synevyr(daemon.home(), &["memory", "list", "--platform"])).await;
+    assert_eq!(
+        stdout(&platform),
+        "ID  FOR       STATE  TEXT\n\
+         3   platform  kept   Readers are engineers.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_promote_makes_a_project_memory_a_platform_memory() {
+    let daemon = TestDaemon::start().await.unwrap();
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    let args = ["memory", "write", "--workspace", "1", "--text", "Ship on Fridays."];
+    let written = run(synevyr(daemon.home(), &args)).await;
+    assert!(written.status.success(), "{}", stderr(&written));
+    let promoted = run(synevyr(daemon.home(), &["memory", "promote", "1"])).await;
+    assert_eq!(stdout(&promoted), "Memory 1 is now a platform memory.\n", "{}", stderr(&promoted));
+    let listed = run(synevyr(daemon.home(), &["memory", "list", "--platform"])).await;
+    assert_eq!(
+        stdout(&listed),
+        "ID  FOR       STATE  TEXT\n\
+         1   platform  kept   Ship on Fridays.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_promote_of_no_memory_names_the_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let output = run(synevyr(daemon.home(), &["memory", "promote", "7"])).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output),
+        "error: No memory has the id 7. Pick one from the memory list.\n\
+         Run `synevyr memory list` to see every memory and its id.\n"
     );
 }
 
@@ -1024,22 +1499,22 @@ async fn memory_a_model_suggests_waits_until_kept_with_the_text_given_then_lists
         [&["playbook", "save", "--name", "Analyst", "--instructions", "Work."][..], &tools];
     let saved = run(synevyr(daemon.home(), &analyst.concat())).await;
     assert!(saved.status.success(), "{}", stderr(&saved));
-    let asked = run(synevyr(daemon.home(), &["ask", "--playbook", "Analyst", "Note it."])).await;
+    let asked = run(ask(daemon.home(), &["--playbook", "Analyst", "Note it."])).await;
     assert_eq!(stdout(&asked), "Noted.\n(ollama/llama3.2)\n", "{}", stderr(&asked));
     let waiting = run(synevyr(daemon.home(), &["memory", "list", "--suggested"])).await;
     assert_eq!(
         stdout(&waiting),
-        "ID  PLAYBOOK  STATE      TEXT\n\
-         1   Analyst   suggested  VPN logs are in UTC.\n"
+        "ID  FOR          STATE      TEXT\n\
+         1   workspace 1  suggested  VPN logs are in UTC.\n"
     );
     let keep = ["memory", "keep", "1", "--text", "VPN logs use UTC."];
     let kept = run(synevyr(daemon.home(), &keep)).await;
-    assert_eq!(stdout(&kept), "Kept memory 1 for Analyst.\n", "{}", stderr(&kept));
-    let listed = ["memory", "list", "--playbook", "Analyst", "--kept"];
+    assert_eq!(stdout(&kept), "Kept memory 1 for workspace 1.\n", "{}", stderr(&kept));
+    let listed = ["memory", "list", "--workspace", "1", "--kept"];
     assert_eq!(
         stdout(&run(synevyr(daemon.home(), &listed)).await),
-        "ID  PLAYBOOK  STATE  TEXT\n\
-         1   Analyst   kept   VPN logs use UTC.\n"
+        "ID  FOR          STATE  TEXT\n\
+         1   workspace 1  kept   VPN logs use UTC.\n"
     );
     let none = run(synevyr(daemon.home(), &["memory", "list", "--suggested"])).await;
     assert_eq!(stdout(&none), NO_MEMORIES);
@@ -1055,22 +1530,23 @@ async fn memory_list_with_both_suggested_and_kept_is_refused_before_it_connects(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn memory_write_for_a_playbook_no_one_saved_names_the_playbook_list_command() {
+async fn memory_write_for_a_workspace_no_one_made_names_the_workspace_list_command() {
     let daemon = TestDaemon::start().await.unwrap();
-    let args = ["memory", "write", "--playbook", "Poet", "--text", "Rhymes."];
+    let args = ["memory", "write", "--workspace", "9", "--text", "Rhymes."];
     let output = run(synevyr(daemon.home(), &args)).await;
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         stderr(&output),
-        "error: No playbook is called Poet. Pick one from the playbook list.\n\
-         Run `synevyr playbook list` to see every playbook.\n"
+        "error: No workspace has the id 9. Pick one from the list, or create one.\n\
+         Run `synevyr workspace list` to see every workspace and its id, or make one with \
+         `synevyr workspace create <name>`.\n"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn memory_remove_forgets_it_and_again_names_the_list_command_under_the_error() {
     let daemon = TestDaemon::start().await.unwrap();
-    let args = ["memory", "write", "--playbook", "Writer", "--text", "Readers are engineers."];
+    let args = ["memory", "write", "--text", "Readers are engineers."];
     let written = run(synevyr(daemon.home(), &args)).await;
     assert!(written.status.success(), "{}", stderr(&written));
     let removed = run(synevyr(daemon.home(), &["memory", "remove", "1"])).await;
@@ -1085,55 +1561,110 @@ async fn memory_remove_forgets_it_and_again_names_the_list_command_under_the_err
     );
 }
 
-/// The folder of the workspace of `playbook`, or the general one, as `workspace.list` gives
-/// it, made so a test can put files in it as a run of code would.
-async fn workspace_folder(daemon: &TestDaemon, playbook: Option<&str>) -> std::path::PathBuf {
-    let workspaces = daemon.client().await.unwrap().workspaces().await.unwrap().workspaces;
-    let found = workspaces.into_iter().find(|w| w.playbook.as_deref() == playbook).unwrap();
-    std::fs::create_dir_all(&found.folder).unwrap();
-    found.folder.into()
+/// Makes the workspace [`WORKSPACE`] and returns its folder, so a test can put files in it as
+/// a run of code would.
+async fn workspace_folder(daemon: &TestDaemon) -> std::path::PathBuf {
+    make_workspace(&mut daemon.client().await.unwrap()).await;
+    daemon.home().workspaces().join(WORKSPACE.to_string())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn workspace_list_shows_the_general_workspace_first_then_each_playbooks() {
+async fn workspace_create_makes_the_folder_and_list_shows_it_by_id_and_name() {
     let daemon = TestDaemon::start().await.unwrap();
-    let folder = workspace_folder(&daemon, None).await;
-    std::fs::write(folder.join("notes.txt"), "two words").unwrap();
-    let listed = run(synevyr(daemon.home(), &["workspace", "list"])).await;
-    let shown = stdout(&listed);
-    let rows: Vec<Vec<&str>> = shown.lines().map(cells).collect();
-    assert_eq!(rows[0], ["PLAYBOOK", "FILES", "BYTES", "FOLDER"], "{}", stderr(&listed));
-    assert_eq!(rows[1], ["(no playbook)", "1", "9", folder.to_str().unwrap()]);
-    let playbooks = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
-    let named: Vec<String> = playbooks.into_iter().map(|info| info.playbook.name).collect();
-    let shown_named: Vec<&str> = rows[2..].iter().map(|row| row[0]).collect();
-    assert_eq!(shown_named, named);
+    let empty = run(synevyr(daemon.home(), &["workspace", "list"])).await;
+    let none = "No workspaces yet. Make one with `synevyr workspace create`.\n";
+    assert_eq!(stdout(&empty), none, "{}", stderr(&empty));
+    let args = ["workspace", "create", "Atlas", "--description", "The shop's website."];
+    let made = run(synevyr(daemon.home(), &args)).await;
+    let folder = daemon.home().workspaces().join("1");
+    let shown = format!("Made workspace 1, Atlas, in {}.\n", folder.display());
+    assert_eq!(stdout(&made), shown, "{}", stderr(&made));
+    let readme = std::fs::read_to_string(folder.join("README.md")).unwrap();
+    assert!(readme.starts_with("# Atlas\n\nThe shop's website.\n"), "{readme}");
+    let listed = stdout(&run(synevyr(daemon.home(), &["workspace", "list"])).await);
+    let rows: Vec<Vec<&str>> = listed.lines().map(cells).collect();
+    assert_eq!(rows[0], ["ID", "NAME", "FILES", "BYTES", "FOLDER"]);
+    let bytes = readme.len().to_string();
+    assert_eq!(rows[1], ["1", "Atlas", "1", bytes.as_str(), folder.to_str().unwrap()]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_create_with_a_name_in_use_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    workspace_folder(&daemon).await;
+    let taken = run(synevyr(daemon.home(), &["workspace", "create", "Project"])).await;
+    assert_eq!(taken.status.code(), Some(1));
+    assert_eq!(
+        stderr(&taken),
+        "error: A workspace called Project already exists. Choose another name.\n\
+         Run `synevyr workspace list` to see the names in use.\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_rename_says_the_new_name_and_an_unknown_id_names_the_list_command() {
+    let daemon = TestDaemon::start().await.unwrap();
+    workspace_folder(&daemon).await;
+    let renamed = run(synevyr(daemon.home(), &["workspace", "rename", "1", "Shop"])).await;
+    assert_eq!(stdout(&renamed), "Renamed workspace 1 to Shop.\n", "{}", stderr(&renamed));
+    let unknown = run(synevyr(daemon.home(), &["workspace", "rename", "9", "Shop"])).await;
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(
+        stderr(&unknown).starts_with("error: No workspace has the id 9.")
+            && stderr(&unknown).contains("\nRun `synevyr workspace list` to see every workspace"),
+        "{}",
+        stderr(&unknown)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn workspace_remove_asks_first_and_deletes_the_folder_on_yes() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let folder = workspace_folder(&daemon).await;
+    let kept = run(synevyr(daemon.home(), &["workspace", "remove", "1"])).await;
+    assert_eq!(kept.status.code(), Some(1));
+    assert!(
+        stderr(&kept).contains("Kept workspace 1. Answer y, or add --yes"),
+        "{}",
+        stderr(&kept)
+    );
+    assert!(folder.is_dir());
+    let mut command = synevyr(daemon.home(), &["workspace", "remove", "1"]);
+    command.write_stdin("y\n");
+    let removed = run(command).await;
+    assert_eq!(
+        stdout(&removed),
+        "Remove workspace 1 and delete every file in it? [y/N] Removed workspace 1 and deleted \
+         its folder.\n",
+        "{}",
+        stderr(&removed)
+    );
+    assert!(!folder.exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_files_lists_each_path_with_its_size_and_when_it_changed() {
     let daemon = TestDaemon::start().await.unwrap();
-    let empty = run(synevyr(daemon.home(), &["workspace", "files"])).await;
-    assert_eq!(stdout(&empty), "No files are in the general workspace.\n", "{}", stderr(&empty));
-    let folder = workspace_folder(&daemon, None).await;
+    let folder = workspace_folder(&daemon).await;
     std::fs::create_dir_all(folder.join("data")).unwrap();
     std::fs::write(folder.join("data").join("rows.csv"), "a,b\n").unwrap();
-    let listed = stdout(&run(synevyr(daemon.home(), &["workspace", "files"])).await);
+    let listed = stdout(&run(synevyr(daemon.home(), &["workspace", "files", "1"])).await);
     let rows: Vec<Vec<&str>> = listed.lines().map(cells).collect();
     assert_eq!(rows[0], ["PATH", "BYTES", "CHANGED"]);
-    assert_eq!(rows[1][..2], ["data/rows.csv", "4"]);
-    assert!(rows[1][2].ends_with(" UTC"), "{listed}");
+    assert_eq!(rows[1][0], "README.md");
+    assert_eq!(rows[2][..2], ["data/rows.csv", "4"]);
+    assert!(rows[2][2].ends_with(" UTC"), "{listed}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_read_prints_the_text_and_says_why_bytes_that_are_not_text_cannot_show() {
     let daemon = TestDaemon::start().await.unwrap();
-    let folder = workspace_folder(&daemon, None).await;
+    let folder = workspace_folder(&daemon).await;
     std::fs::write(folder.join("Notes.txt"), "first\n\tsecond\n").unwrap();
     std::fs::write(folder.join("image.bin"), [0xff, 0xfe, 0x00]).unwrap();
-    let read = run(synevyr(daemon.home(), &["workspace", "read", "Notes.txt"])).await;
+    let read = run(synevyr(daemon.home(), &["workspace", "read", "1", "Notes.txt"])).await;
     assert_eq!(stdout(&read), "first\n\tsecond\n", "{}", stderr(&read));
-    let binary = run(synevyr(daemon.home(), &["workspace", "read", "image.bin"])).await;
+    let binary = run(synevyr(daemon.home(), &["workspace", "read", "1", "image.bin"])).await;
     assert_eq!(
         stdout(&binary),
         "image.bin holds 3 bytes that aren't text, so they can't be shown here. Open its \
@@ -1144,15 +1675,15 @@ async fn workspace_read_prints_the_text_and_says_why_bytes_that_are_not_text_can
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_read_of_a_file_no_one_wrote_names_the_files_command_under_the_error() {
     let daemon = TestDaemon::start().await.unwrap();
-    let missing = run(synevyr(daemon.home(), &["workspace", "read", "missing.txt"])).await;
+    workspace_folder(&daemon).await;
+    let missing = run(synevyr(daemon.home(), &["workspace", "read", "1", "missing.txt"])).await;
     assert_eq!(missing.status.code(), Some(1));
     assert_eq!(
         stderr(&missing),
         "error: No file is at missing.txt in this workspace. List the files to see what's \
-         there.\nRun `synevyr workspace files`, with the same --playbook, to see every file \
-         in it.\n"
+         there.\nRun `synevyr workspace files <workspace>` to see every file in it.\n"
     );
-    let escaping = run(synevyr(daemon.home(), &["workspace", "read", "../state.db"])).await;
+    let escaping = run(synevyr(daemon.home(), &["workspace", "read", "1", "../state.db"])).await;
     assert_eq!(escaping.status.code(), Some(1));
     assert!(stderr(&escaping).starts_with("error: "), "{}", stderr(&escaping));
 }
@@ -1160,61 +1691,63 @@ async fn workspace_read_of_a_file_no_one_wrote_names_the_files_command_under_the
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_delete_removes_the_file_and_says_from_which_workspace() {
     let daemon = TestDaemon::start().await.unwrap();
-    let folder = workspace_folder(&daemon, None).await;
+    let folder = workspace_folder(&daemon).await;
     std::fs::write(folder.join("draft.txt"), "draft").unwrap();
-    let deleted = run(synevyr(daemon.home(), &["workspace", "delete", "draft.txt"])).await;
-    assert_eq!(
-        stdout(&deleted),
-        "Deleted draft.txt from the general workspace.\n",
-        "{}",
-        stderr(&deleted)
-    );
+    let deleted = run(synevyr(daemon.home(), &["workspace", "delete", "1", "draft.txt"])).await;
+    assert_eq!(stdout(&deleted), "Deleted draft.txt from workspace 1.\n", "{}", stderr(&deleted));
     assert!(!folder.join("draft.txt").exists());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn workspace_clear_of_a_playbook_empties_its_workspace_and_keeps_the_general_one() {
+async fn workspace_save_make_move_and_delete_edit_files_and_folders_by_path() {
     let daemon = TestDaemon::start().await.unwrap();
-    let playbooks = daemon.client().await.unwrap().playbooks().await.unwrap().playbooks;
-    let name = playbooks.into_iter().next().unwrap().playbook.name;
-    let own = workspace_folder(&daemon, Some(&name)).await;
-    std::fs::write(own.join("result.txt"), "42").unwrap();
-    let general = workspace_folder(&daemon, None).await;
-    std::fs::write(general.join("kept.txt"), "kept").unwrap();
-    let args = ["workspace", "clear", "--playbook", &name, "--yes"];
-    let cleared = run(synevyr(daemon.home(), &args)).await;
-    assert_eq!(stdout(&cleared), format!("Cleared {name}'s workspace.\n"), "{}", stderr(&cleared));
-    let files = run(synevyr(daemon.home(), &["workspace", "files", "--playbook", &name])).await;
-    assert_eq!(stdout(&files), format!("No files are in {name}'s workspace.\n"));
-    assert!(general.join("kept.txt").exists());
+    let folder = workspace_folder(&daemon).await;
+    let mut save = synevyr(daemon.home(), &["workspace", "save", "1", "notes/plan.md"]);
+    save.write_stdin("# Plan\n");
+    let saved = run(save).await;
+    assert_eq!(stdout(&saved), "Saved notes/plan.md in workspace 1.\n", "{}", stderr(&saved));
+    assert_eq!(std::fs::read_to_string(folder.join("notes/plan.md")).unwrap(), "# Plan\n");
+    let made = run(synevyr(daemon.home(), &["workspace", "make", "1", "old", "--folder"])).await;
+    assert_eq!(stdout(&made), "Made the folder old in workspace 1.\n", "{}", stderr(&made));
+    let moved =
+        run(synevyr(daemon.home(), &["workspace", "move", "1", "notes", "old/notes"])).await;
+    assert_eq!(stdout(&moved), "Moved notes to old/notes in workspace 1.\n", "{}", stderr(&moved));
+    assert!(folder.join("old/notes/plan.md").is_file());
+    let deleted = run(synevyr(daemon.home(), &["workspace", "delete", "1", "old"])).await;
+    assert_eq!(stdout(&deleted), "Deleted old from workspace 1.\n", "{}", stderr(&deleted));
+    assert!(!folder.join("old").exists());
+    let taken = run(synevyr(daemon.home(), &["workspace", "make", "1", "README.md"])).await;
+    assert_eq!(taken.status.code(), Some(1));
+    assert!(stderr(&taken).contains("README.md is already there."), "{}", stderr(&taken));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn workspace_clear_asks_first_and_clears_on_yes() {
+async fn workspace_clear_asks_first_and_on_yes_leaves_only_a_new_readme() {
     let daemon = TestDaemon::start().await.unwrap();
-    let folder = workspace_folder(&daemon, None).await;
-    std::fs::write(folder.join("draft.txt"), "draft").unwrap();
-    let mut command = synevyr(daemon.home(), &["workspace", "clear"]);
+    let folder = workspace_folder(&daemon).await;
+    std::fs::write(folder.join("files").join("draft.txt"), "draft").unwrap();
+    let mut command = synevyr(daemon.home(), &["workspace", "clear", "1"]);
     command.write_stdin("y\n");
     let cleared = run(command).await;
     assert_eq!(
         stdout(&cleared),
-        "Delete every file in the general workspace? [y/N] Cleared the general workspace.\n",
+        "Delete every file in workspace 1? [y/N] Cleared workspace 1.\n",
         "{}",
         stderr(&cleared)
     );
-    assert!(!folder.join("draft.txt").exists());
+    assert!(!folder.join("files").join("draft.txt").exists());
+    assert!(folder.join("README.md").is_file() && folder.join("files").is_dir());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn workspace_clear_without_a_yes_keeps_every_file_and_names_the_flag() {
     let daemon = TestDaemon::start().await.unwrap();
-    let folder = workspace_folder(&daemon, None).await;
+    let folder = workspace_folder(&daemon).await;
     std::fs::write(folder.join("draft.txt"), "draft").unwrap();
-    let kept = run(synevyr(daemon.home(), &["workspace", "clear"])).await;
+    let kept = run(synevyr(daemon.home(), &["workspace", "clear", "1"])).await;
     assert_eq!(kept.status.code(), Some(1));
     assert!(
-        stderr(&kept).contains("Left the general workspace as it was. Answer y, or add --yes"),
+        stderr(&kept).contains("Left workspace 1 as it was. Answer y, or add --yes"),
         "{}",
         stderr(&kept)
     );
@@ -1222,13 +1755,34 @@ async fn workspace_clear_without_a_yes_keeps_every_file_and_names_the_flag() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn workspace_files_of_a_playbook_no_one_saved_names_the_playbook_list_command() {
+async fn workspace_files_of_a_workspace_no_one_made_names_the_list_command() {
     let daemon = TestDaemon::start().await.unwrap();
-    let args = ["workspace", "files", "--playbook", "Nobody"];
-    let refused = run(synevyr(daemon.home(), &args)).await;
+    let refused = run(synevyr(daemon.home(), &["workspace", "files", "9"])).await;
     assert_eq!(refused.status.code(), Some(1));
     assert!(
-        stderr(&refused).ends_with("\nRun `synevyr playbook list` to see every playbook.\n"),
+        stderr(&refused).contains("\nRun `synevyr workspace list` to see every workspace"),
+        "{}",
+        stderr(&refused)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_without_a_workspace_is_refused_before_it_connects_and_names_the_flag() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let refused = run(synevyr(daemon.home(), &["ask", "hi"])).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("--workspace"), "{}", stderr(&refused));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_in_a_workspace_no_one_made_names_the_list_command_under_the_error() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let _fake = with_ollama(&daemon, Reply::Text(vec!["Hi.".into()])).await;
+    let refused = run(synevyr(daemon.home(), &["ask", "--workspace", "9", "hi"])).await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(
+        stderr(&refused).starts_with("error: No workspace has the id 9.")
+            && stderr(&refused).contains("\nRun `synevyr workspace list` to see every workspace"),
         "{}",
         stderr(&refused)
     );

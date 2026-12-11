@@ -7,9 +7,13 @@ use crate::secrets::Secret;
 /// A request to Carpathian that didn't get what it asked for.
 #[derive(Debug, thiserror::Error)]
 pub enum CarpathianError {
-    /// Carpathian couldn't be reached, or failed on its side.
+    /// Carpathian couldn't be reached.
     #[error("Synevyr couldn't reach Carpathian ({0}). Check your connection and try again.")]
     Unreachable(String),
+    /// Carpathian was reached and answered with this server error status, so the connection
+    /// is fine and its servers aren't answering.
+    #[error("Carpathian isn't answering right now (status {0}). Try again later.")]
+    Down(u16),
     /// Carpathian answered in a way the contract doesn't allow.
     #[error("Carpathian's answer wasn't one Synevyr can trust: {0}")]
     Unexpected(String),

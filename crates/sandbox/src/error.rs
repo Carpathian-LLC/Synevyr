@@ -9,6 +9,10 @@ pub enum SandboxError {
     /// A path or a write the folder's rules refuse. The text says why and what to give instead.
     #[error("{0}")]
     Refused(String),
+    /// The path a move was to put a file or folder at, which the folder's rules refuse or
+    /// something else already holds. The text says why and what to give instead.
+    #[error("{0}")]
+    TargetRefused(String),
     /// Nothing is at the path the request named.
     #[error("No file is at {0} in this workspace. List the files to see what's there.")]
     NotFound(String),

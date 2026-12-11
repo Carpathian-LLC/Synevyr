@@ -26,6 +26,9 @@ pub const ACCESS_APPLY: &str = "access.apply";
 
 /// Carpathian's acceptable-use policy, which an application accepts.
 pub const ACCEPTABLE_USE_POLICY: &str = "https://carpathian.ai/legal/aup";
+/// Where a person without a Carpathian account makes one, telling Carpathian they came from
+/// Synevyr.
+pub const CARPATHIAN_SIGN_UP: &str = "https://carpathian.ai/signup?service=synevyr";
 /// The most characters an application's organization or role holds, after trimming.
 pub const MAX_APPLICATION_NAME_CHARS: usize = 200;
 /// The most characters an application's intended use or scope holds, after trimming.

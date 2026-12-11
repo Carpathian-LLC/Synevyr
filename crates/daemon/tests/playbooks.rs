@@ -1,5 +1,4 @@
-//! Conformance: saving, listing and removing playbooks, the starters every new daemon has, and
-//! the workflow steps that name a playbook.
+//! Conformance: saving, listing and removing playbooks, and the starters every new daemon has.
 
 #![expect(
     clippy::unwrap_used,
@@ -8,9 +7,7 @@
 
 use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
-use synevyr_protocol::methods::{
-    PlaybookSpec, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec, WorkflowSpec,
-};
+use synevyr_protocol::methods::{PlaybookSpec, SavePlaybookParams};
 use synevyr_testkit::{TestDaemon, at, refusal};
 
 fn analyst() -> PlaybookSpec {
@@ -23,27 +20,12 @@ fn analyst() -> PlaybookSpec {
         tools: vec!["math.calculate".into(), "time.now".into()],
         preauthorized: vec![],
         model: None,
+        plays: vec![],
     }
 }
 
 fn new(playbook: PlaybookSpec) -> SavePlaybookParams {
-    SavePlaybookParams { playbook, replaces: None }
-}
-
-fn step(name: &str, playbook: Option<&str>) -> StepSpec {
-    StepSpec {
-        name: name.into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Write it.".into(),
-        playbook: playbook.map(str::to_owned),
-    }
-}
-
-/// A save of a new workflow called `review` with `steps`.
-fn workflow(steps: Vec<StepSpec>) -> SaveWorkflowParams {
-    let workflow = WorkflowSpec { name: "review".into(), description: String::new(), steps };
-    SaveWorkflowParams { workflow, replaces: None }
+    SavePlaybookParams { playbook, replaces: None, workspace: None }
 }
 
 async fn names(client: &mut Client) -> Vec<String> {
@@ -68,14 +50,16 @@ async fn playbook_list_of_a_new_daemon_holds_the_first_starters_by_name_and_cate
     let playbooks = client.playbooks().await.unwrap().playbooks;
     let listed: Vec<(&str, &str, usize, usize)> = playbooks
         .iter()
-        .filter(|info| ["Blue team", "Researcher", "Writer"].contains(&info.playbook.name.as_str()))
+        .filter(|info| {
+            ["Data analyst", "Researcher", "Writer"].contains(&info.playbook.name.as_str())
+        })
         .map(|info| {
             let spec = &info.playbook;
             (spec.name.as_str(), spec.category.as_str(), spec.tools.len(), spec.preauthorized.len())
         })
         .collect();
     let expected = [
-        ("Blue team", "Defense", 4, 0),
+        ("Data analyst", "Data", 1, 0),
         ("Researcher", "Research", 3, 1),
         ("Writer", "Writing", 0, 0),
     ];
@@ -189,19 +173,16 @@ async fn playbook_save_preauthorizing_a_tool_raised_to_g3_is_refused_at_its_plac
 }
 
 #[tokio::test]
-async fn playbook_save_replacing_renames_it_and_the_workflow_steps_follow() {
+async fn playbook_save_replacing_renames_it() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
     let before = names(&mut client).await;
-    client.save_workflow(&workflow(vec![step("Draft", Some("Writer"))])).await.unwrap();
     let mut editor = analyst();
     editor.name = "Editor".into();
     let mut renaming = new(editor);
     renaming.replaces = Some("Writer".into());
     client.save_playbook(&renaming).await.unwrap();
     assert_eq!(names(&mut client).await, changed(&before, "Writer", "Editor"));
-    let workflows = client.workflows().await.unwrap().workflows;
-    assert_eq!(workflows[0].steps[0].playbook.as_deref(), Some("Editor"));
 }
 
 #[tokio::test]
@@ -213,19 +194,6 @@ async fn playbook_remove_deletes_it_and_an_unknown_name_is_not_found_at_the_name
     assert_eq!(names(&mut client).await, changed(&before, "Writer", ""));
     let again = client.remove_playbook("Writer").await;
     assert_eq!(refusal(again), at(ErrorCode::PLAYBOOK_NOT_FOUND, "/name"));
-}
-
-#[tokio::test]
-async fn playbook_remove_of_one_a_workflow_uses_is_in_use_and_names_the_workflow() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    client.save_workflow(&workflow(vec![step("Draft", Some("Writer"))])).await.unwrap();
-    let error = client.remove_playbook("Writer").await.unwrap_err();
-    let error = error.rpc().unwrap();
-    assert_eq!((error.code, error.field()), (ErrorCode::PLAYBOOK_IN_USE, Some("/name")));
-    assert!(error.message.contains("review"), "{error}");
-    client.remove_workflow("review").await.unwrap();
-    client.remove_playbook("Writer").await.unwrap();
 }
 
 #[tokio::test]
@@ -247,25 +215,4 @@ async fn playbook_starters_stay_removed_and_edited_across_a_restart() {
     assert_eq!(kept, changed(&before, "Writer", ""));
     let edited = playbooks.iter().find(|info| info.playbook.name == "Researcher").unwrap();
     assert_eq!(edited.playbook, researcher);
-}
-
-#[tokio::test]
-async fn workflow_save_with_a_step_naming_no_playbook_is_playbook_not_found_at_that_step() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    let steps = vec![step("Draft", Some("Writer")), step("Check", Some("Auditor"))];
-    let saved = client.save_workflow(&workflow(steps)).await;
-    assert_eq!(refusal(saved), at(ErrorCode::PLAYBOOK_NOT_FOUND, "/steps/1/playbook"));
-    assert_eq!(client.workflows().await.unwrap().workflows, []);
-}
-
-#[tokio::test]
-async fn workflow_save_keeps_each_steps_playbook_and_a_blank_one_means_none() {
-    let daemon = TestDaemon::start().await.unwrap();
-    let mut client = daemon.client().await.unwrap();
-    let steps = vec![step("Draft", Some(" Writer ")), step("Check", Some(" "))];
-    let saved = client.save_workflow(&workflow(steps)).await.unwrap();
-    let playbooks: Vec<Option<&str>> =
-        saved.steps.iter().map(|step| step.playbook.as_deref()).collect();
-    assert_eq!(playbooks, [Some("Writer"), None]);
 }

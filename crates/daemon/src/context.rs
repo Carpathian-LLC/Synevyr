@@ -15,6 +15,8 @@ use tokio_util::task::TaskTracker;
 
 use crate::account::Account;
 use crate::catalog;
+use crate::connect::Connect;
+use crate::content::Downloads;
 use crate::engine::Engine;
 use crate::model_log::ModelLog;
 use crate::providers::Endpoint;
@@ -35,7 +37,7 @@ pub struct Shared {
     pub model_log: ModelLog,
     /// When the daemon started.
     pub started: Instant,
-    /// The workflow runs in progress.
+    /// The runs in progress.
     pub engine: Engine,
     /// The tools models call.
     pub tools: Registry,
@@ -45,6 +47,10 @@ pub struct Shared {
     pub chats: Chats,
     /// The person's Carpathian account, and the access levels that gate playbooks.
     pub account: Account,
+    /// Where the download of the playbooks and skills Carpathian sends stands.
+    pub downloads: Downloads,
+    /// Carpathian remote connect, off until the person turns it on.
+    pub connect: Connect,
     /// Fires when the daemon starts stopping.
     pub stopping: CancellationToken,
     /// Work that outlives the request that started it, such as a run. The daemon waits for it

@@ -6,20 +6,23 @@ mod tests;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, RemoveSkillParams, SaveSkillParams, SkillSpec, SkillsResult,
+    self, RemoveSkillParams, SaveSkillParams, SkillInfo, SkillSpec, SkillsResult,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
-use crate::context::{Call, result};
+use crate::account_admin;
+use crate::context::{Call, Shared, result};
 use crate::state::Removal;
 
-/// Every skill, by name.
+/// Every skill the person may use, by name, judged as `playbook.list` judges playbooks.
 ///
 /// # Errors
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call) -> Result<Value, RpcError> {
-    let skills = call.shared.store.skills().await?;
+    let mut skills = call.shared.store.skills().await?;
+    let account = &call.shared.account;
+    skills.retain(|info| account.admitted(&info.skill.category, info.carpathian_level.as_deref()));
     result(methods::SKILL_LIST, &SkillsResult { skills })
 }
 
@@ -29,12 +32,17 @@ pub async fn list(call: &Call) -> Result<Value, RpcError> {
 ///
 /// # Errors
 ///
-/// Fails with `INVALID_PARAMS` naming the first thing wrong with the skill, or with
-/// `SKILL_EXISTS` when another skill holds its name, pointing at that param in the error's
-/// data. A refused save changes nothing.
+/// Fails with `INVALID_PARAMS` naming the first thing wrong with the skill, with
+/// `SKILL_NOT_FOUND` when `replaces` names no skill the person may see, with `READ_ONLY` when
+/// it names one Carpathian sent, or with `SKILL_EXISTS` when another skill holds its name,
+/// pointing at that param in the error's data. A refused save changes nothing.
 pub async fn save(call: &Call, params: SaveSkillParams) -> Result<Value, RpcError> {
     let skill = checked(&params.skill)?;
-    let replaces = crate::workflows::replaced(params.replaces, "The skill being edited")?;
+    let replaces = crate::names::replaced(params.replaces, "The skill being edited")?;
+    if let Some(old) = &replaces {
+        editable(&call.shared, "/replaces", old).await?;
+    }
+    account_admin::require_category(&call.shared.account, &skill.category).await?;
     let name = skill.name.clone();
     let Some(saved) = call.shared.store.save_skill_over(skill, replaces).await? else {
         let why = format!("A skill called {name} is already saved. Choose another name.");
@@ -47,10 +55,12 @@ pub async fn save(call: &Call, params: SaveSkillParams) -> Result<Value, RpcErro
 ///
 /// # Errors
 ///
-/// Fails with `SKILL_NOT_FOUND` when there's no skill by that name, or with `SKILL_IN_USE`,
-/// naming the playbooks, when a playbook includes it. Both point at `/name`.
+/// Fails with `SKILL_NOT_FOUND` when there's no skill by that name the person may see,
+/// `READ_ONLY` when Carpathian sent it, or `SKILL_IN_USE`, naming the playbooks, when a
+/// playbook includes it. Each points at `/name`.
 pub async fn remove(call: &Call, params: RemoveSkillParams) -> Result<Value, RpcError> {
     let name = params.name;
+    editable(&call.shared, "/name", &name).await?;
     match call.shared.store.remove_skill(&name).await? {
         Removal::Removed => result(methods::SKILL_REMOVE, &Value::Null),
         Removal::NotFound => Err(not_found("/name", &name)),
@@ -74,7 +84,7 @@ pub async fn remove(call: &Call, params: RemoveSkillParams) -> Result<Value, Rpc
 pub fn included(names: &[String]) -> Result<Vec<String>, RpcError> {
     let mut included: Vec<String> = Vec::new();
     for (at, called) in names.iter().enumerate() {
-        let name = crate::workflows::named(called, "Every skill the playbook includes")
+        let name = crate::names::named(called, "Every skill the playbook includes")
             .map_err(|why| RpcError::invalid_field(&format!("/skills/{at}"), why))?;
         if !included.contains(&name) {
             included.push(name);
@@ -90,6 +100,50 @@ pub fn not_included(names: &[String], skill: &str) -> RpcError {
     not_found(&format!("/skills/{at}"), skill)
 }
 
+/// Refuses a playbook's save when one of `names`, the skills it includes, is saved but hidden
+/// from the person, as though it weren't saved. `listed` is what the save listed.
+///
+/// # Errors
+///
+/// Fails with `SKILL_NOT_FOUND` at the hidden skill's place in `/skills`, and with
+/// `CARPATHIAN_UNREACHABLE` when Carpathian can't confirm a level.
+pub(crate) async fn all_shown(
+    shared: &Shared,
+    names: &[String],
+    listed: &[String],
+) -> Result<(), RpcError> {
+    let saved = shared.store.skills().await?;
+    for info in saved.iter().filter(|info| names.contains(&info.skill.name)) {
+        if !shown(shared, info).await? {
+            return Err(not_included(listed, &info.skill.name));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses changing the skill `name` unless the person may see it and Carpathian didn't send
+/// it.
+async fn editable(shared: &Shared, field: &str, name: &str) -> Result<(), RpcError> {
+    let saved = shared.store.skills().await?;
+    let Some(info) = saved.iter().find(|info| info.skill.name == name) else {
+        return Err(not_found(field, name));
+    };
+    if !shown(shared, info).await? {
+        return Err(not_found(field, name));
+    }
+    if info.carpathian_level.is_some() {
+        return Err(crate::playbooks::read_only(field, name));
+    }
+    Ok(())
+}
+
+/// Whether the person may see `info`, asking Carpathian first when what the daemon knows is
+/// too old.
+async fn shown(shared: &Shared, info: &SkillInfo) -> Result<bool, RpcError> {
+    let level = info.carpathian_level.as_deref();
+    account_admin::admit(&shared.account, &info.skill.category, level).await
+}
+
 /// `SKILL_NOT_FOUND` for `name`, which the param at `field` holds.
 fn not_found(field: &str, name: &str) -> RpcError {
     let why = format!("No skill is called {name}. Pick one from the skill list.");
@@ -99,7 +153,7 @@ fn not_found(field: &str, name: &str) -> RpcError {
 /// `skill` as it's saved, or an error pointing at what's wrong with it. `skill.create` checks a
 /// skill a model makes the same way.
 pub(crate) fn checked(skill: &SkillSpec) -> Result<SkillSpec, RpcError> {
-    let name = crate::workflows::named(&skill.name, "The skill")
+    let name = crate::names::named(&skill.name, "The skill")
         .map_err(|why| RpcError::invalid_field("/name", why))?;
     let description = crate::playbooks::described(&skill.description)?;
     let category = crate::playbooks::categorized(&skill.category)?;

@@ -77,8 +77,9 @@ fn given(text: &str) -> &str {
 }
 
 /// The verdict in `reply`: the JSON object asked for, alone or in one fenced block, with a
-/// reason. Anything else leaves the report unchecked.
-pub(super) fn verdict(reply: &str) -> GoalCheck {
+/// reason. Anything else leaves the report unchecked. A workflow's arrow that a model decides
+/// on asks for the same JSON.
+pub(crate) fn verdict(reply: &str) -> GoalCheck {
     let trimmed = reply.trim();
     let unfenced = trimmed
         .strip_prefix("```json")

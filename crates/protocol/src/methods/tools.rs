@@ -166,13 +166,16 @@ pub struct ToolCallInfo {
     pub grant: Option<CallGrant>,
 }
 
-/// What let a call at G2 or G3 run without asking a person (protocol 1.6). Only `Auto` lets a
-/// G3 call run.
+/// What let a call at G2 or G3 run without asking a person (protocol 1.6). Only `Auto` and
+/// `Automatic` let a G3 call run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CallGrant {
     /// A person set the tool to Auto.
     Auto,
+    /// A person set the run's Play to run automatically, saved on the Play or chosen for the
+    /// run (protocol 2.5).
+    Automatic,
     /// The playbook the chat or step takes on pre-authorizes the tool.
     Playbook {
         /// The playbook's name when the call ran.

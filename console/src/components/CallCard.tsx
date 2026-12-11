@@ -130,7 +130,7 @@ export function CallCard(props: CallCardProps) {
         </Match>
         <Match when={props.call.status === "done"}>
           <Show when={suggests()}>
-            <div class="step-meta">Suggested a memory. Keep or discard it in Memories.</div>
+            <div class="step-meta">Suggested a memory. Keep or discard it in Project Memories.</div>
           </Show>
           <div class="row">
             <Button kind="quiet" onClick={() => setOpen(!open())}>
@@ -138,7 +138,7 @@ export function CallCard(props: CallCardProps) {
             </Button>
             <Show when={suggests()}>
               <Button kind="quiet" onClick={() => go({ to: "memories" })}>
-                Open Memories
+                Open Project Memories
               </Button>
             </Show>
           </div>
@@ -190,12 +190,17 @@ export function GoalReport(props: { call: api.ToolCall }) {
   );
 }
 
+const WITHOUT_ASKING: Partial<Record<api.CallGrant["kind"], string>> = {
+  auto: "Ran without asking (Auto).",
+  automatic: "Ran without asking, since this Play runs automatically.",
+};
+
 function GrantLine(props: { grant: api.CallGrant }) {
   const playbook = () => (props.grant.kind === "playbook" ? props.grant.playbook : undefined);
   return (
     <Show
-      when={props.grant.kind !== "auto"}
-      fallback={<div class="step-meta">Ran without asking (Auto).</div>}
+      when={WITHOUT_ASKING[props.grant.kind] === undefined}
+      fallback={<div class="step-meta">{WITHOUT_ASKING[props.grant.kind]}</div>}
     >
       <div class="step-meta">
         Ran without asking,{" "}

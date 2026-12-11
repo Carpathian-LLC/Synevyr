@@ -25,12 +25,12 @@ const PLAIN = "Plain language";
 const SOURCES = "Source checking";
 const CATEGORY = "Category (optional)";
 const IN_USE = "Categories in use";
+const MANY = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
 
 beforeEach(() => {
   vi.useFakeTimers();
   resetDaemon();
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("memories", () => []);
   answer("models", () => ({ models: [], unreachable: [] }));
@@ -58,7 +58,7 @@ const openEditor = async (saved: api.Playbook | null, others: api.Playbook[] = [
   answer("playbooks", () => (saved ? [saved, ...others] : others));
   render(() => <App />);
   await settle();
-  await press("Playbooks");
+  await press("Playbook Library");
   const opener = saved
     ? cardOf(saved.name).getByRole("button", { name: "Edit" })
     : screen.getAllByRole("button", { name: "New Playbook" })[0];
@@ -122,6 +122,30 @@ describe("PlaybookEditor skills", () => {
     await openEditor(playbook({ skills: [SOURCES] }));
     expect(groupOf(PLAIN).queryByRole("button", { name: "Move up" })).toBeNull();
     expect(groupOf(PLAIN).queryByRole("button", { name: "Move down" })).toBeNull();
+  });
+
+  it("playbook_editor_many_skills_folds_the_ones_not_chosen", async () => {
+    answer("skills", () => MANY.map((name) => skill({ name })));
+    await openEditor(playbook({ skills: [MANY[0] ?? ""] }));
+    expect(screen.queryByRole("switch", { name: MANY[1] })).toBeNull();
+    expect(include(MANY[0] ?? "").checked).toBe(true);
+    await press(`Show ${MANY.length - 1} More Skills`);
+    expect(include(MANY[1] ?? "").checked).toBe(false);
+    await press("Show Fewer Skills");
+    expect(screen.queryByRole("switch", { name: MANY[1] })).toBeNull();
+  });
+
+  it("playbook_editor_skill_search_shows_only_the_matching_skills", async () => {
+    answer("skills", () => [
+      ...MANY.map((name) => skill({ name })),
+      skill({ name: "Port reading", description: "Reads which ports answer." }),
+    ]);
+    await openEditor(playbook({}));
+    await type("Search skills", "ports answer");
+    expect(include("Port reading").checked).toBe(false);
+    expect(screen.queryByRole("switch", { name: MANY[0] })).toBeNull();
+    await type("Search skills", "nothing like this");
+    expect(screen.getByText("No skills match nothing like this.")).toBeTruthy();
   });
 
   it("playbook_editor_turning_a_skill_off_drops_it", async () => {
@@ -297,5 +321,107 @@ describe("PlaybookEditor pre-authorization", () => {
     expect(noteOf(allow)).toBe(
       "While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.",
     );
+  });
+});
+
+describe("PlaybookEditor automatic", () => {
+  const readPorts: api.PlaySpec = {
+    name: "Read ports",
+    kind: "model",
+    instructions: "List the open ports.",
+  };
+  const fuzz: api.PlaySpec = { name: "Fuzz", kind: "model", instructions: "Send odd input." };
+  const portTesting = (plays = [readPorts, fuzz]) => playbook({ name: "Port Testing", plays });
+  const RUN_ALL = "Run Without Stopping";
+
+  const automaticSwitch = (card: string) =>
+    cardOf(card).getByRole<HTMLInputElement>("switch", { name: "Run Automatically" });
+  const runSwitch = (name: string) => screen.getByRole<HTMLInputElement>("switch", { name });
+  const automaticAsked = () => {
+    const asked: unknown[] = [];
+    answer("run_playbook", (args) => {
+      asked.push((args["run"] as api.RunPlaybook).automatic);
+      return new Promise<never>(() => undefined);
+    });
+    return asked;
+  };
+  const startRun = async () => {
+    type("Input", "10.0.0.5");
+    await press("Start Run");
+  };
+
+  it("plays_run_automatically_turned_on_is_saved_with_the_play", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(portTesting());
+    fireEvent.click(automaticSwitch("Play 2"));
+    await save();
+    const plays = (sent[0] as api.SavePlaybook).plays;
+    expect(plays.map((play) => play.automatic === true)).toEqual([false, true]);
+  });
+
+  it("plays_saved_to_run_automatically_shows_its_switch_on", async () => {
+    await openEditor(portTesting([readPorts, { ...fuzz, automatic: true }]));
+    expect([automaticSwitch("Play 1").checked, automaticSwitch("Play 2").checked]).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it("launcher_play_switched_on_runs_that_play_automatically", async () => {
+    const asked = automaticAsked();
+    await openEditor(portTesting());
+    await press("Run Playbook");
+    fireEvent.click(runSwitch("Run Fuzz Automatically"));
+    await startRun();
+    expect(asked).toEqual([["Fuzz"]]);
+  });
+
+  it("launcher_run_without_stopping_runs_every_play_automatically", async () => {
+    const asked = automaticAsked();
+    await openEditor(portTesting());
+    await press("Run Playbook");
+    fireEvent.click(runSwitch(RUN_ALL));
+    await startRun();
+    expect(asked).toEqual([["Read ports", "Fuzz"]]);
+  });
+
+  it("launcher_no_play_switched_on_sends_no_automatic_plays", async () => {
+    const asked = automaticAsked();
+    await openEditor(portTesting());
+    await press("Run Playbook");
+    await startRun();
+    expect(asked).toEqual([undefined]);
+  });
+
+  it("launcher_every_play_switched_on_shows_run_without_stopping_on", async () => {
+    await openEditor(portTesting());
+    await press("Run Playbook");
+    fireEvent.click(runSwitch("Run Read ports Automatically"));
+    fireEvent.click(runSwitch("Run Fuzz Automatically"));
+    expect(runSwitch(RUN_ALL).checked).toBe(true);
+  });
+
+  it("launcher_play_saved_to_run_automatically_is_on_and_stays_on", async () => {
+    const asked = automaticAsked();
+    await openEditor(portTesting([readPorts, { ...fuzz, automatic: true }]));
+    await press("Run Playbook");
+    const saved = runSwitch("Run Fuzz Automatically");
+    expect([saved.checked, saved.disabled, noteOf(saved)]).toEqual([
+      true,
+      true,
+      "Saved to run automatically.",
+    ]);
+    await startRun();
+    expect(asked).toEqual([["Fuzz"]]);
+  });
+
+  it("launcher_for_one_play_shows_only_that_plays_switch", async () => {
+    await openEditor(portTesting());
+    fireEvent.click(cardOf("Play 2").getByRole("button", { name: "Run" }));
+    expect([
+      screen.queryByRole("switch", { name: RUN_ALL }),
+      screen.queryByRole("switch", { name: "Run Read ports Automatically" }),
+      runSwitch("Run Fuzz Automatically").checked,
+    ]).toEqual([null, null, false]);
   });
 });

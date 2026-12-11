@@ -20,6 +20,10 @@ use crate::context::{Call, cancelled, internal, result, send_notification};
 pub const UNREACHABLE: &str =
     "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 
+/// What a person reads whenever Carpathian answers with a server error: the connection works,
+/// and Carpathian's servers don't.
+pub const DOWN: &str = "Carpathian isn't answering right now. Try again later.";
+
 /// Who's signed in.
 ///
 /// # Errors
@@ -38,23 +42,20 @@ pub async fn status(call: &Call) -> Result<Value, RpcError> {
 /// Fails with `SIGN_IN_FAILED` when the person declines, the time runs out or Carpathian
 /// refuses, `CARPATHIAN_UNREACHABLE` when it can't be reached, and `CANCELLED`.
 pub async fn sign_in(call: &Call) -> Result<Value, RpcError> {
-    let (out, request) = (call.out.clone(), call.id.clone());
-    let show = move |url: String| {
-        let progress = SignInProgressParams { request, url };
-        send_notification(&out, methods::ACCOUNT_PROGRESS, &progress);
-    };
-    let signed_in = call.shared.account.sign_in(show, &call.cancel).await;
+    let signed_in = call.shared.account.sign_in(sign_in_progress(call), &call.cancel).await;
     let account = signed_in.map_err(|error| failed(&error))?;
+    crate::content::refresh(&call.shared).await;
     result(methods::ACCOUNT_SIGN_IN, &account)
 }
 
-/// Signs out.
+/// Signs out, and notes that no content from Carpathian is downloaded.
 ///
 /// # Errors
 ///
 /// Fails when the keychain entry can't be deleted.
 pub async fn sign_out(call: &Call) -> Result<Value, RpcError> {
     call.shared.account.sign_out().await.map_err(|error| failed(&error))?;
+    call.shared.downloads.forget();
     result(methods::ACCOUNT_SIGN_OUT, &Value::Null)
 }
 
@@ -114,6 +115,22 @@ pub async fn require(account: &Account, category: &str) -> Result<(), RpcError> 
     Err(RpcError::new(ErrorCode::INVALID_PARAMS, format!("{category} isn't open to this person.")))
 }
 
+/// Refuses saving a playbook or skill under `category` unless the person may use it, as
+/// [`admit`] judges.
+///
+/// # Errors
+///
+/// Fails with `INVALID_PARAMS` at `/category` when the person doesn't hold the level
+/// `category` needs, and with `CARPATHIAN_UNREACHABLE` when Carpathian can't confirm it.
+pub async fn require_category(account: &Account, category: &str) -> Result<(), RpcError> {
+    if admit(account, category, None).await? {
+        return Ok(());
+    }
+    let why =
+        format!("You don't have access to {}. Apply for it on the Access page.", category.trim());
+    Err(RpcError::with_field(ErrorCode::INVALID_PARAMS, "/category", why))
+}
+
 /// `params` trimmed, when every field holds what Carpathian accepts and the level is one a
 /// person applies for.
 fn checked(account: &Account, params: &ApplyParams) -> Result<ApplyParams, RpcError> {
@@ -159,13 +176,27 @@ fn within(field: &str, text: &str, most: usize) -> Result<String, RpcError> {
     Ok(text.to_owned())
 }
 
+/// Sends `account.progress` to `call`'s client with the sign-in address the app opens.
+pub(crate) fn sign_in_progress(call: &Call) -> impl FnOnce(String) + Send + use<> {
+    let (out, request) = (call.out.clone(), call.id.clone());
+    move |url: String| {
+        let progress = SignInProgressParams { request, url };
+        send_notification(&out, methods::ACCOUNT_PROGRESS, &progress);
+    }
+}
+
 /// `error` from a sign-in, sign-out or listing, as the protocol names it. A failure to reach
-/// Carpathian or trust its answer reads the same one sentence everywhere, and its detail goes
-/// to the daemon log. No variant holds a token.
-fn failed(error: &CarpathianError) -> RpcError {
+/// Carpathian or trust its answer reads the same one sentence everywhere, a server error from
+/// Carpathian reads another, and the detail of either goes to the daemon log. No variant holds
+/// a token.
+pub(crate) fn failed(error: &CarpathianError) -> RpcError {
     let message = error.to_string();
     match error {
         CarpathianError::Cancelled => cancelled(),
+        CarpathianError::Down(_) => {
+            tracing::warn!(%error, "Carpathian answered with a server error");
+            RpcError::new(ErrorCode::CARPATHIAN_UNREACHABLE, DOWN)
+        }
         CarpathianError::Unreachable(_)
         | CarpathianError::Unexpected(_)
         | CarpathianError::Unauthorized => {
@@ -199,6 +230,7 @@ fn refused(error: CarpathianError) -> RpcError {
             RpcError::new(ErrorCode::APPLICATION_REFUSED, description)
         }
         CarpathianError::Unreachable(_)
+        | CarpathianError::Down(_)
         | CarpathianError::Unexpected(_)
         | CarpathianError::Unauthorized
         | CarpathianError::Local(_)

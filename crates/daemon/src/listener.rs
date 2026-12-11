@@ -18,6 +18,8 @@ use tokio_util::task::TaskTracker;
 
 use crate::account::Account;
 use crate::carpathian::{Carpathian, Issuer};
+use crate::connect::Connect;
+use crate::content::Downloads;
 use crate::context::Shared;
 use crate::engine::{self, Engine};
 use crate::model_log::ModelLog;
@@ -71,10 +73,14 @@ impl Daemon {
         let background = TaskTracker::new();
         let workspaces = Workspaces::new(home.workspaces(), runtime);
         let tools = Registry::new(Arc::clone(&secrets), workspaces);
-        let account = Account::new(Carpathian::new(http.clone(), issuer), Arc::clone(&secrets));
+        let carpathian = Carpathian::new(http.clone(), issuer);
+        let account = Account::new(carpathian.clone(), Arc::clone(&secrets));
+        let connect = Connect::new(carpathian, Arc::clone(&secrets));
         let shared = Shared {
             store,
             account,
+            downloads: Downloads::default(),
+            connect,
             secrets,
             http,
             model_log: ModelLog::new(home.model_log(), background.clone()),
@@ -111,6 +117,8 @@ impl Daemon {
         let stopping = self.shared.stopping.clone();
         let connections = TaskTracker::new();
         let shared = Arc::clone(&self.shared);
+        crate::content::keep_fresh(&shared);
+        crate::connect::start(&shared);
         accept_until(&mut self.listener, shutdown, |stream| {
             let serving = connection::serve(stream, Arc::clone(&shared), stopping.child_token());
             connections.spawn(serving);

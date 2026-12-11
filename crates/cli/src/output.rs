@@ -29,16 +29,20 @@ const FIELD_HINTS: [(&str, &str); 8] = [
     ),
 ];
 
+/// How to give each param only one command takes, by the JSON Pointer a daemon refusal names.
+/// These go before a code's hint, which names the flags of the commands that share the code.
+const OWN_FIELD_HINTS: [(&str, &str); 1] = [("/as", "Choose another name for the copy with --as.")];
+
 /// How to save a playbook or skill whose name another one already has.
 const NAME_TAKEN_HINT: &str =
     "Choose another name with --name, or edit the saved one with --replaces <name>.";
 
 /// What to run for each refusal of routing, of a tool's grade, of a playbook, a skill, a
-/// memory, an integration or a workspace file, by its code. A code goes before the param the
-/// refusal names, since one code points at a param that different commands give in different
-/// ways, such as a playbook's name. The daemon says what to do in words that read right in the
-/// app too, so the command that does it is added here.
-const CODE_HINTS: [(ErrorCode, &str); 17] = [
+/// memory, an integration, a workspace file or a workflow, by its code. A code goes before the
+/// param the refusal names, since one code points at a param that different commands give in
+/// different ways, such as a playbook's name. The daemon says what to do in words that read
+/// right in the app too, so the command that does it is added here.
+const CODE_HINTS: [(ErrorCode, &str); 21] = [
     (
         ErrorCode::NO_PROVIDER,
         "Run `synevyr provider catalog` to see the platforms, then \
@@ -58,7 +62,8 @@ const CODE_HINTS: [(ErrorCode, &str); 17] = [
     (ErrorCode::PLAYBOOK_EXISTS, NAME_TAKEN_HINT),
     (
         ErrorCode::PLAYBOOK_IN_USE,
-        "Change those workflows in the Synevyr app. The CLI has no workflow commands.",
+        "Take it out of each workflow with `synevyr workflow save --replaces`, or on the \
+         Workflows page.",
     ),
     (
         ErrorCode::PLAYBOOK_NEEDS_TOOLS,
@@ -83,8 +88,22 @@ const CODE_HINTS: [(ErrorCode, &str); 17] = [
          `synevyr playbook save --replaces <name>`, leaving out this integration's tools.",
     ),
     (
+        ErrorCode::WORKSPACE_NOT_FOUND,
+        "Run `synevyr workspace list` to see every workspace and its id, or make one with \
+         `synevyr workspace create <name>`.",
+    ),
+    (ErrorCode::WORKSPACE_EXISTS, "Run `synevyr workspace list` to see the names in use."),
+    (
         ErrorCode::WORKSPACE_FILE_NOT_FOUND,
-        "Run `synevyr workspace files`, with the same --playbook, to see every file in it.",
+        "Run `synevyr workspace files <workspace>` to see every file in it.",
+    ),
+    (
+        ErrorCode::WORKFLOW_NOT_FOUND,
+        "Run `synevyr workflow list -w <workspace>` to see every workflow in it.",
+    ),
+    (
+        ErrorCode::WORKFLOW_EXISTS,
+        "Change the name in what you save, or edit the saved one with --replaces <name>.",
     ),
 ];
 
@@ -211,10 +230,14 @@ fn home_hint(error: &ProtocolError) -> Option<&'static str> {
     }
 }
 
-/// For a daemon refusal: the command for its code, else the flag that gives the param it names.
+/// For a daemon refusal: the flag for a param only one command takes, else the command for its
+/// code, else the flag that gives the param it names.
 fn refusal_hint(refusal: &RpcError) -> Option<&'static str> {
-    let for_code = CODE_HINTS.iter().find(|(code, _)| *code == refusal.code).map(|(_, hint)| *hint);
-    for_code.or_else(|| field_hint(refusal.field()?))
+    let field = refusal.field();
+    let own = OWN_FIELD_HINTS.iter().find(|(param, _)| Some(*param) == field);
+    let for_code = || CODE_HINTS.iter().find(|(code, _)| *code == refusal.code);
+    let hint = own.map(|(_, hint)| *hint).or_else(|| for_code().map(|(_, hint)| *hint));
+    hint.or_else(|| field_hint(field?))
 }
 
 /// The flag that gives the param at `field`, or the param it sits inside, such as

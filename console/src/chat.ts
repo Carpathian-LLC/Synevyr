@@ -27,7 +27,7 @@ export interface ChatSession {
   setDraft: (text: string) => void;
   exchanges: Exchange[];
   busy: Accessor<boolean>;
-  send: (model: string, playbook: string) => Promise<void>;
+  send: (model: string, playbook: string, workspace: number) => Promise<void>;
   decided: (call: api.ToolCall) => void;
   stop: () => void;
   clear: () => void;
@@ -88,7 +88,7 @@ export function createChat(): ChatSession {
     if (playbook() === from) takeOn(to);
   };
 
-  const send = async (to: string, as: string) => {
+  const send = async (to: string, as: string, workspace: number) => {
     const message = draft().trim();
     if (message === "" || to === "" || request() !== undefined) return;
     const messages = [...history(exchanges), { role: "user" as const, content: message }];
@@ -118,7 +118,13 @@ export function createChat(): ChatSession {
       setExchanges(where, "calls", halted(exchange) ? stopUnfinished(calls) : calls);
     };
     try {
-      const question = { model: to, playbook: as, conversation: conversation(), messages };
+      const question = {
+        model: to,
+        playbook: as,
+        workspace,
+        conversation: conversation(),
+        messages,
+      };
       const answer = await api.ask(id, question, onPiece, onCall);
       refusal.clear();
       setExchanges(at, {

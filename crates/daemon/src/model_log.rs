@@ -44,20 +44,20 @@ pub struct ModelLog {
 /// Who asked for a model call.
 #[derive(Debug, Clone, Serialize)]
 pub struct Caller {
-    /// The client that asked, as it named itself when it connected. For a workflow step, the
+    /// The client that asked, as it named itself when it connected. For a step of a run, the
     /// client that started the run.
     pub client: String,
-    /// The workflow step the call answers, when it answers one.
+    /// The step of a run the call answers, when it answers one.
     #[serde(flatten)]
     pub step: Option<RunStep>,
 }
 
-/// One step of a workflow run.
+/// One step of a run.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunStep {
     /// The run's number.
     pub run: u64,
-    /// The step's position in the workflow, counting from 0.
+    /// The step's position in the run, counting from 0.
     pub step: usize,
     /// The step's name.
     pub step_name: String,
@@ -96,7 +96,8 @@ struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     /// The conversation as the first round sent it. Later rounds send it again with the calls
-    /// and results added, which the lines before already hold, so they leave it out.
+    /// and results added, which the lines before already hold, so they hold only the messages
+    /// added since the round before, such as the turn note.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     messages: Vec<ChatMessage>,
     text: String,

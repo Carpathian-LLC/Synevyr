@@ -1,16 +1,21 @@
 //! The role an answer is given in: a playbook, or none. A playbook's instructions go first,
-//! with its skills and kept memories, the model is offered only its tools, and the tools it
-//! pre-authorizes run without asking a person. With no playbook the model is offered every
-//! tool but the memory tools, and every G2 and G3 call asks.
+//! with its skills, the model is offered only its tools, and the tools it pre-authorizes run
+//! without asking a person. With no playbook the model is offered every tool, and every G2 and
+//! G3 call asks. Either way the memories a person kept for the answer's workspace and for every
+//! answer follow.
 
-use synevyr_protocol::methods::{ChatMessage, MemoryState, Role as Speaker};
+use serde_json::json;
+use synevyr_protocol::methods::{ChatMessage, MemoryInfo, Role as Speaker, SkillInfo, SkillSpec};
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use super::briefing::briefing;
-use super::{Halt, goal};
+use super::{Halt, blocked, goal};
 use crate::context::Shared;
 use crate::providers::ToolSpec;
 use crate::tools::{Builtin, Preauthorized, Registry, Tool};
+
+/// The loop's own reports, by the names the model calls them by: tools no playbook lists.
+const OWN: [&str; 2] = [goal::CALLED, blocked::CALLED];
 
 /// The role an answer is given in.
 pub(super) struct Role {
@@ -28,10 +33,10 @@ pub(super) struct Role {
 }
 
 impl Role {
-    /// The role of the playbook `name` names, or of none when `name` is `None` or blank,
-    /// offering the tools `recorded` names, such as `web.fetch`, when it names any. A step
-    /// picked back up after a restart passes the tools it started with, so it keeps them, and
-    /// its system message points only at tools it's offered.
+    /// The role of the playbook `name` names, or of none when `name` is `None` or blank, in
+    /// `workspace`, or in none, offering the tools `recorded` names, such as `web.fetch`, when
+    /// it names any. A step picked back up after a restart passes the tools it started with, so
+    /// it keeps them, and its system message points only at tools it's offered.
     ///
     /// # Errors
     ///
@@ -41,27 +46,29 @@ impl Role {
     pub(super) async fn of(
         shared: &Shared,
         name: Option<&str>,
+        workspace: Option<u64>,
         recorded: &[String],
     ) -> Result<Self, Halt> {
+        let kept = shared.store.memories(crate::tools::kept_for(workspace)).await?;
         let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
-            let free = |tool: &Tool| !tool.needs_playbook();
+            let tools = offering(shared, recorded, |_| true);
             return Ok(Self {
                 name: None,
-                instructions: None,
+                instructions: briefed(shared, None, "", &kept, &tools).await?,
                 model: None,
-                tools: offering(shared, recorded, free),
+                tools,
                 preauthorized: Preauthorized::default(),
             });
         };
         let playbook = crate::playbooks::usable(shared, "/playbook", name).await?.playbook;
         let listed = |tool: &Tool| playbook.tools.iter().any(|listed| listed == tool.name());
         let tools = offering(shared, recorded, listed);
-        let content = briefed(shared, &playbook.name, &playbook.instructions, &tools).await?;
-        let instructions = ChatMessage { role: Speaker::System, content, echo: None };
+        let (name, instructions) = (Some(playbook.name.as_str()), &playbook.instructions);
+        let instructions = briefed(shared, name, instructions, &kept, &tools).await?;
         Ok(Self {
             preauthorized: Preauthorized::allowing(&playbook.preauthorized),
             name: Some(playbook.name),
-            instructions: Some(instructions),
+            instructions,
             model: playbook.model,
             tools,
         })
@@ -90,10 +97,20 @@ impl Role {
         named.map(|tool| tool.name().to_owned()).collect()
     }
 
-    /// Offers the model the goal report as well, in place of any tool of the same name.
-    pub(super) fn aim(&mut self) {
-        self.tools.retain(|spec| spec.name != goal::CALLED);
-        self.tools.push(goal::spec());
+    /// Offers the model the loop's own reports as well, each in place of any tool of the same
+    /// name: the goal report when it works toward a `goal`, and the problem report in a `run`'s
+    /// step.
+    pub(super) fn offer_reports(&mut self, goal: bool, run: bool) {
+        let reports = [goal.then(goal::spec), run.then(blocked::spec)];
+        for spec in reports.into_iter().flatten() {
+            self.tools.retain(|offered| offered.name != spec.name);
+            self.tools.push(spec);
+        }
+    }
+
+    /// Whether the model is offered any tool but the loop's own reports.
+    fn lists_tools(&self) -> bool {
+        self.tools.iter().any(|spec| !OWN.contains(&spec.name.as_str()))
     }
 
     /// Why `model`, which can't call tools, can't answer in this role: `INVALID_PARAMS` at
@@ -107,12 +124,30 @@ impl Role {
             );
             return Some(RpcError::invalid_field("/max_turns", why));
         }
-        let name = self.name.as_deref().filter(|_| !self.tools.is_empty())?;
+        let name = self.name.as_deref().filter(|_| self.lists_tools())?;
         let why = format!(
             "{model} can't call tools, and the {name} playbook works with tools. Pick a model \
              that can call tools."
         );
         Some(RpcError::with_field(ErrorCode::PLAYBOOK_NEEDS_TOOLS, "/model", why))
+    }
+}
+
+/// How the model is offered `name`, one of the loop's own reports: as `description` says, with
+/// each of `fields` a required text field, named and described.
+pub(super) fn own_spec(name: &str, description: &str, fields: &[(&str, &str)]) -> ToolSpec {
+    let properties = fields.iter().map(|(field, about)| {
+        ((*field).to_owned(), json!({"type": "string", "description": about}))
+    });
+    let required: Vec<&str> = fields.iter().map(|(field, _)| *field).collect();
+    ToolSpec {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        input_schema: json!({
+            "type": "object",
+            "properties": properties.collect::<serde_json::Map<_, _>>(),
+            "required": required,
+        }),
     }
 }
 
@@ -133,19 +168,29 @@ fn offering(shared: &Shared, recorded: &[String], fits: impl Fn(&Tool) -> bool) 
     specs.filter(|spec| tools.find(&spec.name).is_some_and(|tool| offered(&tool))).collect()
 }
 
-/// The system message of the playbook `name`: its `instructions`, the skills it includes and
-/// the memories a person kept for it, pointing at `memory.search` when `tools` offers it.
+/// The system message: the `instructions` of the playbook `name`, when there's one, the skills
+/// it includes and the `kept` memories, pointing at `memory.search` when `tools` offers it.
+/// `None` when it would be empty, as for an answer with no playbook and no kept memories.
 async fn briefed(
     shared: &Shared,
-    name: &str,
+    name: Option<&str>,
     instructions: &str,
+    kept: &[MemoryInfo],
     tools: &[ToolSpec],
-) -> Result<String, Halt> {
-    let skills = shared.store.included_skills(name).await?;
-    let kept = shared.store.memories(Some(name.to_owned()), Some(MemoryState::Kept)).await?;
+) -> Result<Option<ChatMessage>, Halt> {
+    let included = match name {
+        Some(name) => shared.store.included_skills(name).await?,
+        None => Vec::new(),
+    };
+    let shown = |info: &SkillInfo| {
+        shared.account.admitted(&info.skill.category, info.carpathian_level.as_deref())
+    };
+    let skills: Vec<SkillSpec> =
+        included.into_iter().filter(shown).map(|info| info.skill).collect();
     let search = Builtin::MemorySearch.model_name();
     let search = tools.iter().any(|spec| spec.name == search).then_some(search.as_str());
-    Ok(briefing(instructions, &skills, &kept, search))
+    let content = briefing(instructions, &skills, kept, search);
+    Ok((!content.is_empty()).then_some(ChatMessage { role: Speaker::System, content, echo: None }))
 }
 
 /// What goes back to the model for a call of `called`, a tool it wasn't offered.

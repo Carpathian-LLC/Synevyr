@@ -12,8 +12,9 @@ use super::api::{bearer, unauthorized};
 use super::{Answer, CarpathianVisit, State};
 
 /// What the fake sends by default: two Defense Team skills and a playbook that includes one of
-/// them and the Basic skill Severity rating, and a Red Team skill and a playbook that includes
-/// it, the Defense Team skill Scope check, and the Basic skill Finding write-up.
+/// them and the Basic skill Severity rating, with a model Play and an approval, and a Red Team
+/// skill and a playbook with no Plays that includes it, the Defense Team skill Scope check, and
+/// the Basic skill Finding write-up.
 #[must_use]
 pub fn sample_content() -> Value {
     json!({
@@ -25,6 +26,13 @@ pub fn sample_content() -> Value {
                 "instructions": "Work the incident the person describes, one step at a time.",
                 "skills": ["Incident timeline", "Severity rating"],
                 "tools": ["time.now"], "model": null,
+                "plays": [
+                    {
+                        "name": "Gather the facts", "kind": "model",
+                        "instructions": "List what happened, when, and what it touched.",
+                    },
+                    { "name": "Wait for my OK", "kind": "approval", "instructions": "" },
+                ],
             },
             {
                 "id": "web-app-testing", "level": "red-team", "name": "Web App Testing",
@@ -78,8 +86,11 @@ pub(super) fn content(state: &State, visit: &CarpathianVisit) -> Answer {
     if matches(asked.unwrap_or_default(), &revision) {
         return Answer { status: 304, headers: vec![tag], body: String::new() };
     }
-    let mut body = payload;
-    body["revision"] = json!(revision);
+    let body = json!({
+        "playbooks": payload.get("playbooks"),
+        "skills": payload.get("skills"),
+        "revision": revision,
+    });
     let mut answer = Answer::json(200, &body);
     answer.headers.push(tag);
     answer

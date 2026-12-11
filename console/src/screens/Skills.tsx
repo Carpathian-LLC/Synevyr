@@ -6,6 +6,7 @@ import { Card } from "../components/Card";
 import { CategorySections } from "../components/Categories";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
+import { Pill } from "../components/Pill";
 import { useNav } from "../nav";
 
 export function Skills() {
@@ -18,7 +19,7 @@ export function Skills() {
     all
       .filter((playbook) => playbook.skills.includes(skill))
       .map((playbook) => playbook.name)
-      .join(", ") || "No playbook yet";
+      .join(", ") || "Not in any playbook yet";
 
   return (
     <Page
@@ -49,13 +50,15 @@ export function Skills() {
                   title={skill.name}
                   detail={skill.description}
                   actions={
-                    <Button onClick={() => go({ to: "skill", name: skill.name })}>Edit</Button>
+                    <Show when={!skill.carpathian_level} fallback={<Pill>From Carpathian</Pill>}>
+                      <Button onClick={() => go({ to: "skill", name: skill.name })}>Edit</Button>
+                    </Show>
                   }
                 >
                   <Show when={api.loaded(playbooks)}>
                     {(all) => (
                       <dl class="facts">
-                        <dt>Playbooks</dt>
+                        <dt>Used in</dt>
                         <dd>{including(all(), skill.name)}</dd>
                       </dl>
                     )}

@@ -16,6 +16,7 @@ fn playbook(tools: &[&str], preauthorized: &[&str]) -> PlaybookSpec {
         tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
         preauthorized: preauthorized.iter().map(|tool| (*tool).to_owned()).collect(),
         model: None,
+        plays: vec![],
     }
 }
 

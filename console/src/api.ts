@@ -97,7 +97,10 @@ export type CallStatus =
   "pending" | "waiting" | "running" | "done" | "failed" | "declined" | "stopped";
 
 export type CallGrant =
-  { kind: "playbook"; playbook: string } | { kind: "standing"; call: string } | { kind: "auto" };
+  | { kind: "playbook"; playbook: string }
+  | { kind: "standing"; call: string }
+  | { kind: "auto" }
+  | { kind: "automatic" };
 
 export interface ToolCall {
   id: string;
@@ -134,6 +137,15 @@ export interface StepSpec {
   playbook?: string | null;
 }
 
+export type PlayKind = "model" | "approval";
+
+export interface PlaySpec {
+  name: string;
+  kind: PlayKind;
+  instructions: string;
+  automatic?: boolean;
+}
+
 export interface PlaybookSpec {
   name: string;
   description: string;
@@ -143,10 +155,12 @@ export interface PlaybookSpec {
   tools: string[];
   preauthorized: string[];
   model: string | null;
+  plays: PlaySpec[];
 }
 
 export interface SavePlaybook extends PlaybookSpec {
   replaces?: string;
+  workspace?: number;
 }
 
 export interface PlaybookGate {
@@ -158,6 +172,10 @@ export interface PlaybookGate {
 export interface Playbook extends PlaybookSpec {
   updated_at: number;
   gate?: PlaybookGate;
+  carpathian_level?: string;
+  workspace: number | null;
+  copied_from?: string;
+  behind: boolean;
 }
 
 export interface Account {
@@ -170,7 +188,36 @@ export interface AccountStatus {
   account?: Account;
 }
 
-export type LevelStatus = "included" | "not_requested" | "pending" | "approved" | "denied";
+export type ContentStatus =
+  | { state: "not_downloaded" }
+  | { state: "downloading" }
+  | { state: "up_to_date"; playbooks: number; skills: number; checked_at: number }
+  | { state: "failed"; problem: string };
+
+export interface PairedBrowser {
+  id: string;
+  name: string;
+  paired_at: number;
+}
+
+export interface Pairing {
+  pairing_id: string;
+  name: string;
+  code?: string;
+}
+
+export interface RemoteConnect {
+  on: boolean;
+  organization?: string;
+  online: boolean;
+  removed?: boolean;
+  models: boolean;
+  peers: PairedBrowser[];
+  pairings: Pairing[];
+}
+
+export type LevelStatus =
+  "included" | "not_requested" | "pending" | "approved" | "denied" | "ended";
 
 export interface Level {
   id: string;
@@ -200,6 +247,7 @@ export interface Application {
 }
 
 export const ACCEPTABLE_USE_POLICY = "https://carpathian.ai/legal/aup";
+export const CARPATHIAN_SIGN_UP = "https://carpathian.ai/signup?service=synevyr";
 export const MAX_APPLICATION_NAME_CHARS = 200;
 export const MAX_APPLICATION_TEXT_CHARS = 4000;
 
@@ -221,6 +269,7 @@ export interface SaveSkill extends SkillSpec {
 
 export interface Skill extends SkillSpec {
   updated_at: number;
+  carpathian_level?: string;
 }
 
 export type MemoryState = "suggested" | "kept";
@@ -229,30 +278,21 @@ export const MAX_MEMORY_CHARS = 500;
 
 export interface Memory {
   id: number;
-  playbook: string;
+  workspace: number | null;
   text: string;
   state: MemoryState;
   updated_at: number;
 }
 
 export interface MemoryFilter {
-  playbook?: string;
+  workspace?: number;
+  platform?: boolean;
   state?: MemoryState;
-}
-
-export interface WorkflowSpec {
-  name: string;
-  description: string;
-  steps: StepSpec[];
-}
-
-export interface SaveWorkflow extends WorkflowSpec {
-  replaces?: string;
 }
 
 export interface RunSummary {
   id: number;
-  workflow: string;
+  playbook: string;
   controller: string;
   status: RunStatus;
   steps_done: number;
@@ -260,13 +300,11 @@ export interface RunSummary {
   error: string | null;
   started_at: number;
   finished_at: number | null;
-  started_by?: HookStart;
+  play?: string | null;
+  workflow?: string;
 }
 
-export interface Workflow extends WorkflowSpec {
-  updated_at: number;
-  last_run: RunSummary | null;
-}
+export const runName = (run: RunSummary) => run.workflow ?? run.playbook;
 
 export interface RunStep {
   name: string;
@@ -282,6 +320,8 @@ export interface RunStep {
   calls: ToolCall[];
   playbook?: string;
   goal_check?: GoalCheck;
+  automatic?: boolean;
+  run?: number;
 }
 
 export type GoalVerdict = "met" | "not_met" | "unchecked";
@@ -360,10 +400,21 @@ export const openLogsFolder = () => invoke<null>("open_logs_folder");
 export const accountStatus = () => invoke<AccountStatus>("account_status");
 export const signIn = (request: string) => invoke<Account>("sign_in", { request });
 export const signOut = () => invoke<null>("sign_out");
+export const contentStatus = () => invoke<ContentStatus>("content_status");
+export const checkContent = () => invoke<ContentStatus>("check_content");
 export const access = () => invoke<Access>("access");
 export const applyForLevel = (application: Application) =>
   invoke<Level>("apply_for_level", { application });
 export const openAcceptableUsePolicy = () => invoke<null>("open_acceptable_use_policy");
+export const openCarpathianSignUp = () => invoke<null>("open_carpathian_sign_up");
+export const remoteConnect = () => invoke<RemoteConnect>("remote_connect");
+export const turnOnRemoteConnect = (request: string) =>
+  invoke<RemoteConnect>("turn_on_remote_connect", { request });
+export const turnOffRemoteConnect = () => invoke<RemoteConnect>("turn_off_remote_connect");
+export const decidePairing = (pairing: string, accept: boolean) =>
+  invoke<RemoteConnect>("decide_pairing", { pairing, accept });
+export const unpairBrowser = (peer: string) => invoke<RemoteConnect>("unpair_browser", { peer });
+export const carpathianModels = (on: boolean) => invoke<RemoteConnect>("carpathian_models", { on });
 export const catalog = () => invoke<Platform[]>("catalog");
 export const providers = () => invoke<Provider[]>("providers");
 export const models = () => invoke<Models>("models");
@@ -381,6 +432,7 @@ export function addProvider(provider: NewProvider): Promise<Provider> {
 export interface Question {
   model: string;
   playbook: string;
+  workspace: number;
   conversation: string;
   messages: ChatMessage[];
 }
@@ -395,8 +447,14 @@ export function ask(
   onDelta.onmessage = onPiece;
   const onCall = new Channel<ToolCall>();
   onCall.onmessage = onChange;
-  const { model, playbook, conversation, messages } = asked;
-  const question = { model, ...(playbook === "" ? {} : { playbook }), conversation, messages };
+  const { model, playbook, workspace, conversation, messages } = asked;
+  const question = {
+    model,
+    ...(playbook === "" ? {} : { playbook }),
+    workspace,
+    conversation,
+    messages,
+  };
   return invoke<Answer>("ask", { request, question, onDelta, onCall });
 }
 
@@ -409,25 +467,32 @@ export const autoTool = (tool: string, auto: boolean) => invoke<Tool>("auto_tool
 export const decideCall = (call: string, approve: boolean, standing = false) =>
   invoke<ToolCall>("decide_call", { call, approve, standing });
 
-export const workflows = () => invoke<Workflow[]>("workflows");
-export const saveWorkflow = (spec: SaveWorkflow) => invoke<Workflow>("save_workflow", { spec });
-export const removeWorkflow = (name: string) => invoke<null>("remove_workflow", { name });
 export const playbooks = () => invoke<Playbook[]>("playbooks");
 export const savePlaybook = (spec: SavePlaybook) => invoke<Playbook>("save_playbook", { spec });
 export const removePlaybook = (name: string) => invoke<null>("remove_playbook", { name });
+export const copyPlaybook = (name: string, workspace: number | null, copy: string) =>
+  invoke<Playbook>("copy_playbook", { name, workspace, copy });
+export const updatePlaybook = (name: string) => invoke<Playbook>("update_playbook", { name });
 export const skills = () => invoke<Skill[]>("skills");
 export const saveSkill = (spec: SaveSkill) => invoke<Skill>("save_skill", { spec });
 export const removeSkill = (name: string) => invoke<null>("remove_skill", { name });
 export const memories = (filter: MemoryFilter = {}) =>
-  invoke<Memory[]>("memories", { playbook: filter.playbook ?? null, state: filter.state ?? null });
+  invoke<Memory[]>("memories", {
+    workspace: filter.workspace ?? null,
+    platform: filter.platform ?? null,
+    state: filter.state ?? null,
+  });
 export const keepMemory = (id: number, text?: string) =>
   invoke<Memory>("keep_memory", { id, text: text ?? null });
-export const writeMemory = (playbook: string, text: string) =>
-  invoke<Memory>("write_memory", { playbook, text });
+export const writeMemory = (workspace: number | null, text: string) =>
+  invoke<Memory>("write_memory", { workspace, text });
+export const promoteMemory = (id: number) => invoke<Memory>("promote_memory", { id });
 export const removeMemory = (id: number) => invoke<null>("remove_memory", { id });
 
 export interface Workspace {
-  playbook: string | null;
+  id: number;
+  name: string;
+  description: string;
   folder: string;
   files: number;
   bytes: number;
@@ -442,7 +507,12 @@ export interface WorkspaceFile {
 
 export interface WorkspaceFiles {
   files: WorkspaceFile[];
+  folders: string[];
   truncated: boolean;
+}
+
+export interface WorkspacePath {
+  path: string;
 }
 
 export interface WorkspaceText {
@@ -453,16 +523,27 @@ export interface WorkspaceText {
 }
 
 export const workspaces = () => invoke<Workspace[]>("workspaces");
-export const workspaceFiles = (playbook: string | null) =>
-  invoke<WorkspaceFiles>("workspace_files", { playbook });
-export const readWorkspaceFile = (playbook: string | null, path: string) =>
-  invoke<WorkspaceText>("read_workspace_file", { playbook, path });
-export const deleteWorkspaceFile = (playbook: string | null, path: string) =>
-  invoke<null>("delete_workspace_file", { playbook, path });
-export const clearWorkspace = (playbook: string | null) =>
-  invoke<null>("clear_workspace", { playbook });
-export const openWorkspaceFolder = (playbook: string | null) =>
-  invoke<null>("open_workspace_folder", { playbook });
+export const createWorkspace = (name: string, description: string) =>
+  invoke<Workspace>("create_workspace", { name, description });
+export const renameWorkspace = (workspace: number, name: string) =>
+  invoke<null>("rename_workspace", { workspace, name });
+export const removeWorkspace = (workspace: number) =>
+  invoke<null>("remove_workspace", { workspace });
+export const workspaceFiles = (workspace: number) =>
+  invoke<WorkspaceFiles>("workspace_files", { workspace });
+export const readWorkspaceFile = (workspace: number, path: string) =>
+  invoke<WorkspaceText>("read_workspace_file", { workspace, path });
+export const saveWorkspaceFile = (workspace: number, path: string, text: string) =>
+  invoke<WorkspacePath>("save_workspace_file", { workspace, path, text });
+export const makeWorkspacePath = (workspace: number, path: string, folder: boolean) =>
+  invoke<WorkspacePath>("make_workspace_path", { workspace, path, folder });
+export const moveWorkspacePath = (workspace: number, path: string, to: string) =>
+  invoke<WorkspacePath>("move_workspace_path", { workspace, path, to });
+export const deleteWorkspaceFile = (workspace: number, path: string) =>
+  invoke<null>("delete_workspace_file", { workspace, path });
+export const clearWorkspace = (workspace: number) => invoke<null>("clear_workspace", { workspace });
+export const openWorkspaceFolder = (workspace: number) =>
+  invoke<null>("open_workspace_folder", { workspace });
 export const integrations = () => invoke<Integration[]>("integrations");
 export const removeIntegration = (name: string) => invoke<null>("remove_integration", { name });
 export const pickProgram = () => invoke<string | null>("pick_program");
@@ -496,10 +577,71 @@ export function refreshIntegration(
     onStage: stagesTo(onStage),
   });
 }
-export const runWorkflow = (workflow: string, input: string, maxTurns: number | null = null) =>
-  invoke<RunSummary>("run_workflow", { workflow, input, maxTurns });
-export const runs = (workflow?: string) =>
-  invoke<RunSummary[]>("runs", { workflow: workflow ?? null });
+export interface RunPlaybook {
+  playbook: string;
+  play?: string;
+  input: string;
+  max_turns?: number | null;
+  workspace?: number | null;
+  automatic?: string[];
+}
+
+export const runPlaybook = (run: RunPlaybook) => invoke<RunSummary>("run_playbook", { run });
+
+export type BoxWork = { kind: "playbook"; playbook: string } | { kind: "wait" };
+
+export type WorkflowBox = BoxWork & { id: number; x: number; y: number };
+
+export type ArrowRule =
+  | { kind: "always" }
+  | { kind: "model_decides"; purpose: string }
+  | { kind: "you_decide" }
+  | { kind: "answer_mentions"; words: string }
+  | { kind: "file_exists"; file: string }
+  | { kind: "otherwise" };
+
+export type RuleKind = ArrowRule["kind"];
+
+export interface WorkflowArrow {
+  from: number;
+  to: number;
+  rules: ArrowRule[];
+}
+
+export interface WorkflowSpec {
+  name: string;
+  description: string;
+  boxes: WorkflowBox[];
+  arrows: WorkflowArrow[];
+}
+
+export interface SaveWorkflow extends WorkflowSpec {
+  workspace: number;
+  replaces?: string;
+}
+
+export interface Workflow extends WorkflowSpec {
+  workspace: number;
+  updated_at: number;
+}
+
+export interface RunWorkflow {
+  workspace: number;
+  workflow: string;
+  input: string;
+  automatic?: boolean;
+  max_turns?: number | null;
+}
+
+export const MAX_BOXES = 100;
+
+export const workflows = (workspace: number) => invoke<Workflow[]>("workflows", { workspace });
+export const saveWorkflow = (save: SaveWorkflow) => invoke<Workflow>("save_workflow", { save });
+export const removeWorkflow = (workspace: number, name: string) =>
+  invoke<null>("remove_workflow", { workspace, name });
+export const runWorkflow = (run: RunWorkflow) => invoke<RunSummary>("run_workflow", { run });
+export const runs = (playbook?: string) =>
+  invoke<RunSummary[]>("runs", { playbook: playbook ?? null });
 export const run = (id: number) => invoke<Run>("run", { run: id });
 export const approveRun = (id: number, approve: boolean, standing = false) =>
   invoke<RunSummary>("approve_run", { run: id, approve, standing });
@@ -540,29 +682,3 @@ export const suggestPlaybook = (request: string, playbook: string, run: number |
 export const suggestions = (playbook: string) => invoke<Suggestion[]>("suggestions", { playbook });
 export const keepSuggestion = (id: number) => invoke<Playbook>("keep_suggestion", { id });
 export const discardSuggestion = (id: number) => invoke<null>("discard_suggestion", { id });
-
-export type HookEvent = "finished" | "failed" | "waiting";
-export type HookAction = "notify" | "run";
-export const MAX_HOOK_DEPTH = 4;
-
-export interface HookSpec {
-  workflow: string;
-  event: HookEvent;
-  action: HookAction;
-  starts?: string;
-}
-
-export interface Hook extends HookSpec {
-  id: number;
-  updated_at: number;
-}
-
-export interface HookStart {
-  hook: number;
-  run: number;
-}
-
-export const hooks = (workflow: string) => invoke<Hook[]>("hooks", { workflow });
-export const saveHook = (hook: HookSpec, id: number | null = null) =>
-  invoke<Hook>("save_hook", { hook, id });
-export const removeHook = (id: number) => invoke<null>("remove_hook", { id });

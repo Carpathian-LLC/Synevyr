@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    PlaybookChange, PlaybookInfo, PlaybookSpec, RunWorkflowParams, SavePlaybookParams,
-    SaveSkillParams, SaveWorkflowParams, SkillSpec, StepKind, StepSpec, SuggestParams,
-    SuggestionInfo, WorkflowSpec,
+    PlaySpec, PlaybookChange, PlaybookInfo, PlaybookSpec, SavePlaybookParams, SaveSkillParams,
+    SkillSpec, SuggestParams, SuggestionInfo,
 };
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, at, code, connected_daemon, refusal, tools_offered, watched,
+    FakeProvider, Reply, TestDaemon, at, code, connected_daemon, model_play, playbook_of, refusal,
+    run_of, tools_offered, watched,
 };
 
 /// The playbook every test reviews.
@@ -43,6 +43,7 @@ fn analyst() -> PlaybookSpec {
         tools: vec!["math.calculate".into()],
         preauthorized: vec!["math.calculate".into()],
         model: None,
+        plays: vec![sum()],
     }
 }
 
@@ -61,7 +62,7 @@ async fn reviewing(review: &Value) -> (TestDaemon, Client, FakeProvider) {
     let draft = Reply::Text(vec![DRAFT.into()]);
     let (daemon, mut client, fake) = connected_daemon(&["m1"], draft).await;
     client
-        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None })
+        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None, workspace: None })
         .await
         .unwrap();
     fake.without_tools(written(review));
@@ -74,26 +75,26 @@ async fn saved(client: &mut Client) -> PlaybookInfo {
     playbooks.into_iter().find(|info| info.playbook.name == PLAYBOOK).unwrap()
 }
 
-/// Saves a one-step workflow whose step uses `playbook`, and starts a run of it.
-async fn started_run(client: &mut Client, playbook: Option<&str>) -> u64 {
-    let step = StepSpec {
-        name: "Sum".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Add them up.".into(),
-        playbook: playbook.map(str::to_owned),
+/// The one Play each playbook here holds.
+fn sum() -> PlaySpec {
+    model_play("Sum", "Add them up.")
+}
+
+/// Starts a run of the playbook, or of a playbook called sums that doesn't use it when
+/// `of_the_playbook` is false.
+async fn started_run(client: &mut Client, of_the_playbook: bool) -> u64 {
+    let playbook = if of_the_playbook {
+        PLAYBOOK
+    } else {
+        client.save_playbook(&playbook_of("sums", &[], vec![sum()])).await.unwrap();
+        "sums"
     };
-    let steps = vec![step];
-    let workflow = WorkflowSpec { name: "sums".into(), description: String::new(), steps };
-    client.save_workflow(&SaveWorkflowParams { workflow, replaces: None }).await.unwrap();
-    let input = "6 * 7".into();
-    let params = RunWorkflowParams { workflow: "sums".into(), input, max_turns: None };
-    client.start_run(&params).await.unwrap().id
+    client.run_playbook(&run_of(playbook, "6 * 7")).await.unwrap().id
 }
 
 /// [`started_run`], watched until it finishes.
-async fn finished_run(client: &mut Client, playbook: Option<&str>) -> u64 {
-    let run = started_run(client, playbook).await;
+async fn finished_run(client: &mut Client, of_the_playbook: bool) -> u64 {
+    let run = started_run(client, of_the_playbook).await;
     watched(client, run).await.summary.id
 }
 
@@ -128,7 +129,7 @@ async fn playbook_suggest_records_a_change_that_waits_and_keep_applies_only_that
 async fn playbook_suggest_with_a_finished_run_shows_the_model_that_runs_record() {
     let review = json!({ "reason": "The run gave no working.", "description": "Sums, checked" });
     let (_daemon, mut client, fake) = reviewing(&review).await;
-    let run = finished_run(&mut client, Some(PLAYBOOK)).await;
+    let run = finished_run(&mut client, true).await;
     let suggestion = client.suggest(&asked(Some(run)), pending()).await.unwrap();
     assert_eq!(suggestion.run, Some(run));
     assert_eq!(suggestion.change.description.as_deref(), Some("Sums, checked"));
@@ -166,7 +167,7 @@ async fn playbook_suggest_naming_a_run_no_one_started_is_refused() {
 #[tokio::test]
 async fn playbook_suggest_naming_a_run_that_didnt_use_the_playbook_is_refused() {
     let (_daemon, mut client, fake) = reviewing(&json!({ "reason": "unused" })).await;
-    let run = finished_run(&mut client, None).await;
+    let run = finished_run(&mut client, false).await;
     let refused = refusal(client.suggest(&asked(Some(run)), pending()).await);
     assert_eq!(refused, at(ErrorCode::INVALID_PARAMS, "/run"));
     assert_eq!(fake.completions().len(), 1, "only the run's step asked the model");
@@ -176,10 +177,10 @@ async fn playbook_suggest_naming_a_run_that_didnt_use_the_playbook_is_refused() 
 async fn playbook_suggest_naming_a_run_still_going_is_refused() {
     let (_daemon, mut client, fake) = connected_daemon(&["m1"], Reply::Hold(Vec::new())).await;
     client
-        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None })
+        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None, workspace: None })
         .await
         .unwrap();
-    let run = started_run(&mut client, Some(PLAYBOOK)).await;
+    let run = started_run(&mut client, true).await;
     fake.reply_held().await;
     let refused = refusal(client.suggest(&asked(Some(run)), pending()).await);
     assert_eq!(refused, at(ErrorCode::INVALID_PARAMS, "/run"));
@@ -208,7 +209,7 @@ async fn playbook_suggest_without_a_model_is_refused() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
     client
-        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None })
+        .save_playbook(&SavePlaybookParams { playbook: analyst(), replaces: None, workspace: None })
         .await
         .unwrap();
     let refused = code(client.suggest(&asked(None), pending()).await);
@@ -250,7 +251,8 @@ async fn suggestion_keep_after_the_playbook_was_saved_again_is_stale_and_changes
     let suggestion = suggested(&mut client).await;
     let mut edited = analyst();
     edited.instructions = "Work it out by hand.".into();
-    let params = SavePlaybookParams { playbook: edited.clone(), replaces: Some(PLAYBOOK.into()) };
+    let replaces = Some(PLAYBOOK.into());
+    let params = SavePlaybookParams { playbook: edited.clone(), replaces, workspace: None };
     client.save_playbook(&params).await.unwrap();
     let refused = refusal(client.keep_suggestion(suggestion.id).await);
     assert_eq!(refused, at(ErrorCode::SUGGESTION_STALE, "/id"));

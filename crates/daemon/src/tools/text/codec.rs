@@ -100,15 +100,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 /// The bytes hex `text` holds, in either case.
 fn unhex(text: &str) -> Result<Vec<u8>, String> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return Err("Hex text needs two digits for each byte, and this has an odd number.".into());
     }
     text.as_bytes()
         .chunks(2)
         .map(|pair| {
-            byte_of(pair).ok_or_else(|| {
-                format!("{} isn't a hex byte.", String::from_utf8_lossy(pair))
-            })
+            byte_of(pair)
+                .ok_or_else(|| format!("{} isn't a hex byte.", String::from_utf8_lossy(pair)))
         })
         .collect()
 }

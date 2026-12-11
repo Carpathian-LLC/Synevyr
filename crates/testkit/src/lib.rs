@@ -19,7 +19,10 @@
 //!   daemon sends as the contract says Carpathian does. [`FakeCarpathian::approve`] and
 //!   [`FakeCarpathian::decline`] play the browser, [`TestDaemon::start_with_carpathian`]
 //!   starts a daemon that signs in at it, and [`CarpathianSettings`] takes it offline or
-//!   changes its discovery document and token lifetime.
+//!   changes its discovery document and token lifetime. Its relay carries remote connect's
+//!   frames: [`FakeCarpathian::relay_send`] and [`FakeCarpathian::relay_next`].
+//! - [`FakeBrowser`]: a browser on Carpathian's site that pairs with a computer and calls it
+//!   through the relay, sealing and checking with the daemon's own crypto.
 //! - [`ScriptedPeer`] and the fake stdio server: MCP servers over stdin and stdout, scripted
 //!   message by message or run as a copy of the test binary.
 //! - [`FakeMcpHttp`]: an MCP server over HTTP, in the modern or the older era. It can hold a
@@ -34,6 +37,9 @@
 //!   offered, [`results_sent`] for the tool results it was sent, [`assert_names_no_command`]
 //!   for text the app's window shows, and [`assert_says_what_to_do_next`] for an error that
 //!   ends with the step to take.
+//! - [`playbook_of`], [`model_play`] and [`wait_play`]: a playbook made of Plays, ready to
+//!   save, [`run_of`]: a run of all its Plays, and [`workflow_of`]: a workflow of boxes that
+//!   run playbooks.
 //! - [`not_unicode`]: an argument or a variable's value no Unicode string can hold.
 //!
 //! Fixtures that start something return `Result` and leave unwrapping to the test. The
@@ -44,6 +50,7 @@
 
 mod connected;
 mod daemon;
+mod fake_browser;
 mod fake_carpathian;
 mod fake_mcp;
 mod fake_mcp_http;
@@ -52,11 +59,17 @@ mod fake_site;
 mod http;
 mod os_text;
 mod outcome;
+mod plays;
 mod wait;
 
-pub use connected::{carpathian_daemon, connected_daemon, connected_daemon_through};
+pub use connected::{
+    WORKSPACE, carpathian_daemon, connected_daemon, connected_daemon_through, make_workspace,
+};
 pub use daemon::{TestDaemon, fetched_python};
-pub use fake_carpathian::{CarpathianSettings, CarpathianVisit, FakeCarpathian, sample_content};
+pub use fake_browser::FakeBrowser;
+pub use fake_carpathian::{
+    APP_ID, CarpathianSettings, CarpathianVisit, FakeCarpathian, sample_content,
+};
 pub use fake_mcp::{
     CRASH_CODE, CRASH_LINE, EXTRA_TOOLS, FakeServerCommand, LISTING_FAILS, ScriptedPeer,
     fake_server_command, serve_fake_mcp_if_asked,
@@ -69,3 +82,4 @@ pub use outcome::{
     assert_names_no_command, assert_says_what_to_do_next, at, code, conversed, instructions_of,
     refusal, refusal_with_message, results_sent, tools_offered, watched,
 };
+pub use plays::{model_play, playbook_of, run_of, wait_play, workflow_of};

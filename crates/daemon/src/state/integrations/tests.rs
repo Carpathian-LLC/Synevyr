@@ -2,8 +2,8 @@ use serde_json::json;
 use synevyr_protocol::methods::Grade;
 
 use super::{IntegrationRow, ServerRow, ToolRow};
-use crate::state::playbooks::tests::playbook;
-use crate::state::{PlaybookSave, Removal, Store};
+use crate::fixtures::playbook;
+use crate::state::{Placement, PlaybookSave, Removal, Store};
 
 fn tool(name: &str) -> ToolRow {
     ToolRow {
@@ -220,8 +220,9 @@ async fn save_playbook_over_offering_a_tool_of_an_integration_removed_meanwhile_
     store.insert_integration(files(&["read"])).await.unwrap();
     assert_eq!(store.remove_integration("files").await.unwrap(), Removal::Removed);
     let spec = playbook("Reader", &["time.now", "files.read"], &[]);
-    let saved = store.save_playbook_over(spec, None, vec!["files.read".into()]).await.unwrap();
-    assert_eq!(saved, PlaybookSave::NoTool("files.read".into()));
+    let integrated = vec!["files.read".into()];
+    let saved = store.save_playbook_over(spec, None, integrated, Placement::default()).await;
+    assert_eq!(saved.unwrap(), PlaybookSave::NoTool("files.read".into()));
     assert_eq!(store.playbook("Reader").await.unwrap(), None);
 }
 
@@ -230,6 +231,8 @@ async fn save_playbook_over_offering_a_tool_its_integration_still_offers_saves()
     let store = Store::in_memory().unwrap();
     store.insert_integration(files(&["read"])).await.unwrap();
     let spec = playbook("Reader", &["files.read"], &[]);
-    let saved = store.save_playbook_over(spec, None, vec!["files.read".into()]).await.unwrap();
+    let integrated = vec!["files.read".into()];
+    let saved = store.save_playbook_over(spec, None, integrated, Placement::default()).await;
+    let saved = saved.unwrap();
     assert!(matches!(saved, PlaybookSave::Saved(_)), "{saved:?}");
 }

@@ -1,8 +1,9 @@
-//! A folder a model works in and a person looks after: its files listed, read, written and
-//! deleted by path, never outside it. Every path goes through [`split_path`], each name in it
-//! matches an existing one whatever its case, as macOS and Windows match names, and a link is
-//! never followed, so nothing named here reaches a file outside the folder.
+//! A folder a model works in and a person looks after: its files listed, read, written, made,
+//! moved and deleted by path, never outside it. Every path goes through [`split_path`], each
+//! name in it matches an existing one whatever its case, as macOS and Windows match names, and
+//! a link is never followed, so nothing named here reaches a file outside the folder.
 
+mod edit;
 mod lookup;
 #[cfg(test)]
 mod tests;
@@ -49,12 +50,15 @@ pub struct FileEntry {
     pub modified_at: u64,
 }
 
-/// A folder's files, by path.
+/// A folder's files and the folders inside it, by path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
     /// The files, sorted by path, at most [`MAX_LISTED`].
     pub files: Vec<FileEntry>,
-    /// Whether files were left out, past [`MAX_LISTED`] or past the most entries a walk reads.
+    /// The folders inside it, empty ones too, sorted by path, at most [`MAX_LISTED`].
+    pub folders: Vec<String>,
+    /// Whether files or folders were left out, past [`MAX_LISTED`] or past the most entries a
+    /// walk reads.
     pub truncated: bool,
 }
 
@@ -132,7 +136,7 @@ impl Folder {
         std::fs::create_dir_all(&self.root).map_err(SandboxError::io("make", &self.root))
     }
 
-    /// Its files, sorted by path. A link and an empty folder aren't listed.
+    /// Its files and the folders inside it, each sorted by path. A link isn't listed.
     ///
     /// # Errors
     ///
@@ -141,18 +145,25 @@ impl Folder {
         let Some(dir) = self.opened()? else {
             return Ok(Listing::default());
         };
-        let mut files = Vec::new();
-        // The walk stops early past `MAX_LISTED` files or past its own limit on entries, and
-        // either way some files went unlisted.
+        let mut listing = Listing::default();
+        // The walk stops early past `MAX_LISTED` files or folders or past its own limit on
+        // entries, and either way some went unlisted.
         let finished = walk(&dir, &self.root, |path, metadata| {
-            if files.len() == MAX_LISTED {
+            if metadata.is_dir() {
+                listing.folders.push(path);
+                return listing.folders.len() <= MAX_LISTED;
+            }
+            if listing.files.len() == MAX_LISTED {
                 return false;
             }
-            files.push(FileEntry { path, bytes: metadata.len(), modified_at: seconds(metadata) });
+            let modified_at = seconds(metadata);
+            listing.files.push(FileEntry { path, bytes: metadata.len(), modified_at });
             true
         })?;
-        files.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(Listing { files, truncated: !finished })
+        listing.folders.truncate(MAX_LISTED);
+        listing.files.sort_by(|left, right| left.path.cmp(&right.path));
+        listing.folders.sort();
+        Ok(Listing { truncated: !finished, ..listing })
     }
 
     /// How much it holds.
@@ -234,30 +245,9 @@ impl Folder {
         self.room_for(&dir, size, replaced)?;
         let names: Vec<String> = located.found.into_iter().chain(located.missing).collect();
         let at = PathBuf::from_iter(&names);
-        if let Some(parent) = at.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            dir.create_dir_all(parent).map_err(SandboxError::io("make", self.root.join(parent)))?;
-        }
+        self.make_parents(&dir, &at)?;
         dir.write(&at, contents).map_err(SandboxError::io("write", self.root.join(&at)))?;
         Ok(Written { path: joined(&names), bytes: size })
-    }
-
-    /// Deletes the file at `path`, then each folder above it that it left empty.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a path the rules refuse, one through a link and a folder, and fails with
-    /// [`SandboxError::NotFound`] when nothing is there.
-    pub fn delete(&self, path: &str) -> Result<(), SandboxError> {
-        let (dir, found) = self.existing(path)?;
-        let at = PathBuf::from_iter(&found);
-        dir.remove_file(&at).map_err(SandboxError::io("delete", self.root.join(&at)))?;
-        for parent in at.ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()) {
-            // A folder that still holds something stays, and so does every one above it.
-            if dir.remove_dir(parent).is_err() {
-                break;
-            }
-        }
-        Ok(())
     }
 
     /// Deletes every file and folder inside it, keeping the folder itself.
@@ -337,8 +327,10 @@ impl Folder {
     fn usage_in(&self, dir: &Dir) -> Result<Usage, SandboxError> {
         let mut usage = Usage::default();
         let more = !walk(dir, &self.root, |_, metadata| {
-            usage.files = usage.files.saturating_add(1);
-            usage.bytes = usage.bytes.saturating_add(metadata.len());
+            if metadata.is_file() {
+                usage.files = usage.files.saturating_add(1);
+                usage.bytes = usage.bytes.saturating_add(metadata.len());
+            }
             true
         })?;
         Ok(Usage { more, ..usage })

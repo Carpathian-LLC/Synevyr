@@ -20,9 +20,9 @@ use synevyr_protocol::methods::{
     ServerSpec, ToolCallInfo,
 };
 use synevyr_testkit::{
-    CRASH_LINE, EXTRA_TOOLS, FakeMcpHttp, HttpEra, LISTING_FAILS, Reply, TestDaemon, call,
-    connected_daemon, conversed, fake_server_command, refusal, refusal_with_message, results_sent,
-    serve_fake_mcp_if_asked,
+    CRASH_LINE, EXTRA_TOOLS, FakeMcpHttp, HttpEra, LISTING_FAILS, Reply, TestDaemon, WORKSPACE,
+    call, connected_daemon, conversed, fake_server_command, refusal, refusal_with_message,
+    results_sent, serve_fake_mcp_if_asked,
 };
 
 /// The test a copy of this binary runs to become the fake server.
@@ -117,6 +117,7 @@ async fn approved_until(
         }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     };
     conversed(client, &ask, true, cancel).await
 }
@@ -507,8 +508,9 @@ async fn integration_remove_while_a_playbook_offers_its_tool_is_refused_naming_t
         tools: vec!["time.now".into(), "docs.echo".into()],
         preauthorized: vec![],
         model: None,
+        plays: vec![],
     };
-    let mut save = SavePlaybookParams { playbook, replaces: None };
+    let mut save = SavePlaybookParams { playbook, replaces: None, workspace: None };
     client.save_playbook(&save).await.unwrap();
     let (code, field, message) = refusal_with_message(client.remove_integration("docs").await);
     assert_eq!((code, field.as_deref()), (ErrorCode::INTEGRATION_IN_USE, Some("/name")));

@@ -4,15 +4,16 @@ use synevyr_protocol::methods::{
 };
 
 use super::{CallAt, StoredCall, StoredRound};
+use crate::fixtures::spec;
 use crate::providers::Echo;
-use crate::state::workflows::tests::spec;
 use crate::state::{ProviderRow, Store};
 
 /// A store with a run of one model step, started, and its number.
 async fn running() -> (Store, u64) {
     let store = Store::in_memory().unwrap();
-    let workflow = store.save_workflow(spec("w", &[("Count", StepKind::Model)])).await.unwrap();
-    let run = store.start_run(&workflow, "app", "six sevens").await.unwrap();
+    let playbook = spec("w", &[("Count", StepKind::Model)]);
+    let playbook = store.save_playbook(playbook, None).await.unwrap();
+    let run = store.start_run(&playbook, "app", "six sevens").await.unwrap();
     store.begin_step(run.id, 0, StepStatus::Running).await.unwrap();
     (store, run.id)
 }
@@ -43,6 +44,7 @@ async fn recorded(store: &Store, run: u64) -> StoredRound {
         text: "Let me look.".into(),
         calls,
         echo: None,
+        note: String::new(),
     };
     store.record_round(run, 0, 0, round.clone()).await.unwrap();
     round
@@ -64,9 +66,28 @@ async fn record_round_echo_reads_back_whole_on_its_own_round() {
         text: String::new(),
         calls,
         echo: Some(echo),
+        note: String::new(),
     };
     store.record_round(run, 0, 1, echoed.clone()).await.unwrap();
     assert_eq!(store.step_rounds(run, 0).await.unwrap(), [plain, echoed]);
+}
+
+#[tokio::test]
+async fn record_round_note_reads_back_as_recorded_on_its_own_round() {
+    let (store, run) = running().await;
+    let first = recorded(&store, run).await;
+    let at = CallAt { run, position: 0, round: 1, seq: 0 };
+    let note = "You've used 1 of your 16 turns, so 15 are left. You've worked for 3 seconds.";
+    let noted = StoredRound {
+        provider: "p".into(),
+        model: "m1".into(),
+        text: String::new(),
+        calls: vec![call(at, "web.fetch", json!({}))],
+        echo: None,
+        note: note.into(),
+    };
+    store.record_round(run, 0, 1, noted.clone()).await.unwrap();
+    assert_eq!(store.step_rounds(run, 0).await.unwrap(), [first, noted]);
 }
 
 #[tokio::test]
@@ -185,4 +206,18 @@ async fn update_call_grant_auto_reads_back_and_a_later_update_without_one_clears
     assert_eq!(grants, [Some(CallGrant::Auto), None]);
     let rounds = store.step_rounds(run, 0).await.unwrap();
     assert_eq!(rounds[0].calls[0].info.grant, Some(CallGrant::Auto));
+}
+
+/// A call its automatic Play let run says so, on the run and after a restart.
+#[tokio::test]
+async fn update_call_grant_automatic_reads_back_on_the_run_and_in_the_steps_rounds() {
+    let (store, run) = running().await;
+    recorded(&store, run).await;
+    let at = CallAt { run, position: 0, round: 0, seq: 0 };
+    let automatic = Some(CallGrant::Automatic);
+    store.update_call(at, CallStatus::Running, None, automatic.clone()).await.unwrap();
+    let calls = store.run_info(run).await.unwrap().unwrap().steps[0].calls.clone();
+    assert_eq!(calls[0].grant, automatic);
+    let rounds = store.step_rounds(run, 0).await.unwrap();
+    assert_eq!(rounds[0].calls[0].info.grant, automatic);
 }

@@ -18,7 +18,8 @@ use synevyr_protocol::methods::{
     Role, ToolCallInfo,
 };
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, at, call, connected_daemon, conversed, refusal, results_sent,
+    FakeProvider, Reply, TestDaemon, WORKSPACE, at, call, connected_daemon, conversed, refusal,
+    results_sent,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -36,6 +37,7 @@ fn ask() -> CompleteParams {
         }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createResource, createSignal, untrack } from "solid-js";
+import { For, Show, createResource, createSignal, untrack } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
@@ -6,23 +6,49 @@ import { Card, Row, RowList } from "../components/Card";
 import { TextField } from "../components/Field";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
-import { PlaybookField } from "../components/PlaybookField";
 import { Revealed } from "../components/Revealed";
 import { createFormFailure } from "../failure";
 import { passFocus } from "../focus";
-import { LIVE_MS, every, useNav, useRecount } from "../nav";
+import { LIVE_MS, every, useRecount } from "../nav";
+import { useWorkspaces } from "../workspace";
+
+export type MemoryScope = "project" | "platform";
 
 type Draft = "write" | number;
 
 const EDGE_SPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
-export function Memories() {
-  const go = useNav();
+const PAGES = {
+  project: {
+    title: "Project Memories",
+    lead: "Facts this workspace's chats and runs remember.",
+    empty: "Write one, or keep one a model suggests in Chat or a run.",
+  },
+  platform: {
+    title: "Platform Memories",
+    lead: "Facts every chat and run remembers, in every workspace.",
+    empty: "Write one, or make a project memory a platform memory.",
+  },
+};
+
+export interface MemoriesProps {
+  scope: MemoryScope;
+}
+
+export function Memories(props: MemoriesProps) {
+  const scope = untrack(() => props.scope);
+  const page = PAGES[scope];
   const recount = useRecount();
-  const [memories, { refetch }] = createResource(() => api.memories(), {
+  const choice = useWorkspaces();
+  const owner = () => (scope === "platform" ? null : choice?.current()?.id);
+  const filter = (): api.MemoryFilter | false => {
+    const id = owner();
+    if (id === undefined) return false;
+    return id === null ? { platform: true } : { workspace: id };
+  };
+  const [memories, { refetch }] = createResource(filter, api.memories, {
     storage: api.reconcileBy<api.Memory[]>("id"),
   });
-  const [playbooks] = createResource(api.playbooks);
   every(LIVE_MS, () => void refetch());
   const [draft, setDraft] = createSignal<Draft>();
   const [problem, setProblem] = createSignal<string>();
@@ -30,8 +56,9 @@ export function Memories() {
   const all = () => api.loaded(memories);
   const suggested = () => (all() ?? []).filter((memory) => memory.state === "suggested");
   const kept = () => (all() ?? []).filter((memory) => memory.state === "kept");
-  const names = createMemo(() => [...new Set(kept().map((memory) => memory.playbook))].sort());
   const empty = () => all()?.length === 0 && draft() !== "write";
+  const homeless = () =>
+    scope === "project" && choice !== undefined && api.loaded(choice.listed)?.length === 0;
 
   const open = (next: Draft) => {
     setProblem();
@@ -43,7 +70,7 @@ export function Memories() {
     void refetch();
   };
   const acting = new Set<number>();
-  const act = async (id: number, what: string, change: () => Promise<unknown>) => {
+  const act = async (id: number, failed: string, change: () => Promise<unknown>) => {
     if (acting.has(id)) return;
     acting.add(id);
     const pass = passFocus();
@@ -51,64 +78,46 @@ export function Memories() {
     try {
       await change();
     } catch (error) {
-      setProblem(`Couldn't ${what} the memory. ${api.failureOf(error).message}`);
+      setProblem(`${failed} ${api.failureOf(error).message}`);
     }
     recount();
     await api.refreshed(refetch);
     acting.delete(id);
     pass();
   };
-  const write = () => open("write");
 
   return (
     <Page
-      title="Memories"
-      lead="Things a playbook remembers. A model's suggestions wait here for your OK."
+      title={page.title}
+      lead={page.lead}
       actions={
-        <Button kind="primary" icon="plus" onClick={write}>
-          Write a Memory
-        </Button>
+        <Show when={owner() !== undefined}>
+          <Button kind="primary" icon="plus" onClick={() => open("write")}>
+            Write a Memory
+          </Button>
+        </Show>
       }
     >
       <Show when={problem()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      <Show when={draft() === "write" ? api.loaded(playbooks) : undefined}>
-        {(listed) => (
-          <Show
-            when={listed().length > 0}
-            fallback={
-              <Card
-                icon="playbooks"
-                title="No playbooks yet"
-                detail="Memories belong to a playbook. Create a playbook first."
-                actions={
-                  <Button kind="primary" onClick={() => go({ to: "playbooks" })}>
-                    Open Playbooks
-                  </Button>
-                }
-              />
-            }
-          >
-            <Card
-              title="Write a Memory"
-              detail="One short fact, like who reads the answers or which tools your team uses."
-            >
-              <MemoryForm
-                text=""
-                playbooks={listed()}
-                submit="Save Memory"
-                onSave={(playbook, text) => api.writeMemory(playbook, text)}
-                onClose={closed}
-              />
-            </Card>
-          </Show>
-        )}
+      <Show when={homeless()}>
+        <Card
+          icon="workspaces"
+          title="No workspaces yet"
+          detail="Make one with the switcher at the top of the sidebar."
+        />
       </Show>
-      <Show when={draft() === "write" && playbooks.error}>
-        {(error) => (
-          <Notice kind="error">
-            Couldn't load the playbooks. {api.failureOf(error()).message}
-          </Notice>
-        )}
+      <Show when={draft() === "write" && owner() !== undefined}>
+        <Card
+          title="Write a Memory"
+          detail="One short fact, like who reads the answers or which tools your team uses."
+        >
+          <MemoryForm
+            text=""
+            submit="Save Memory"
+            onSave={(text) => api.writeMemory(owner() ?? null, text)}
+            onClose={closed}
+          />
+        </Card>
       </Show>
       <Show when={suggested().length > 0}>
         <Card
@@ -124,13 +133,14 @@ export function Memories() {
                     <Row
                       wrap
                       title={<Revealed text={memory.text} />}
-                      detail={`For ${memory.playbook}`}
                       trail={
                         <>
                           <Button
                             kind="primary"
                             onClick={() =>
-                              void act(memory.id, "keep", () => api.keepMemory(memory.id))
+                              void act(memory.id, "Couldn't keep the memory.", () =>
+                                api.keepMemory(memory.id),
+                              )
                             }
                           >
                             Keep
@@ -138,7 +148,9 @@ export function Memories() {
                           <Button onClick={() => open(memory.id)}>Edit</Button>
                           <Button
                             onClick={() =>
-                              void act(memory.id, "discard", () => api.removeMemory(memory.id))
+                              void act(memory.id, "Couldn't discard the memory.", () =>
+                                api.removeMemory(memory.id),
+                              )
                             }
                           >
                             Discard
@@ -148,11 +160,11 @@ export function Memories() {
                     />
                   }
                 >
-                  <Row detail={`For ${memory.playbook}`}>
+                  <Row>
                     <MemoryForm
                       text={memory.text}
                       submit="Keep"
-                      onSave={(_, text) => api.keepMemory(memory.id, text)}
+                      onSave={(text) => api.keepMemory(memory.id, text)}
                       onClose={closed}
                     />
                   </Row>
@@ -162,54 +174,61 @@ export function Memories() {
           </RowList>
         </Card>
       </Show>
-      <For each={names()}>
-        {(name) => (
-          <Card icon="memories" title={name}>
-            <RowList>
-              <For each={kept().filter((memory) => memory.playbook === name)}>
-                {(memory) => (
-                  <Show
-                    when={draft() === memory.id}
-                    fallback={
-                      <Row
-                        wrap
-                        title={<Revealed text={memory.text} />}
-                        trail={
-                          <>
-                            <Button onClick={() => open(memory.id)}>Edit</Button>
+      <Show when={kept().length > 0}>
+        <Card icon="memories" title="Kept Memories">
+          <RowList>
+            <For each={kept()}>
+              {(memory) => (
+                <Show
+                  when={draft() === memory.id}
+                  fallback={
+                    <Row
+                      wrap
+                      title={<Revealed text={memory.text} />}
+                      trail={
+                        <>
+                          <Show when={scope === "project"}>
                             <Button
                               onClick={() =>
-                                void act(memory.id, "remove", () => api.removeMemory(memory.id))
+                                void act(memory.id, "Couldn't make it a platform memory.", () =>
+                                  api.promoteMemory(memory.id),
+                                )
                               }
                             >
-                              Remove
+                              Make Platform Memory
                             </Button>
-                          </>
-                        }
-                      />
-                    }
-                  >
-                    <Row>
-                      <MemoryForm
-                        text={memory.text}
-                        submit="Save"
-                        onSave={(_, text) => api.keepMemory(memory.id, text)}
-                        onClose={closed}
-                      />
-                    </Row>
-                  </Show>
-                )}
-              </For>
-            </RowList>
-          </Card>
-        )}
-      </For>
+                          </Show>
+                          <Button onClick={() => open(memory.id)}>Edit</Button>
+                          <Button
+                            onClick={() =>
+                              void act(memory.id, "Couldn't remove the memory.", () =>
+                                api.removeMemory(memory.id),
+                              )
+                            }
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      }
+                    />
+                  }
+                >
+                  <Row>
+                    <MemoryForm
+                      text={memory.text}
+                      submit="Save"
+                      onSave={(text) => api.keepMemory(memory.id, text)}
+                      onClose={closed}
+                    />
+                  </Row>
+                </Show>
+              )}
+            </For>
+          </RowList>
+        </Card>
+      </Show>
       <Show when={empty()}>
-        <Card
-          icon="memories"
-          title="No memories yet"
-          detail="Write one, or keep one a model suggests in Chat or a run."
-        />
+        <Card icon="memories" title="No memories yet" detail={page.empty} />
       </Show>
       <Show when={memories.error}>
         {(error) => (
@@ -222,18 +241,15 @@ export function Memories() {
 
 interface MemoryFormProps {
   text: string;
-  playbooks?: api.Playbook[];
   submit: string;
-  onSave: (playbook: string, text: string) => Promise<unknown>;
+  onSave: (text: string) => Promise<unknown>;
   onClose: () => void;
 }
 
 function MemoryForm(props: MemoryFormProps) {
-  const picks = untrack(() => props.playbooks);
-  const [playbook, setPlaybook] = createSignal(picks?.[0]?.name ?? "");
   const [text, setText] = createSignal(untrack(() => props.text));
   const [busy, setBusy] = createSignal(false);
-  const failure = createFormFailure(() => (picks ? ["/playbook", "/text"] : ["/text"]));
+  const failure = createFormFailure(() => ["/text"]);
   const used = () => [...text().replace(EDGE_SPACE, "")].length;
   const count = () => `${used()} of ${api.MAX_MEMORY_CHARS} characters`;
   const textError = () =>
@@ -244,7 +260,7 @@ function MemoryForm(props: MemoryFormProps) {
     if (busy()) return;
     setBusy(true);
     try {
-      await props.onSave(playbook(), text());
+      await props.onSave(text());
       props.onClose();
     } catch (error) {
       failure.fail(error);
@@ -255,22 +271,6 @@ function MemoryForm(props: MemoryFormProps) {
   return (
     <div class="form">
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      <Show when={picks}>
-        {(listed) => (
-          <PlaybookField
-            label="Playbook"
-            required
-            playbooks={listed()}
-            value={playbook()}
-            hint="The playbook whose answers carry this memory."
-            error={failure.errorAt("/playbook")}
-            onChange={(value) => {
-              setPlaybook(value);
-              failure.clearAt("/playbook");
-            }}
-          />
-        )}
-      </Show>
       <TextField
         label="Memory"
         multiline

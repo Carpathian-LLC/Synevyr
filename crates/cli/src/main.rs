@@ -1,11 +1,14 @@
 //! `synevyr`: runs the daemon, and talks to it from the terminal.
 //!
-//! Every command except `daemon` is a client of a running daemon. Workflows and runs have no
-//! command here; the console and other clients reach them over the same socket.
+//! Every command except `daemon` is a client of a running daemon. Runs have only
+//! `playbook run`, which starts one; the console and other clients follow runs over the same
+//! socket.
 
 mod commands;
 mod know_how;
 mod output;
+mod playbook;
+mod workflow;
 mod workspace;
 
 use std::path::PathBuf;
@@ -13,7 +16,7 @@ use std::process::ExitCode;
 
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand};
 use synevyr_protocol::Home;
-use synevyr_protocol::methods::{Grade, PlaybookSpec, SavePlaybookParams};
+use synevyr_protocol::methods::Grade;
 
 /// Route AI work across every provider, from one daemon on your machine.
 #[derive(Parser)]
@@ -40,22 +43,27 @@ enum Command {
     /// List the tools models can call, set the grade each runs at, and decide waiting calls.
     #[command(subcommand)]
     Tool(ToolCommand),
-    /// List, show, save and remove playbooks: roles a chat or workflow step takes on, each
-    /// with its instructions and the tools it may call.
+    /// List, show, save, run and remove playbooks: books on one topic, each with its Plays in
+    /// order and the tools its model may call.
     #[command(subcommand)]
-    Playbook(PlaybookCommand),
+    Playbook(playbook::PlaybookCommand),
     /// List, show, save and remove skills: know-how a playbook includes, such as how to
     /// triage a phishing report.
     #[command(subcommand)]
     Skill(know_how::SkillCommand),
-    /// List, keep, write and remove memories: facts a playbook carries into later answers.
-    /// A model can only suggest one, and it reaches no model until you keep it.
+    /// List, keep, write, promote and remove memories: facts later answers read, in one
+    /// workspace or in all. A model can only suggest one, and it reaches no model until you
+    /// keep it.
     #[command(subcommand)]
     Memory(know_how::MemoryCommand),
-    /// List, read, delete and clear the files in workspaces: the folders where models write
-    /// files and run code, one for each playbook and a general one.
+    /// Make, list, rename and remove workspaces, one for each project, and see and tidy the
+    /// files chats keep in each.
     #[command(subcommand)]
     Workspace(workspace::WorkspaceCommand),
+    /// List, show, save, run and remove a workspace's workflows: playbooks on a canvas,
+    /// joined by arrows whose rules choose the path a run takes.
+    #[command(subcommand)]
+    Workflow(workflow::WorkflowCommand),
     /// Connect your own MCP servers, on this machine or remote, so models can call their
     /// tools. List, refresh and remove them.
     #[command(subcommand)]
@@ -71,6 +79,10 @@ enum Command {
         /// and the model is offered only its tools.
         #[arg(long)]
         playbook: Option<String>,
+        /// The workspace to work in, by its id from `synevyr workspace list`. Files the model
+        /// writes and code it runs stay in that workspace's folder.
+        #[arg(long, short)]
+        workspace: u64,
         /// What to ask.
         #[arg(required = true)]
         prompt: Vec<String>,
@@ -141,31 +153,6 @@ enum ToolCommand {
 }
 
 #[derive(Subcommand)]
-enum PlaybookCommand {
-    /// List every playbook by category, with how many tools each offers.
-    List {
-        /// Only the playbooks in this category, such as Defense, in any case. `none`
-        /// lists the ones with no category.
-        #[arg(long)]
-        category: Option<String>,
-    },
-    /// Show a playbook in full: its skills, its tools, which run without asking, its model and
-    /// its instructions.
-    Show {
-        /// The playbook's name, from `synevyr playbook list`.
-        name: String,
-    },
-    /// Save a new playbook, or edit a saved one with --replaces. Give every field each time,
-    /// since the save replaces the whole playbook.
-    Save(SavePlaybook),
-    /// Delete a playbook no saved workflow uses.
-    Remove {
-        /// The playbook's name, from `synevyr playbook list`.
-        name: String,
-    },
-}
-
-#[derive(Subcommand)]
 enum IntegrationCommand {
     /// Connect an MCP server and add its tools. Each starts at G3, so its calls wait for you.
     /// Nothing is kept unless the server answers and lists its tools.
@@ -227,59 +214,6 @@ impl AddIntegration {
     }
 }
 
-/// A playbook, as `synevyr playbook save` takes it.
-#[derive(Args)]
-struct SavePlaybook {
-    /// Its name, such as "Blue team".
-    #[arg(long)]
-    name: String,
-    /// One line on what it's for.
-    #[arg(long, default_value = "")]
-    description: String,
-    /// The category it's listed under, such as Defense. Leave it out to list it with
-    /// no category.
-    #[arg(long, default_value = "")]
-    category: String,
-    /// What the model is told first: the role, and how to work in it.
-    #[arg(long)]
-    instructions: String,
-    /// A skill whose know-how follows the instructions, from `synevyr skill list`. Repeat it
-    /// for each skill, in the order the model reads them.
-    #[arg(long = "skill", value_name = "SKILL")]
-    skills: Vec<String>,
-    /// A tool the model may call, from `synevyr tool list`. Repeat it for each tool. With
-    /// none, the model is offered no tools.
-    #[arg(long = "tool", value_name = "TOOL")]
-    tools: Vec<String>,
-    /// One of its tools whose calls run without waiting for you. Repeat it for each tool. A
-    /// call at G3 waits all the same.
-    #[arg(long = "preauthorize", value_name = "TOOL")]
-    preauthorized: Vec<String>,
-    /// The model to ask when the chat or step names none, as its id or provider/id.
-    #[arg(long)]
-    model: Option<String>,
-    /// The saved playbook this edits. When --name differs, the save renames it, and the
-    /// workflow steps that use it follow.
-    #[arg(long, value_name = "NAME")]
-    replaces: Option<String>,
-}
-
-impl SavePlaybook {
-    fn into_params(self) -> SavePlaybookParams {
-        let playbook = PlaybookSpec {
-            name: self.name,
-            description: self.description,
-            category: self.category,
-            instructions: self.instructions,
-            skills: self.skills,
-            tools: self.tools,
-            preauthorized: self.preauthorized,
-            model: self.model,
-        };
-        SavePlaybookParams { playbook, replaces: self.replaces }
-    }
-}
-
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -304,14 +238,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Status => commands::status(&home).await,
         Command::Provider(command) => provider_command(&home, command).await,
         Command::Tool(command) => tool_command(&home, command).await,
-        Command::Playbook(command) => playbook_command(&home, command).await,
+        Command::Playbook(command) => playbook::playbook_command(&home, command).await,
         Command::Skill(command) => know_how::skill_command(&home, command).await,
         Command::Memory(command) => know_how::memory_command(&home, command).await,
         Command::Workspace(command) => workspace::workspace_command(&home, command).await,
+        Command::Workflow(command) => workflow::workflow_command(&home, command).await,
         Command::Integration(command) => integration_command(&home, command).await,
         Command::Models => commands::models(&home).await,
-        Command::Ask { model, playbook, prompt } => {
-            commands::ask(&home, model, playbook, &prompt.join(" ")).await
+        Command::Ask { model, playbook, workspace, prompt } => {
+            commands::ask(&home, model, playbook, workspace, &prompt.join(" ")).await
         }
     }
 }
@@ -335,17 +270,6 @@ async fn tool_command(home: &Home, command: ToolCommand) -> anyhow::Result<()> {
         ToolCommand::Decide { call, approve, .. } => {
             commands::decide_call(home, &call, approve).await
         }
-    }
-}
-
-async fn playbook_command(home: &Home, command: PlaybookCommand) -> anyhow::Result<()> {
-    match command {
-        PlaybookCommand::List { category } => commands::playbooks(home, category.as_deref()).await,
-        PlaybookCommand::Show { name } => commands::show_playbook(home, &name).await,
-        PlaybookCommand::Save(playbook) => {
-            commands::save_playbook(home, &playbook.into_params()).await
-        }
-        PlaybookCommand::Remove { name } => commands::remove_playbook(home, &name).await,
     }
 }
 

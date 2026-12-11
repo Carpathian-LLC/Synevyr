@@ -62,7 +62,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   resetDaemon();
   answer("runs", () => []);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("playbooks", () => []);
   answer("tools", () => []);
@@ -123,6 +122,19 @@ describe("Integrations", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Couldn't load the integrations. Synevyr is not running.",
     );
+  });
+
+  it("integrations_apps_tab_shows_remote_connect_and_hides_add_integration", async () => {
+    const off = { on: false, online: false, models: false, peers: [], pairings: [] };
+    answer("remote_connect", () => off);
+    await openIntegrations([]);
+    fireEvent.click(screen.getByRole("tab", { name: "Apps" }));
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Remote Connect" })).not.toBeNull();
+    expect(
+      screen.queryByRole("heading", { name: "More App Integrations Coming Soon!" }),
+    ).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Add Integration" })).toBeNull();
   });
 
   it("integrations_open_shows_the_integrations_page", async () => {

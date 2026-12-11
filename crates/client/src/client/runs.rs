@@ -1,10 +1,11 @@
-//! Workflow runs: starting one, following it, and everything a person sends it as it goes.
+//! Runs: following one, and everything a person sends it as it goes. `playbook.run` starts
+//! one.
 
 use std::future::Future;
 
 use synevyr_protocol::methods::{
     self, ApproveRunParams, ListRunsParams, RunChangedParams, RunInfo, RunParams, RunSummary,
-    RunWorkflowParams, RunsResult, SteerRunParams,
+    RunsResult, SteerRunParams,
 };
 
 use super::Client;
@@ -14,44 +15,14 @@ use crate::ClientError;
 mod tests;
 
 impl Client {
-    /// Starts a run of `workflow` on `input`, with this client as its controller.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no workflow has that name, or with `INVALID_PARAMS` pointing at `/input` when
-    /// the input is blank.
-    pub async fn run_workflow(
-        &mut self,
-        workflow: &str,
-        input: &str,
-    ) -> Result<RunSummary, ClientError> {
-        let (workflow, input) = (workflow.to_owned(), input.to_owned());
-        self.start_run(&RunWorkflowParams { workflow, input, max_turns: None }).await
-    }
-
-    /// Starts a run as `params` asks, with this client as its controller. With
-    /// `params.max_turns`, each model step works toward its instruction as a goal for up to
-    /// that many turns.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no workflow has that name, or with `INVALID_PARAMS` pointing at `/input` when
-    /// the input is blank or at `/max_turns` when the limit is out of range.
-    pub async fn start_run(
-        &mut self,
-        params: &RunWorkflowParams,
-    ) -> Result<RunSummary, ClientError> {
-        self.call(methods::WORKFLOW_RUN, params).await
-    }
-
-    /// The most recent runs, newest first, of `workflow` or of every workflow, with every older
+    /// The most recent runs, newest first, of `playbook` or of every playbook, with every older
     /// run of theirs still waiting for approval.
     ///
     /// # Errors
     ///
     /// Fails when the connection breaks.
-    pub async fn runs(&mut self, workflow: Option<&str>) -> Result<RunsResult, ClientError> {
-        let params = ListRunsParams { workflow: workflow.map(str::to_owned) };
+    pub async fn runs(&mut self, playbook: Option<&str>) -> Result<RunsResult, ClientError> {
+        let params = ListRunsParams { playbook: playbook.map(str::to_owned) };
         self.call(methods::RUN_LIST, &params).await
     }
 

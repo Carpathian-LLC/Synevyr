@@ -1,5 +1,6 @@
-//! `memory.list`, `memory.keep`, `memory.write` and `memory.remove`: how a person reads, keeps,
-//! writes and forgets the memories each playbook carries into later answers.
+//! `memory.list`, `memory.keep`, `memory.write`, `memory.promote` and `memory.remove`: how a
+//! person reads, keeps, writes, promotes and forgets memories. A project memory belongs to one
+//! workspace and a platform memory to every answer.
 
 #[cfg(test)]
 mod tests;
@@ -7,30 +8,30 @@ mod tests;
 use serde_json::Value;
 use synevyr_protocol::methods::{
     self, KeepMemoryParams, ListMemoriesParams, MAX_MEMORY_CHARS, MemoriesResult,
-    RemoveMemoryParams, WriteMemoryParams,
+    PromoteMemoryParams, RemoveMemoryParams, WriteMemoryParams,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, result};
+use crate::workspace_admin::known;
 
-/// The memories of one playbook or of all of them, suggested, kept or both, newest first.
+/// The project memories of one workspace, the platform memories, both, or every memory,
+/// suggested, kept or both, newest first.
 ///
 /// # Errors
 ///
-/// Fails with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has the name given, or when
-/// the store can't be read.
+/// Fails with `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id given, or
+/// when the store can't be read.
 pub async fn list(call: &Call, params: ListMemoriesParams) -> Result<Value, RpcError> {
     let store = &call.shared.store;
-    if let Some(playbook) = &params.playbook
-        && store.playbook(playbook).await?.is_none()
-    {
-        return Err(crate::playbooks::not_found("/playbook", playbook));
+    if let Some(workspace) = params.workspace {
+        known(store, workspace).await?;
     }
-    let memories = store.memories(params.playbook, params.state).await?;
+    let memories = store.memories(params).await?;
     result(methods::MEMORY_LIST, &MemoriesResult { memories })
 }
 
-/// Keeps a memory, as it's written or with the text given, so the playbook's later answers
+/// Keeps a memory, as it's written or with the text given, so later answers where it applies
 /// carry it. Keeping a kept memory with new text edits it.
 ///
 /// # Errors
@@ -45,22 +46,32 @@ pub async fn keep(call: &Call, params: KeepMemoryParams) -> Result<Value, RpcErr
     result(methods::MEMORY_KEEP, &kept)
 }
 
-/// Saves a kept memory a person wrote for a playbook.
+/// Saves a kept memory a person wrote, for a workspace or for the whole platform.
 ///
 /// # Errors
 ///
-/// Fails with `INVALID_PARAMS` at `/text` when the text is blank or too long, with
-/// `INVALID_PARAMS` at `/playbook` when the playbook named can't be a playbook's name, such as
-/// a blank one, or with `PLAYBOOK_NOT_FOUND` at `/playbook` when no playbook has that name.
+/// Fails with `INVALID_PARAMS` at `/text` when the text is blank or too long, or with
+/// `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id given.
 pub async fn write(call: &Call, params: WriteMemoryParams) -> Result<Value, RpcError> {
     let text = remembered(&params.text)?;
-    let playbook = crate::workflows::named(&params.playbook, "The memory's playbook")
-        .map_err(|why| RpcError::invalid_field("/playbook", why))?;
-    let store = &call.shared.store;
-    let Some(written) = store.write_memory(&playbook, &text).await? else {
-        return Err(crate::playbooks::not_found("/playbook", &playbook));
+    let Some(written) = call.shared.store.write_memory(params.workspace, &text).await? else {
+        let missing = params.workspace.unwrap_or_default();
+        return Err(crate::workspace_admin::not_found(missing));
     };
     result(methods::MEMORY_WRITE, &written)
+}
+
+/// Makes a project memory a platform memory, so every answer reads it once it's kept. A
+/// platform memory stays as it is.
+///
+/// # Errors
+///
+/// Fails with `MEMORY_NOT_FOUND` at `/id` when no memory has that id.
+pub async fn promote(call: &Call, params: PromoteMemoryParams) -> Result<Value, RpcError> {
+    let Some(promoted) = call.shared.store.promote_memory(params.id).await? else {
+        return Err(not_found(params.id));
+    };
+    result(methods::MEMORY_PROMOTE, &promoted)
 }
 
 /// Discards a suggested memory or forgets a kept one.
@@ -86,7 +97,7 @@ fn not_found(id: u64) -> RpcError {
 fn remembered(text: &str) -> Result<String, RpcError> {
     let text = text.trim();
     if text.is_empty() {
-        let why = "The memory needs text: one fact the playbook keeps for later answers.";
+        let why = "The memory needs text: one fact to keep for later answers.";
         return Err(RpcError::invalid_field("/text", why));
     }
     if text.chars().count() > MAX_MEMORY_CHARS {

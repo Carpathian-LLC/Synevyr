@@ -16,7 +16,7 @@ use crate::cut::cap_chars;
 
 /// What the reviewing model is told, ahead of the playbook and the run.
 const REVIEWER: &str = "You review a playbook: the instructions a model follows in a chat or a \
-     workflow step. Suggest changes that would help the model do the work better, from the \
+     Play. Suggest changes that would help the model do the work better, from the \
      playbook and, when one is given, the record of a run that used it. You may change only the \
      description, the instructions, and which of the saved skills it includes. You can't change \
      its tools, which tools run without asking, any grade, or its model, so never suggest that. \
@@ -106,9 +106,9 @@ fn write_run(asked: &mut String, run: &RunInfo) {
     let summary = &run.summary;
     let _ = write!(
         asked,
-        "\nRun {} of the workflow {}, which ended {:?}.\nIts input:\n{}\n",
+        "\nRun {} of the playbook {}, which ended {:?}.\nIts input:\n{}\n",
         summary.id,
-        summary.workflow,
+        summary.playbook,
         summary.status,
         capped(&run.input),
     );

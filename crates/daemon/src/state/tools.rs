@@ -1,5 +1,5 @@
 //! What the store keeps about tools: grades a person set for them, the models that take
-//! no tools, and every call a workflow's model step made, so a run waiting on one picks its
+//! no tools, and every call a run's model step made, so a run waiting on one picks its
 //! conversation back up after a restart.
 
 mod call_at;
@@ -23,7 +23,7 @@ pub use call_at::CallAt;
 
 /// Selects a call with where it sits; callers add the WHERE and ORDER BY clauses.
 const CALLS: &str = "SELECT run, position, round, seq, provider_id, called, tool, arguments, grade,
-    status, result, grant_playbook, grant_call, grant_auto FROM step_calls";
+    status, result, grant_playbook, grant_call, grant_auto, grant_automatic FROM step_calls";
 
 /// The table of the tools each model step's answer offers.
 pub(super) const STEP_TOOLS_MIGRATION: &str = "
@@ -38,7 +38,15 @@ pub(super) const STEP_TOOLS_MIGRATION: &str = "
     ) STRICT;
 ";
 
-/// One call a workflow's model step made, as the store keeps it.
+/// The note the model read before each round.
+pub(super) const ROUND_NOTE_MIGRATION: &str = "
+    -- What the model was told before it was asked for the round: the turns it had used and had
+    -- left, and how long it had worked. A step picked back up after a restart sends each note
+    -- back as it was first sent. Empty for a first round and for rounds recorded before notes.
+    ALTER TABLE step_rounds ADD COLUMN note TEXT NOT NULL DEFAULT '';
+";
+
+/// One call a run's model step made, as the store keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCall {
     /// The id the provider gave the call, which its result answers to.
@@ -62,6 +70,8 @@ pub struct StoredRound {
     pub calls: Vec<StoredCall>,
     /// The content the provider sent for the round, when it needs it back.
     pub echo: Option<Echo>,
+    /// The note the model read just before the round, or empty for none.
+    pub note: String,
 }
 
 impl Store {
@@ -153,9 +163,17 @@ impl Store {
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             transaction.execute(
-                "INSERT INTO step_rounds (run, position, round, provider, model, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![run, position, round, stored.provider, stored.model, stored.text],
+                "INSERT INTO step_rounds (run, position, round, provider, model, text, note)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    run,
+                    position,
+                    round,
+                    stored.provider,
+                    stored.model,
+                    stored.text,
+                    stored.note
+                ],
             )?;
             if let Some(echo) = &stored.echo {
                 record_echo(&transaction, run, position, round, echo)?;
@@ -205,10 +223,10 @@ impl Store {
         let (run, position) = (key(at.run), key(at.position));
         self.run(move |connection| {
             let transaction = connection.transaction()?;
-            let (playbook, call, auto) = grant_texts(grant.as_ref());
+            let (playbook, call, auto, automatic) = grant_texts(grant.as_ref());
             transaction.execute(
                 "UPDATE step_calls SET status = ?5, result = ?6, grant_playbook = ?7,
-                 grant_call = ?8, grant_auto = ?9
+                 grant_call = ?8, grant_auto = ?9, grant_automatic = ?10
                  WHERE run = ?1 AND position = ?2 AND round = ?3 AND seq = ?4",
                 params![
                     run,
@@ -219,7 +237,8 @@ impl Store {
                     result,
                     playbook,
                     call,
-                    auto
+                    auto,
+                    automatic
                 ],
             )?;
             transaction.execute(
@@ -297,7 +316,7 @@ impl Store {
             let mut echoes = echoes_of(connection, run, position)?;
             let mut rounds: Vec<StoredRound> = connection
                 .prepare(
-                    "SELECT round, provider, model, text FROM step_rounds
+                    "SELECT round, provider, model, text, note FROM step_rounds
                      WHERE run = ?1 AND position = ?2 ORDER BY round",
                 )?
                 .query_map(params![run, position], |row| {
@@ -308,6 +327,7 @@ impl Store {
                         text: row.get(3)?,
                         calls: Vec::new(),
                         echo,
+                        note: row.get(4)?,
                     })
                 })?
                 .collect::<Result<_, _>>()?;
@@ -365,7 +385,7 @@ fn call_row(row: &Row<'_>) -> Result<(CallAt, StoredCall), rusqlite::Error> {
         arguments: serde_json::from_str(&arguments).unwrap_or(Value::String(arguments)),
         status: call_status_of(&row.get::<_, String>(9)?),
         result: row.get(10)?,
-        grant: grant_of(row.get(11)?, row.get(12)?, row.get(13)?),
+        grant: grant_of(row.get(11)?, row.get(12)?, row.get(13)?, row.get(14)?),
     };
     Ok((at, StoredCall { provider_id: row.get(4)?, called: row.get(5)?, info }))
 }

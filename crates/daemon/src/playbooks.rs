@@ -1,5 +1,5 @@
-//! `playbook.list`, `playbook.save` and `playbook.remove`, and how a chat or a workflow step
-//! finds the playbook it names.
+//! `playbook.list`, `playbook.save` and `playbook.remove`, and how a chat or a Play finds the
+//! playbook it names. `plays` checks and runs a playbook's Plays.
 
 #[cfg(test)]
 mod tests;
@@ -16,7 +16,7 @@ use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::account_admin;
 use crate::context::{Call, Shared, result};
-use crate::state::{PlaybookSave, Removal};
+use crate::state::{Placement, PlaybookSave, Removal};
 use crate::tool_admin::{found, no_tool};
 use crate::tools::{Registry, Tool};
 
@@ -30,44 +30,85 @@ use crate::tools::{Registry, Tool};
 pub async fn list(call: &Call) -> Result<Value, RpcError> {
     let mut playbooks = call.shared.store.playbooks().await?;
     let account = &call.shared.account;
-    playbooks.retain(|info| {
-        account.admitted(&info.playbook.category, info.carpathian_level.as_deref())
-    });
+    playbooks
+        .retain(|info| account.admitted(&info.playbook.category, info.carpathian_level.as_deref()));
     result(methods::PLAYBOOK_LIST, &PlaybooksResult { playbooks })
 }
 
 /// Checks the playbook and saves it: as an edit of the playbook saved as `replaces`, renaming
-/// that one when the names differ, or as a new playbook when there's no `replaces`. These are
-/// the rules `workflow.save` follows. An edit keeps a pre-authorization the playbook already
+/// that one when the names differ, or as a new playbook when there's no `replaces`. An edit
+/// keeps a pre-authorization the playbook already
 /// held of a tool since raised to G3, which no call at G3 honors, so lowering the grade again
 /// brings it back; a new pre-authorization of a tool at G3 is refused.
 ///
 /// # Errors
 ///
 /// Fails with `INVALID_PARAMS`, `TOOL_NOT_FOUND` or `SKILL_NOT_FOUND` naming the first thing
-/// wrong with the playbook, or with `PLAYBOOK_EXISTS` when another playbook holds its name,
-/// pointing at that param in the error's data. An integration's tool is checked again in the
+/// wrong with the playbook, with `PLAYBOOK_NOT_FOUND` when `replaces` names no playbook the
+/// person may see, with `READ_ONLY` when it names one Carpathian sent, or with
+/// `PLAYBOOK_EXISTS` when another playbook holds its name, pointing at that param in the
+/// error's data, or with `WORKSPACE_NOT_FOUND` when a new playbook names a workspace that
+/// isn't there. A category or skill the person may not use is refused as one that isn't
+/// there. An integration's tool is checked again in the
 /// store's transaction, so an integration removed meanwhile refuses the save with
 /// `TOOL_NOT_FOUND`. A refused save changes nothing.
 pub async fn save(call: &Call, params: SavePlaybookParams) -> Result<Value, RpcError> {
-    let store = &call.shared.store;
-    let replaces = crate::workflows::replaced(params.replaces, "The playbook being edited")?;
+    let shared = &call.shared;
+    let replaces = crate::names::replaced(params.replaces, "The playbook being edited")?;
     let kept = match &replaces {
-        Some(old) => store.playbook(old).await?.map(|info| info.playbook.preauthorized),
-        None => None,
+        Some(old) => editable(shared, "/replaces", old).await?.playbook.preauthorized,
+        None => Vec::new(),
     };
-    let raised = store.tool_grades().await?;
-    let Checked { spec, integrated } =
-        checked(params.playbook, &call.shared.tools, &raised, &kept.unwrap_or_default())?;
+    let workspace = if replaces.is_none() { params.workspace } else { None };
+    if let Some(id) = workspace {
+        crate::workspace_admin::known(&shared.store, id).await?;
+    }
+    let placement = Placement { workspace, ..Placement::default() };
+    let saving = Saving { spec: params.playbook, replaces, kept, placement, named_at: "/name" };
+    result(methods::PLAYBOOK_SAVE, &stored(shared, saving).await?)
+}
+
+/// A playbook on its way into the store: `spec` as it was sent, saved over the playbook
+/// `replaces` names or as a new one, with `kept` holding the tools the playbook it comes from
+/// already pre-authorized.
+#[derive(Debug)]
+pub(crate) struct Saving {
+    /// The playbook as it was sent.
+    pub(crate) spec: PlaybookSpec,
+    /// The playbook it's saved over, or `None` for a new one.
+    pub(crate) replaces: Option<String>,
+    /// The tools the playbook it comes from pre-authorized.
+    pub(crate) kept: Vec<String>,
+    /// Where a new playbook goes, and the playbook it's a copy of.
+    pub(crate) placement: Placement,
+    /// The param that holds the new name, which `PLAYBOOK_EXISTS` points at.
+    pub(crate) named_at: &'static str,
+}
+
+/// Checks `saving` and writes it, the one path a save, a copy and an update share. A new or
+/// renamed playbook may take the name of one Carpathian sent that the person may not see,
+/// which is dropped, so a name never collides with a playbook the person can't see.
+///
+/// # Errors
+///
+/// Fails as [`save`] does for the playbook, with `PLAYBOOK_EXISTS` at `named_at`.
+pub(crate) async fn stored(shared: &Shared, saving: Saving) -> Result<PlaybookInfo, RpcError> {
+    let Saving { spec, replaces, kept, mut placement, named_at } = saving;
+    let raised = shared.store.tool_grades().await?;
+    let Checked { spec, integrated } = checked(spec, &shared.tools, &raised, &kept)?;
+    account_admin::require_category(&shared.account, &spec.category).await?;
     let listed = spec.skills;
     let spec = PlaybookSpec { skills: crate::skills::included(&listed)?, ..spec };
+    crate::skills::all_shown(shared, &spec.skills, &listed).await?;
     let name = spec.name.clone();
+    placement.over_hidden =
+        replaces.as_deref() != Some(name.as_str()) && hidden_holds(shared, &name).await?;
     let offered = integrated.iter().map(|(_, tool)| tool.clone()).collect();
-    match call.shared.store.save_playbook_over(spec, replaces, offered).await? {
-        PlaybookSave::Saved(saved) => result(methods::PLAYBOOK_SAVE, &saved),
+    match shared.store.save_playbook_over(spec, replaces, offered, placement).await? {
+        PlaybookSave::Saved(saved) => Ok(*saved),
         PlaybookSave::NameTaken => {
             let why = format!("A playbook called {name} is already saved. Choose another name.");
-            Err(RpcError::with_field(ErrorCode::PLAYBOOK_EXISTS, "/name", why))
+            Err(RpcError::with_field(ErrorCode::PLAYBOOK_EXISTS, named_at, why))
         }
         PlaybookSave::NoSkill(skill) => Err(crate::skills::not_included(&listed, &skill)),
         PlaybookSave::NoTool(tool) => {
@@ -78,24 +119,25 @@ pub async fn save(call: &Call, params: SavePlaybookParams) -> Result<Value, RpcE
     }
 }
 
-/// Deletes a playbook no saved workflow uses, and forgets its memories with it.
+/// Deletes a playbook no workflow runs, and forgets its memories with it.
 ///
 /// # Errors
 ///
-/// Fails with `PLAYBOOK_NOT_FOUND` when there's no playbook by that name, or with
-/// `PLAYBOOK_IN_USE`, naming the workflows, when a saved workflow's step uses it. Both point
-/// at `/name`.
+/// Fails with `PLAYBOOK_NOT_FOUND` when there's no playbook by that name the person may see,
+/// `READ_ONLY` when Carpathian sent it, or `PLAYBOOK_IN_USE`, naming the workflows, when a box
+/// of a workflow runs it. Each points at `/name`.
 pub async fn remove(call: &Call, params: RemovePlaybookParams) -> Result<Value, RpcError> {
     let name = params.name;
+    editable(&call.shared, "/name", &name).await?;
     match call.shared.store.remove_playbook(&name).await? {
         Removal::Removed => result(methods::PLAYBOOK_REMOVE, &Value::Null),
         Removal::NotFound => Err(not_found("/name", &name)),
-        Removal::InUse(workflows) => {
-            let why = format!(
-                "{name} is used by a step in {}. Pick another playbook for those steps, then \
-                 remove it.",
-                workflows.join(", ")
-            );
+        Removal::InUse(users) => {
+            let (which, there) =
+                if users.len() == 1 { ("workflow", "there") } else { ("workflows", "of each") };
+            let users = users.join(", ");
+            let why =
+                format!("{name} is in the {which} {users}. Take it out {there}, then remove it.");
             Err(RpcError::with_field(ErrorCode::PLAYBOOK_IN_USE, "/name", why))
         }
     }
@@ -118,6 +160,40 @@ pub async fn usable(shared: &Shared, field: &str, name: &str) -> Result<Playbook
     }
 }
 
+/// Whether the playbook called `name` is one Carpathian sent at a level the person doesn't
+/// hold, so a playbook of theirs may take its name.
+async fn hidden_holds(shared: &Shared, name: &str) -> Result<bool, RpcError> {
+    let Some(info) = shared.store.playbook(name).await? else {
+        return Ok(false);
+    };
+    let level = info.carpathian_level.as_deref();
+    Ok(level.is_some() && !shared.account.admitted(&info.playbook.category, level))
+}
+
+/// The playbook `name` names, when the person may see it and change it.
+///
+/// # Errors
+///
+/// Fails as [`usable`] does, and with `READ_ONLY` at `field` when Carpathian sent it.
+pub(crate) async fn editable(
+    shared: &Shared,
+    field: &str,
+    name: &str,
+) -> Result<PlaybookInfo, RpcError> {
+    let info = usable(shared, field, name).await?;
+    if info.carpathian_level.is_some() {
+        return Err(read_only(field, name));
+    }
+    Ok(info)
+}
+
+/// `READ_ONLY` for `name`, a playbook or skill Carpathian sent, which the param at `field`
+/// holds.
+pub(crate) fn read_only(field: &str, name: &str) -> RpcError {
+    let why = format!("{name} comes from Carpathian, so it can't be changed or removed.");
+    RpcError::with_field(ErrorCode::READ_ONLY, field, why)
+}
+
 /// `PLAYBOOK_NOT_FOUND` for `name`, which the param at `field` holds.
 pub fn not_found(field: &str, name: &str) -> RpcError {
     let why = format!("No playbook is called {name}. Pick one from the playbook list.");
@@ -125,7 +201,7 @@ pub fn not_found(field: &str, name: &str) -> RpcError {
 }
 
 /// `description` trimmed, or an error at `/description` when it isn't one line of text or holds
-/// a character that hides text on screen. Playbooks, skills and workflows each carry one.
+/// a character that hides text on screen. Playbooks and skills each carry one.
 pub(crate) fn described(description: &str) -> Result<String, RpcError> {
     one_line(description, "description")
 }
@@ -151,24 +227,24 @@ fn one_line(text: &str, field: &str) -> Result<String, RpcError> {
 
 /// A playbook checked and ready to save.
 #[derive(Debug)]
-struct Checked {
+pub(crate) struct Checked {
     /// The playbook as it's saved.
-    spec: PlaybookSpec,
+    pub(crate) spec: PlaybookSpec,
     /// Each integration's tool it offers, by the name clients use, with the index in `/tools`
     /// that first listed it.
-    integrated: Vec<(usize, String)>,
+    pub(crate) integrated: Vec<(usize, String)>,
 }
 
 /// `spec` as it's saved, or an error pointing at what's wrong with it. Tools are checked
 /// against `tools`, at the grades `raised` holds above their floors, and saved by the names
 /// clients use, each once. `kept` holds the tools the playbook being edited pre-authorized.
-fn checked(
+pub(crate) fn checked(
     spec: PlaybookSpec,
     tools: &Registry,
     raised: &HashMap<String, Grade>,
     kept: &[String],
 ) -> Result<Checked, RpcError> {
-    let name = crate::workflows::named(&spec.name, "The playbook")
+    let name = crate::names::named(&spec.name, "The playbook")
         .map_err(|why| RpcError::invalid_field("/name", why))?;
     let description = described(&spec.description)?;
     let category = categorized(&spec.category)?;
@@ -185,6 +261,7 @@ fn checked(
     let integrated = integrated.collect();
     let offered: Vec<Tool> = listed.into_iter().map(|(_, tool)| tool).collect();
     let preauthorized = preauthorized(&spec.preauthorized, &offered, tools, raised, kept)?;
+    let plays = crate::plays::checked(&name, spec.plays)?;
     let spec = PlaybookSpec {
         name,
         description,
@@ -193,7 +270,8 @@ fn checked(
         skills: spec.skills,
         tools: offered.into_iter().map(|tool| tool.name().to_owned()).collect(),
         preauthorized,
-        model: crate::workflows::trimmed(spec.model),
+        model: crate::names::trimmed(spec.model),
+        plays,
     };
     Ok(Checked { spec, integrated })
 }

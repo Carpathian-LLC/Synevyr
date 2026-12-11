@@ -1,34 +1,70 @@
 use std::path::Path;
 
 use synevyr_protocol::methods::{
-    RunInfo, RunStatus, RunSummary, StepKind, StepStatus, WorkflowInfo,
+    PlaybookInfo, RunInfo, RunPlaybookParams, RunStatus, RunSummary, StepKind, StepStatus,
 };
 
-use super::{INTERRUPTED, RUN_LIST_LIMIT, RunPlan, StepResult};
-use crate::state::workflows::tests::spec;
-use crate::state::{StateError, Store};
+use super::rows::RunOf;
+use super::{INTERRUPTED, RUN_LIST_LIMIT, RunPlan, RunSetup, StepResult, StepSpec, insert_run};
+use crate::fixtures::spec;
+use crate::state::{PlayStart, StateError, Store};
 
 impl Store {
-    /// Starts a run of `workflow`, which the test saved, and returns it. It panics when no
-    /// workflow has that name.
+    /// Starts a run of every Play of `playbook`, which the test saved, with `setup`, and
+    /// returns it with its steps. It panics when the run doesn't start.
+    pub(crate) async fn start_with(
+        &self,
+        playbook: &str,
+        controller: &str,
+        input: &str,
+        setup: RunSetup,
+    ) -> Result<(RunSummary, Vec<StepSpec>), StateError> {
+        let params = RunPlaybookParams {
+            playbook: playbook.into(),
+            play: None,
+            input: input.into(),
+            max_turns: setup.max_turns,
+            workspace: setup.workspace,
+            automatic: Vec::new(),
+        };
+        match self.start_playbook_run(&params, controller, setup).await? {
+            PlayStart::Started(run, steps) => Ok((*run, steps)),
+            refused @ (PlayStart::NoPlaybook
+            | PlayStart::NoPlay
+            | PlayStart::NoPlays
+            | PlayStart::NoAutomatic(_)) => {
+                panic!("a fixture's run of {playbook} didn't start: {refused:?}")
+            }
+        }
+    }
+
+    /// Starts a run of every Play of `playbook`, which the test saved, and returns it.
     pub(crate) async fn start_run(
         &self,
-        workflow: &WorkflowInfo,
+        playbook: &PlaybookInfo,
         controller: &str,
         input: &str,
     ) -> Result<RunSummary, StateError> {
-        let started = self.start_run_of(&workflow.name, controller, input, None).await?;
-        let Some((run, _)) = started else {
-            panic!("a fixture's workflow {} isn't saved", workflow.name)
-        };
-        Ok(run)
+        let name = &playbook.playbook.name;
+        Ok(self.start_with(name, controller, input, RunSetup::default()).await?.0)
+    }
+
+    /// Records a run of `playbook` with no steps, like one a workflow saved without steps
+    /// left before migration 29 folded it into a playbook, and returns its number.
+    pub(crate) async fn run_without_steps(&self, playbook: &str) -> Result<u64, StateError> {
+        let name = playbook.to_owned();
+        self.run(move |connection| {
+            let what = RunOf { name: &name, play: None, workflow: None, steps: &[] };
+            insert_run(connection, &what, "app", "", RunSetup::default()).map(|run| run.id)
+        })
+        .await
     }
 }
 
-async fn saved(store: &Store) -> WorkflowInfo {
-    let steps =
+async fn saved(store: &Store) -> PlaybookInfo {
+    let plays =
         [("Draft", StepKind::Model), ("Check", StepKind::Approval), ("Send", StepKind::Model)];
-    store.save_workflow(spec("w", &steps)).await.unwrap()
+    store.save_playbook(spec("w", &plays), None).await.unwrap()
 }
 
 fn done(output: &str) -> StepResult {
@@ -41,9 +77,9 @@ fn done(output: &str) -> StepResult {
     }
 }
 
-/// A run of `workflow` whose Draft step wrote "draft" and whose Check step waits on it.
-async fn waiting_at_check(store: &Store, workflow: &WorkflowInfo) -> u64 {
-    let run = store.start_run(workflow, "app", "the brief").await.unwrap();
+/// A run of `playbook` whose Draft step wrote "draft" and whose Check step waits on it.
+async fn waiting_at_check(store: &Store, playbook: &PlaybookInfo) -> u64 {
+    let run = store.start_run(playbook, "app", "the brief").await.unwrap();
     store.begin_step(run.id, 0, StepStatus::Running).await.unwrap();
     store.end_step(run.id, 0, done("draft")).await.unwrap();
     store.begin_step(run.id, 1, StepStatus::Waiting).await.unwrap();
@@ -64,26 +100,16 @@ async fn start_run_records_every_step_pending_and_the_controller() {
     let info = store.run_info(run.id).await.unwrap().unwrap();
     assert_eq!(info.input, "the input");
     assert!(info.steps.iter().all(|s| s.status == StepStatus::Pending));
-    assert_eq!(info.steps[0].requested_model.as_deref(), Some("p/m"));
+    assert_eq!((info.steps[0].name.as_str(), info.summary.playbook.as_str()), ("Draft", "w"));
 }
 
-/// `workflow.run` named the workflow, and another request renamed it before the run started.
 #[tokio::test]
-async fn start_run_of_a_workflow_renamed_since_it_was_named_records_no_run() {
+async fn start_run_returns_the_steps_the_run_was_recorded_with() {
     let store = Store::in_memory().unwrap();
     saved(&store).await;
-    let renamed = spec("w2", &[("Draft", StepKind::Model)]);
-    store.save_workflow_over(renamed, Some("w".into())).await.unwrap();
-    assert_eq!(store.start_run_of("w", "app", "x", None).await.unwrap(), None);
-    assert_eq!(store.runs(None).await.unwrap(), []);
-}
-
-#[tokio::test]
-async fn start_run_of_returns_the_steps_the_run_was_recorded_with() {
-    let store = Store::in_memory().unwrap();
-    let workflow = saved(&store).await;
-    let (run, steps) = store.start_run_of("w", "app", "x", None).await.unwrap().unwrap();
-    assert_eq!(steps, workflow.steps);
+    let (run, steps) = store.start_with("w", "app", "x", RunSetup::default()).await.unwrap();
+    let names: Vec<&str> = steps.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(names, ["Draft", "Check", "Send"]);
     assert_eq!(store.waiting_runs().await.unwrap(), []);
     assert_eq!(run.steps_total, 3);
 }
@@ -130,10 +156,10 @@ async fn finish_run_fails_the_open_step_and_skips_the_rest() {
 }
 
 #[tokio::test]
-async fn runs_lists_newest_first_and_filters_by_workflow() {
+async fn runs_lists_newest_first_and_filters_by_playbook() {
     let store = Store::in_memory().unwrap();
     let first = saved(&store).await;
-    let other = store.save_workflow(spec("other", &[("s", StepKind::Model)])).await.unwrap();
+    let other = store.save_playbook(spec("other", &[("s", StepKind::Model)]), None).await.unwrap();
     let a = store.start_run(&first, "app", "1").await.unwrap();
     let b = store.start_run(&other, "app", "2").await.unwrap();
     let ids: Vec<u64> = store.runs(None).await.unwrap().iter().map(|r| r.id).collect();
@@ -202,36 +228,54 @@ async fn reopening_the_store_fails_a_waiting_run_whose_approval_was_already_reje
 #[tokio::test]
 async fn waiting_runs_carry_each_steps_instruction_and_the_text_the_approval_waits_on() {
     let store = Store::in_memory().unwrap();
-    let workflow = saved(&store).await;
-    let id = waiting_at_check(&store, &workflow).await;
+    let playbook = saved(&store).await;
+    let id = waiting_at_check(&store, &playbook).await;
+    let (_, steps) = store.start_with("w", "app", "x", RunSetup::default()).await.unwrap();
     let plan = RunPlan {
         id,
         controller: "app".into(),
-        steps: workflow.steps,
+        steps,
         from: 1,
         input: "draft".into(),
-        max_turns: None,
+        setup: RunSetup::default(),
     };
     assert_eq!(store.waiting_runs().await.unwrap(), [plan]);
 }
 
-/// A run that works toward goals picks back up after a restart with the same turn limit.
+/// A run that works toward goals picks back up after a restart with the same turn limit and
+/// the same workspace.
 #[tokio::test]
-async fn waiting_runs_keep_the_turns_each_model_step_may_take() {
+async fn waiting_runs_keep_the_turns_each_model_step_may_take_and_the_workspace() {
     let store = Store::in_memory().unwrap();
     saved(&store).await;
-    let (run, _) = store.start_run_of("w", "app", "x", Some(8)).await.unwrap().unwrap();
+    let site = store.create_workspace("Site", "").await.unwrap().unwrap();
+    let setup = RunSetup { max_turns: Some(8), workspace: Some(site.id) };
+    let (run, _) = store.start_with("w", "app", "x", setup).await.unwrap();
     store.begin_step(run.id, 1, StepStatus::Waiting).await.unwrap();
     let plans = store.waiting_runs().await.unwrap();
-    assert_eq!(plans.iter().map(|plan| plan.max_turns).collect::<Vec<_>>(), [Some(8)]);
+    assert_eq!(plans.iter().map(|plan| plan.setup).collect::<Vec<_>>(), [setup]);
+}
+
+/// Removing a workspace leaves a run that worked in it with none, rather than refusing.
+#[tokio::test]
+async fn waiting_run_whose_workspace_was_removed_has_none() {
+    let store = Store::in_memory().unwrap();
+    saved(&store).await;
+    let site = store.create_workspace("Site", "").await.unwrap().unwrap();
+    let setup = RunSetup { max_turns: None, workspace: Some(site.id) };
+    let (run, _) = store.start_with("w", "app", "x", setup).await.unwrap();
+    store.begin_step(run.id, 1, StepStatus::Waiting).await.unwrap();
+    assert!(store.remove_workspace(site.id).await.unwrap());
+    let plans = store.waiting_runs().await.unwrap();
+    assert_eq!(plans.iter().map(|plan| plan.setup).collect::<Vec<_>>(), [RunSetup::default()]);
 }
 
 #[tokio::test]
 async fn waiting_runs_with_the_approval_first_wait_on_the_runs_input() {
     let store = Store::in_memory().unwrap();
-    let workflow =
-        store.save_workflow(spec("first", &[("Check", StepKind::Approval)])).await.unwrap();
-    let run = store.start_run(&workflow, "app", "the brief").await.unwrap();
+    let first = spec("first", &[("Check", StepKind::Approval)]);
+    let playbook = store.save_playbook(first, None).await.unwrap();
+    let run = store.start_run(&playbook, "app", "the brief").await.unwrap();
     store.begin_step(run.id, 0, StepStatus::Waiting).await.unwrap();
     let plans = store.waiting_runs().await.unwrap();
     let starts: Vec<(usize, &str)> = plans.iter().map(|p| (p.from, p.input.as_str())).collect();
@@ -241,10 +285,10 @@ async fn waiting_runs_with_the_approval_first_wait_on_the_runs_input() {
 #[tokio::test]
 async fn runs_keeps_a_waiting_run_older_than_the_newest_it_lists() {
     let store = Store::in_memory().unwrap();
-    let workflow = saved(&store).await;
-    let old = waiting_at_check(&store, &workflow).await;
+    let playbook = saved(&store).await;
+    let old = waiting_at_check(&store, &playbook).await;
     for _ in 0..RUN_LIST_LIMIT {
-        store.start_run(&workflow, "app", "newer").await.unwrap();
+        store.start_run(&playbook, "app", "newer").await.unwrap();
     }
     let listed = store.runs(None).await.unwrap();
     assert_eq!(listed.len(), usize::try_from(RUN_LIST_LIMIT).unwrap() + 1);
@@ -252,10 +296,10 @@ async fn runs_keeps_a_waiting_run_older_than_the_newest_it_lists() {
 }
 
 #[tokio::test]
-async fn runs_of_one_workflow_leave_out_another_workflows_waiting_run() {
+async fn runs_of_one_playbook_leave_out_another_playbooks_waiting_run() {
     let store = Store::in_memory().unwrap();
     waiting_at_check(&store, &saved(&store).await).await;
-    let other = store.save_workflow(spec("other", &[("s", StepKind::Model)])).await.unwrap();
+    let other = store.save_playbook(spec("other", &[("s", StepKind::Model)]), None).await.unwrap();
     let mine = store.start_run(&other, "app", "x").await.unwrap();
     assert_eq!(store.runs(Some("other".into())).await.unwrap(), [mine]);
 }

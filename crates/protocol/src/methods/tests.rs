@@ -5,8 +5,8 @@ use serde_json::json;
 use super::{
     AddProviderParams, CATALOG, CallGrant, CallStatus, ChatMessage, CompleteParams, CompleteResult,
     DecideCallParams, Direction, Grade, ModelInfo, PlaybookInfo, PlaybookSpec, Role, RunInfo,
-    RunStatus, RunStepInfo, RunSummary, SavePlaybookParams, SaveWorkflowParams, StepKind, StepSpec,
-    TOOL_DECIDE, ToolCallInfo, Wire, WorkflowSpec,
+    RunStatus, RunStepInfo, RunSummary, SavePlaybookParams, TOOL_DECIDE, ToolCallInfo,
+    WORKFLOW_GET, WORKFLOW_LIST, WORKFLOW_REMOVE, WORKFLOW_RUN, WORKFLOW_SAVE, Wire,
 };
 use crate::message::decode;
 
@@ -84,35 +84,29 @@ fn wire_names_match_how_the_platforms_write_them() {
 }
 
 #[test]
-fn step_spec_kind_is_lowercase_and_model_and_instruction_are_optional() {
-    let step: StepSpec =
-        decode(super::WORKFLOW_SAVE, json!({ "name": "Check", "kind": "approval" })).unwrap();
-    assert_eq!(step.kind, StepKind::Approval);
-    assert_eq!((step.model, step.instruction.as_str()), (None, ""));
+fn catalog_has_no_hook_methods() {
+    let left: Vec<&str> =
+        CATALOG.iter().map(|spec| spec.name).filter(|name| name.starts_with("hook.")).collect();
+    assert!(left.is_empty(), "the catalog still lists {left:?}");
 }
 
 #[test]
-fn save_workflow_params_without_replaces_decode_as_a_new_workflow() {
-    let params: SaveWorkflowParams =
-        decode(super::WORKFLOW_SAVE, json!({"name": "review", "steps": []})).unwrap();
-    assert_eq!((params.workflow.name.as_str(), params.replaces), ("review", None));
-}
-
-#[test]
-fn save_workflow_params_carry_replaces_beside_the_workflow_fields() {
-    let spec = WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![] };
-    let params = SaveWorkflowParams { workflow: spec, replaces: Some("draft".into()) };
-    assert_eq!(
-        serde_json::to_value(&params).unwrap(),
-        json!({"name": "review", "description": "", "steps": [], "replaces": "draft"})
-    );
+fn catalog_lists_each_workflow_method_once_scoped_to_a_workspace() {
+    let names = [WORKFLOW_LIST, WORKFLOW_GET, WORKFLOW_SAVE, WORKFLOW_REMOVE, WORKFLOW_RUN];
+    for name in names {
+        let found: Vec<_> = CATALOG.iter().filter(|spec| spec.name == name).collect();
+        assert_eq!(found.len(), 1, "{name}");
+        assert!(found[0].errors.contains(&crate::ErrorCode::WORKSPACE_NOT_FOUND), "{name}");
+    }
 }
 
 #[test]
 fn run_info_carries_the_summary_fields_at_the_top_level() {
     let summary = RunSummary {
         id: 7,
-        workflow: "review".into(),
+        playbook: "review".into(),
+        workflow: None,
+        play: None,
         controller: "synevyr-app/0.1.0".into(),
         status: RunStatus::Waiting,
         steps_done: 1,
@@ -120,7 +114,6 @@ fn run_info_carries_the_summary_fields_at_the_top_level() {
         error: None,
         started_at: 10,
         finished_at: None,
-        started_by: None,
     };
     let info = RunInfo { summary, input: "x".into(), steps: Vec::new() };
     let value = serde_json::to_value(&info).unwrap();
@@ -236,6 +229,20 @@ fn complete_params_conversation_is_optional_and_left_off_the_wire_when_absent() 
     assert_eq!(given.conversation.as_deref(), Some("k-1"));
 }
 
+/// The daemon refuses a chat with no workspace, so the wire carries the field as given and
+/// leaves the check to it.
+#[test]
+fn complete_params_workspace_decodes_and_is_left_off_the_wire_when_absent() {
+    let message = json!([{"role": "user", "content": "hi"}]);
+    let absent: CompleteParams =
+        decode(super::SESSION_COMPLETE, json!({"messages": message})).unwrap();
+    assert_eq!(absent.workspace, None);
+    assert!(serde_json::to_value(&absent).unwrap().get("workspace").is_none());
+    let given: CompleteParams =
+        decode(super::SESSION_COMPLETE, json!({"messages": message, "workspace": 3})).unwrap();
+    assert_eq!(given.workspace, Some(3));
+}
+
 #[test]
 fn echo_is_optional_and_left_off_the_wire_when_absent() {
     let params: CompleteParams =
@@ -259,14 +266,6 @@ fn echo_goes_back_on_the_answers_message_unchanged() {
 }
 
 #[test]
-fn step_spec_playbook_is_optional_and_left_off_the_wire_when_absent() {
-    let step: StepSpec =
-        decode(super::WORKFLOW_SAVE, json!({ "name": "Draft", "kind": "model" })).unwrap();
-    assert_eq!(step.playbook, None);
-    assert!(serde_json::to_value(&step).unwrap().get("playbook").is_none());
-}
-
-#[test]
 fn playbook_spec_tools_preauthorized_and_model_are_optional_on_the_wire() {
     let spec: PlaybookSpec =
         decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
@@ -286,7 +285,14 @@ fn playbook_spec_category_is_optional_on_the_wire_and_empty_when_left_out() {
 fn playbook_info_carries_the_category_at_the_top_level() {
     let wire = json!({"name": "Recon", "category": "Defense", "instructions": "Map it."});
     let playbook: PlaybookSpec = decode(super::PLAYBOOK_SAVE, wire).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10, carpathian_level: None };
+    let info = PlaybookInfo {
+        playbook,
+        updated_at: 10,
+        carpathian_level: None,
+        workspace: None,
+        copied_from: None,
+        behind: false,
+    };
     let value = serde_json::to_value(&info).unwrap();
     assert_eq!(value["category"], json!("Defense"));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
@@ -308,7 +314,7 @@ fn playbook_info_carpathian_level_is_optional_and_left_off_the_wire_when_absent(
 fn save_playbook_params_carry_replaces_beside_the_playbook_fields() {
     let playbook: PlaybookSpec =
         decode(super::PLAYBOOK_SAVE, json!({"name": "Editor", "instructions": "Edit."})).unwrap();
-    let params = SavePlaybookParams { playbook, replaces: Some("Writer".into()) };
+    let params = SavePlaybookParams { playbook, replaces: Some("Writer".into()), workspace: None };
     let value = serde_json::to_value(&params).unwrap();
     assert_eq!(
         (value["name"].clone(), value["replaces"].clone()),
@@ -321,7 +327,14 @@ fn save_playbook_params_carry_replaces_beside_the_playbook_fields() {
 fn playbook_info_carries_the_playbook_fields_at_the_top_level() {
     let playbook: PlaybookSpec =
         decode(super::PLAYBOOK_SAVE, json!({"name": "Writer", "instructions": "Write."})).unwrap();
-    let info = PlaybookInfo { playbook, updated_at: 10, carpathian_level: None };
+    let info = PlaybookInfo {
+        playbook,
+        updated_at: 10,
+        carpathian_level: None,
+        workspace: None,
+        copied_from: None,
+        behind: false,
+    };
     let value = serde_json::to_value(&info).unwrap();
     assert_eq!((value["name"].clone(), value["updated_at"].clone()), (json!("Writer"), json!(10)));
     assert_eq!(serde_json::from_value::<PlaybookInfo>(value).unwrap(), info);
@@ -339,7 +352,6 @@ fn catalog_lists_the_playbook_errors_each_method_can_return() {
     assert!(errors(super::PLAYBOOK_REMOVE).contains(&in_use));
     assert!(errors(super::SESSION_COMPLETE).contains(&missing));
     assert!(errors(super::SESSION_COMPLETE).contains(&needs));
-    assert!(errors(super::WORKFLOW_SAVE).contains(&missing));
 }
 
 #[test]

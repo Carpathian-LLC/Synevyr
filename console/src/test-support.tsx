@@ -16,7 +16,23 @@ export function playbook(change: Partial<api.Playbook> = {}): api.Playbook {
     tools: [],
     preauthorized: [],
     model: null,
+    plays: [],
     updated_at: 0,
+    workspace: null,
+    behind: false,
+    ...change,
+  };
+}
+
+export function workspace(change: Partial<api.Workspace> = {}): api.Workspace {
+  return {
+    id: 1,
+    name: "Project",
+    description: "",
+    folder: "/home/workspaces/1",
+    files: 1,
+    bytes: 64,
+    more: false,
     ...change,
   };
 }
@@ -102,6 +118,9 @@ export function specsSent(command: string, reply: unknown): unknown[] {
   return sent;
 }
 
+export const playsSent = (sent: unknown[]) =>
+  sent.map((spec) => (spec as api.SavePlaybook).plays.map(({ name, kind }) => [name, kind]));
+
 export function refusing(command: string, field: string | undefined, message: string) {
   answer(command, () => {
     throw { code: -32602, message, field };
@@ -147,9 +166,10 @@ export const sidebarFooter = () =>
 
 export const makerLink = () => screen.getByRole("link", { name: "Carpathian AI" });
 
-export const renderSidebar = () =>
+export const renderSidebar = (activity?: string) =>
   render(() => (
     <Sidebar
+      activity={activity}
       groups={[{ label: "Work", items: [{ key: "home", label: "Home", icon: "home", count: 3 }] }]}
       current="home"
       onSelect={() => undefined}
@@ -190,7 +210,7 @@ export function toolCall(change: Partial<api.ToolCall>): api.ToolCall {
 export function fullRun(change: Partial<api.Run>): api.Run {
   return {
     id: 7,
-    workflow: "Review",
+    playbook: "Review",
     controller: "synevyr-app/0.1.0",
     status: "running",
     steps_done: 1,

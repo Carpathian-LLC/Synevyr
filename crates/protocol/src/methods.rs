@@ -7,12 +7,15 @@
 mod tests;
 
 mod accounts;
+mod connect;
+mod content;
 mod daemon;
-mod hooks;
 mod integrations;
+mod library;
 mod memories;
 mod playbooks;
 mod providers;
+mod runs;
 mod sessions;
 mod skills;
 mod spec;
@@ -24,32 +27,40 @@ mod workspaces;
 pub use accounts::{
     ACCEPTABLE_USE_POLICY, ACCESS_APPLY, ACCESS_LIST, ACCOUNT_PROGRESS, ACCOUNT_SIGN_IN,
     ACCOUNT_SIGN_OUT, ACCOUNT_STATUS, AccessResult, AccountInfo, AccountResult, ApplyParams,
-    LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS, MAX_APPLICATION_TEXT_CHARS,
-    SignInProgressParams,
+    CARPATHIAN_SIGN_UP, LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS,
+    MAX_APPLICATION_TEXT_CHARS, SignInProgressParams,
 };
+pub use connect::{
+    CONNECT_MODELS, CONNECT_PAIR_DECIDE, CONNECT_STATUS, CONNECT_TURN_OFF, CONNECT_TURN_ON,
+    CONNECT_UNPAIR, ConnectModelsParams, ConnectResult, PairDecideParams, PairingInfo, PeerInfo,
+    REMOTE_CLIENT, REMOTE_METHODS, UnpairParams,
+};
+pub use content::{CONTENT_REFRESH, CONTENT_STATUS, ContentStatus};
 pub use daemon::{StatusResult, VersionParams, VersionResult};
-pub use hooks::{
-    HOOK_LIST, HOOK_NOTIFIED, HOOK_REMOVE, HOOK_SAVE, HOOK_WATCH, HookAction, HookEvent, HookInfo,
-    HookNotice, HookNotifiedParams, HookParams, HookSpec, HookStart, HooksResult, ListHooksParams,
-    MAX_HOOK_DEPTH, SaveHookParams,
-};
 pub use integrations::{
     AddIntegrationParams, INTEGRATION_ADD, INTEGRATION_LIST, INTEGRATION_PROGRESS,
     INTEGRATION_REFRESH, INTEGRATION_REMOVE, IntegrationInfo, IntegrationKind, IntegrationParams,
     IntegrationProgressParams, IntegrationStage, IntegrationsResult, ServerSpec, VariableNames,
     given_twice, is_variable, not_a_variable, variable_field,
 };
+pub use library::{CopyPlaybookParams, PLAYBOOK_COPY, PLAYBOOK_UPDATE, UpdatePlaybookParams};
 pub use memories::{
     KeepMemoryParams, ListMemoriesParams, MAX_MEMORY_CHARS, MEMORY_KEEP, MEMORY_LIST,
-    MEMORY_REMOVE, MEMORY_WRITE, MemoriesResult, MemoryInfo, MemoryState, RemoveMemoryParams,
-    WriteMemoryParams,
+    MEMORY_PROMOTE, MEMORY_REMOVE, MEMORY_WRITE, MemoriesResult, MemoryInfo, MemoryState,
+    PromoteMemoryParams, RemoveMemoryParams, WriteMemoryParams,
 };
 pub use playbooks::{
-    PlaybookInfo, PlaybookSpec, PlaybooksResult, RemovePlaybookParams, SavePlaybookParams,
+    PLAYBOOK_RUN, PlayKind, PlaySpec, PlaybookInfo, PlaybookSpec, PlaybooksResult,
+    RemovePlaybookParams, RunPlaybookParams, SavePlaybookParams,
 };
 pub use providers::{
     AddProviderParams, CatalogEntry, CatalogResult, ModelInfo, ModelsResult, ProviderFailure,
     ProviderInfo, ProvidersResult, RemoveProviderParams, Wire,
+};
+pub use runs::{
+    ApproveRunParams, BLOCKED_TOOL, GOAL_TOOL, GoalCheck, GoalVerdict, ListRunsParams, MAX_TURNS,
+    RUN_STEER, RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary,
+    RunsResult, SteerRunParams, StepKind, StepStatus,
 };
 pub use sessions::{CancelParams, ChatMessage, CompleteParams, CompleteResult, DeltaParams, Role};
 pub use skills::{
@@ -67,15 +78,17 @@ pub use tools::{
     PERSON_CLIENTS, ToolCallInfo, ToolCallParams, ToolInfo, ToolsResult, is_person_client,
 };
 pub use workflows::{
-    ApproveRunParams, GOAL_TOOL, GoalCheck, GoalVerdict, ListRunsParams, MAX_TURNS, RUN_STEER,
-    RemoveWorkflowParams, RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary,
-    RunWorkflowParams, RunsResult, SaveWorkflowParams, SteerRunParams, StepKind, StepSpec,
-    StepStatus, WorkflowInfo, WorkflowSpec, WorkflowsResult,
+    Arrow, ArrowRule, BoxWork, ListWorkflowsParams, MAX_BOXES, RunWorkflowParams,
+    SaveWorkflowParams, WORKFLOW_GET, WORKFLOW_LIST, WORKFLOW_REMOVE, WORKFLOW_RUN, WORKFLOW_SAVE,
+    WorkflowBox, WorkflowInfo, WorkflowParams, WorkflowSpec, WorkflowsResult,
 };
 pub use workspaces::{
-    MAX_SHOWN_BYTES, WORKSPACE_CLEAR, WORKSPACE_DELETE, WORKSPACE_FILES, WORKSPACE_LIST,
-    WORKSPACE_READ, WorkspaceFile, WorkspaceFileParams, WorkspaceFilesResult, WorkspaceInfo,
-    WorkspaceParams, WorkspaceText, WorkspacesResult,
+    CreateWorkspaceParams, MAX_SHOWN_BYTES, MakeWorkspacePathParams, MoveWorkspacePathParams,
+    RenameWorkspaceParams, SaveWorkspaceFileParams, WORKSPACE_CLEAR, WORKSPACE_CREATE,
+    WORKSPACE_DELETE, WORKSPACE_FILES, WORKSPACE_LIST, WORKSPACE_MAKE, WORKSPACE_MOVE,
+    WORKSPACE_READ, WORKSPACE_REMOVE, WORKSPACE_RENAME, WORKSPACE_SAVE, WorkspaceFile,
+    WorkspaceFileParams, WorkspaceFilesResult, WorkspaceInfo, WorkspaceParams, WorkspacePath,
+    WorkspaceText, WorkspacesResult,
 };
 
 use crate::ErrorCode;
@@ -102,14 +115,6 @@ pub const SESSION_DELTA: &str = "session.delta";
 pub const SESSION_TOOL: &str = "session.tool";
 /// Notification: stop a request in flight, including the upstream call it made.
 pub const CANCEL: &str = "$/cancel";
-/// Saves a new or edited workflow, never over another one.
-pub const WORKFLOW_SAVE: &str = "workflow.save";
-/// Lists every workflow with its most recent run.
-pub const WORKFLOW_LIST: &str = "workflow.list";
-/// Deletes a workflow. Its past runs are kept.
-pub const WORKFLOW_REMOVE: &str = "workflow.remove";
-/// Starts a run of a workflow and answers at once with the run's number.
-pub const WORKFLOW_RUN: &str = "workflow.run";
 /// Lists recent runs and every run still waiting for approval, newest first.
 pub const RUN_LIST: &str = "run.list";
 /// Reports one run with every step and its output.
@@ -134,7 +139,7 @@ pub const TOOL_AUTO: &str = "tool.auto";
 pub const PLAYBOOK_LIST: &str = "playbook.list";
 /// Saves a new or edited playbook, never over another one.
 pub const PLAYBOOK_SAVE: &str = "playbook.save";
-/// Deletes a playbook no saved workflow uses.
+/// Deletes a playbook no workflow uses.
 pub const PLAYBOOK_REMOVE: &str = "playbook.remove";
 
 /// Every method, in the order the method index lists them.
@@ -217,6 +222,8 @@ pub const CATALOG: &[MethodSpec] = &[
             ErrorCode::ROUND_LIMIT,
             ErrorCode::PLAYBOOK_NOT_FOUND,
             ErrorCode::PLAYBOOK_NEEDS_TOOLS,
+            ErrorCode::INVALID_PARAMS,
+            ErrorCode::WORKSPACE_NOT_FOUND,
             ErrorCode::CANCELLED,
         ],
     },
@@ -243,46 +250,6 @@ pub const CATALOG: &[MethodSpec] = &[
         params: "CancelParams",
         result: "-",
         errors: &[],
-    },
-    MethodSpec {
-        name: WORKFLOW_SAVE,
-        direction: Direction::Request,
-        summary: "Saves a new or edited workflow, never over another one.",
-        params: "SaveWorkflowParams",
-        result: "WorkflowInfo",
-        errors: &[
-            ErrorCode::NOT_NEGOTIATED,
-            ErrorCode::WORKFLOW_EXISTS,
-            ErrorCode::PLAYBOOK_NOT_FOUND,
-        ],
-    },
-    MethodSpec {
-        name: WORKFLOW_LIST,
-        direction: Direction::Request,
-        summary: "Lists every workflow with its most recent run.",
-        params: "none",
-        result: "WorkflowsResult",
-        errors: &[ErrorCode::NOT_NEGOTIATED],
-    },
-    MethodSpec {
-        name: WORKFLOW_REMOVE,
-        direction: Direction::Request,
-        summary: "Deletes a workflow. Its past runs are kept.",
-        params: "RemoveWorkflowParams",
-        result: "none",
-        errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::WORKFLOW_NOT_FOUND],
-    },
-    MethodSpec {
-        name: WORKFLOW_RUN,
-        direction: Direction::Request,
-        summary: "Starts a run of a workflow and answers at once with the run.",
-        params: "RunWorkflowParams",
-        result: "RunSummary",
-        errors: &[
-            ErrorCode::NOT_NEGOTIATED,
-            ErrorCode::INVALID_PARAMS,
-            ErrorCode::WORKFLOW_NOT_FOUND,
-        ],
     },
     MethodSpec {
         name: RUN_LIST,
@@ -339,7 +306,7 @@ pub const CATALOG: &[MethodSpec] = &[
         result: "RunSummary",
         errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::RUN_NOT_FOUND, ErrorCode::CANCELLED],
     },
-    workflows::STEER,
+    runs::STEER,
     tools::LIST,
     tools::GRADE,
     tools::DECIDE,
@@ -347,15 +314,13 @@ pub const CATALOG: &[MethodSpec] = &[
     playbooks::LIST,
     playbooks::SAVE,
     playbooks::REMOVE,
+    playbooks::RUN,
+    library::COPY,
+    library::UPDATE,
     suggestions::SUGGEST,
     suggestions::LIST,
     suggestions::KEEP,
     suggestions::DISCARD,
-    hooks::LIST,
-    hooks::SAVE,
-    hooks::REMOVE,
-    hooks::WATCH,
-    hooks::NOTIFIED,
     integrations::LIST,
     integrations::ADD,
     integrations::PROGRESS,
@@ -367,16 +332,36 @@ pub const CATALOG: &[MethodSpec] = &[
     memories::LIST,
     memories::KEEP,
     memories::WRITE,
+    memories::PROMOTE,
     memories::REMOVE,
+    workspaces::CREATE,
     workspaces::LIST,
+    workspaces::RENAME,
+    workspaces::REMOVE,
     workspaces::FILES,
     workspaces::READ,
+    workspaces::SAVE,
+    workspaces::MAKE,
+    workspaces::MOVE,
     workspaces::DELETE,
     workspaces::CLEAR,
+    workflows::LIST,
+    workflows::GET,
+    workflows::SAVE,
+    workflows::REMOVE,
+    workflows::RUN,
     accounts::STATUS,
     accounts::SIGN_IN,
     accounts::PROGRESS,
     accounts::SIGN_OUT,
     accounts::LIST,
     accounts::APPLY,
+    content::STATUS,
+    content::REFRESH,
+    connect::STATUS,
+    connect::TURN_ON,
+    connect::TURN_OFF,
+    connect::PAIR_DECIDE,
+    connect::UNPAIR,
+    connect::MODELS,
 ];

@@ -1,22 +1,23 @@
-//! Memories: facts a playbook carries into later answers. A model suggests them; only the
-//! ones a person keeps reach a model.
+//! Memories: facts carried into later answers. A project memory belongs to one workspace and a
+//! platform memory to every answer. A model suggests them; only the ones a person keeps reach a
+//! model.
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, KeepMemoryParams, ListMemoriesParams, MemoriesResult, MemoryInfo, RemoveMemoryParams,
-    WriteMemoryParams,
+    self, KeepMemoryParams, ListMemoriesParams, MemoriesResult, MemoryInfo, PromoteMemoryParams,
+    RemoveMemoryParams, WriteMemoryParams,
 };
 
 use super::Client;
 use crate::ClientError;
 
 impl Client {
-    /// The memories `params` picks: one playbook's or every playbook's, suggested, kept or
-    /// both, newest first.
+    /// The memories `params` picks: one workspace's project memories, the platform memories,
+    /// both, or every memory, suggested, kept or both, newest first.
     ///
     /// # Errors
     ///
-    /// Fails with `PLAYBOOK_NOT_FOUND` when no playbook has the name given.
+    /// Fails with `WORKSPACE_NOT_FOUND` when no workspace has the id given.
     pub async fn memories(
         &mut self,
         params: &ListMemoriesParams,
@@ -39,17 +40,26 @@ impl Client {
         self.call(methods::MEMORY_KEEP, params).await
     }
 
-    /// Saves a kept memory for a playbook.
+    /// Saves a kept memory for a workspace, or for the whole platform without one.
     ///
     /// # Errors
     ///
-    /// Fails with `INVALID_PARAMS` when the text is blank or too long, or `PLAYBOOK_NOT_FOUND`
-    /// when no playbook has that name.
+    /// Fails with `INVALID_PARAMS` when the text is blank or too long, or `WORKSPACE_NOT_FOUND`
+    /// when no workspace has the id given.
     pub async fn write_memory(
         &mut self,
         params: &WriteMemoryParams,
     ) -> Result<MemoryInfo, ClientError> {
         self.call(methods::MEMORY_WRITE, params).await
+    }
+
+    /// Makes memory `id` a platform memory, so every answer reads it once it's kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `MEMORY_NOT_FOUND` when no memory has that id.
+    pub async fn promote_memory(&mut self, id: u64) -> Result<MemoryInfo, ClientError> {
+        self.call(methods::MEMORY_PROMOTE, &PromoteMemoryParams { id }).await
     }
 
     /// Discards a suggested memory or forgets a kept one.

@@ -13,16 +13,16 @@ pub(super) const MATH_CALCULATE: &str = "Works out an arithmetic expression and 
     the functions sqrt, abs, round, floor, ceil, ln, log10, exp, sin, cos and tan (in radians), \
     and the constants pi and e.";
 
-pub(super) const MEMORY_SEARCH: &str = "Searches the memories a person kept for this playbook, \
-    including older ones the system message leaves out. Returns the kept memories that hold any \
-    of the words, the best matches first.";
+pub(super) const MEMORY_SEARCH: &str = "Searches the memories a person kept for this workspace \
+    and for every answer, including older ones the system message leaves out. Returns the kept \
+    memories that hold any of the words, the best matches first.";
 
 pub(super) const MEMORY_SUGGEST: &str = "Suggests one short fact worth remembering in later \
-    answers in this role, such as who the reader is or which tools the team runs. A person \
+    answers in this workspace, such as who the reader is or which tools the team runs. A person \
     decides whether to keep it; until then no answer sees it. Never suggest secrets or \
     passwords.";
 
-pub(super) const RUNS_READ_OUTPUT: &str = "Reads what a Synevyr workflow run produced: its \
+pub(super) const RUNS_READ_OUTPUT: &str = "Reads what a run of a Synevyr playbook produced: its \
     status, and each step's name, status and output. Give `step` for one step's alone; steps \
     count from 0.";
 

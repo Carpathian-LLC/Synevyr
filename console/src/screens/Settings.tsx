@@ -110,7 +110,7 @@ export function Settings() {
   return (
     <Page
       title="Settings"
-      lead="The background service that routes every request and runs every workflow."
+      lead="The part of Synevyr that runs in the background and does the work."
     >
       <CardList>
         <DesktopApp />

@@ -1,7 +1,8 @@
-//! The folders models keep files and run code in: one shared by answers that use no playbook,
-//! and one for each playbook, under the home's workspaces folder. Each playbook's folder is
-//! named by the number the store gives it, so a name no file system takes still has a folder,
-//! and the folder of a removed playbook is deleted the next time the workspaces are listed.
+//! The folders models keep files and run code in, one for each workspace the person made,
+//! under the home's workspaces folder. Each is named by the workspace's id, so a name no file
+//! system takes still has a folder, and is laid out like a small repository: a `README.md`
+//! with the workspace's name and description, and `files` and `notes` folders. The folder of a
+//! removed workspace is deleted when it's removed, or the next time the workspaces are listed.
 
 #[cfg(test)]
 mod tests;
@@ -13,22 +14,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use synevyr_protocol::Home;
+use synevyr_protocol::methods::MAX_SHOWN_BYTES;
 use synevyr_protocol::python::{ARCHIVE, BUNDLED_IN, FETCHED_IN, UNPACKED_FOR_TESTS};
 use synevyr_sandbox::{Folder, Python, Sandbox, SandboxError};
 use tokio::sync::OnceCell;
 
-use crate::state::{Numbered, StateError, Store};
+use crate::state::{Numbered, StateError, Store, WorkspaceRename, WorkspaceRow};
 
-/// The folder of the workspace answers with no playbook share.
-const GENERAL: &str = "general";
+/// The file that says what a workspace is for.
+const README: &str = "README.md";
 
-/// What a playbook's folder is named before its number.
-const PLAYBOOK_PREFIX: &str = "playbook-";
+/// The folders a new workspace starts with.
+const LAYOUT: [&str; 2] = ["files", "notes"];
+
+/// The line under a new workspace's description that says where things go.
+const LAYOUT_NOTE: &str = "Keep this project's files in `files/` and notes about it in `notes/`.";
 
 /// Why a workspace operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceError {
-    /// The store couldn't say which folder a playbook's workspace is.
+    /// The store couldn't save or find the workspace.
     #[error(transparent)]
     Store(#[from] StateError),
     /// The folder refused the operation, or the runtime couldn't run.
@@ -113,45 +118,126 @@ impl Workspaces {
         Self::new(root.to_path_buf(), PythonRuntime::fetched())
     }
 
-    /// The workspace answers with no playbook share.
+    /// The folder of the workspace with id `id`.
     #[must_use]
-    pub fn general(&self) -> Folder {
-        Folder::at(self.root.join(GENERAL))
+    pub fn folder(&self, id: u64) -> Folder {
+        Folder::at(self.root.join(id.to_string()))
     }
 
-    /// The workspace of `playbook`, or the general one when there's none. `None` when no
-    /// playbook has that name.
+    /// The workspace with id `id` and its folder, or `None` when there's no such workspace.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read or written.
+    /// Fails when the store can't be read.
     pub async fn of(
         &self,
         store: &Store,
-        playbook: Option<&str>,
-    ) -> Result<Option<Folder>, StateError> {
-        let Some(playbook) = playbook else {
-            return Ok(Some(self.general()));
-        };
-        Ok(store.playbook_workspace(playbook).await?.map(|number| self.numbered(number)))
+        id: u64,
+    ) -> Result<Option<(WorkspaceRow, Folder)>, StateError> {
+        Ok(store.workspace(id).await?.map(|row| (row, self.folder(id))))
     }
 
-    /// Every workspace: the general one first, then each playbook's by its name. Deletes the
-    /// folder of each playbook removed since the last time.
+    /// Every workspace by name, with its folder. Deletes the folder of each workspace removed
+    /// whose folder outlived it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn every(&self, store: &Store) -> Result<Vec<(WorkspaceRow, Folder)>, StateError> {
+        let numbered = store.workspaces().await?;
+        let root = self.root.clone();
+        let held = numbered.clone();
+        if let Err(error) = tokio::task::spawn_blocking(move || prune(&root, &held)).await {
+            tracing::warn!(%error, "could not delete removed workspaces' folders");
+        }
+        let folders = numbered.workspaces.into_iter().map(|row| {
+            let folder = self.folder(row.id);
+            (row, folder)
+        });
+        Ok(folders.collect())
+    }
+
+    /// Saves a workspace named `name` and makes its folder, or returns `None` when another
+    /// workspace has that name. When the folder can't be made, the workspace isn't kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written or the folder can't be made.
+    pub async fn create(
+        &self,
+        store: &Store,
+        name: &str,
+        description: &str,
+    ) -> Result<Option<(WorkspaceRow, Folder)>, WorkspaceError> {
+        let Some(row) = store.create_workspace(name, description).await? else {
+            return Ok(None);
+        };
+        let folder = self.folder(row.id);
+        let (target, text) = (folder.clone(), readme(name, description));
+        if let Err(error) = blocking(move || lay_out(&target, &text)).await {
+            store.remove_workspace(row.id).await?;
+            return Err(error);
+        }
+        Ok(Some((row, folder)))
+    }
+
+    /// Gives the workspace with id `id` the name `name`, and its `README.md` the new heading
+    /// when it still starts with the old one.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be read or written.
-    pub async fn every(&self, store: &Store) -> Result<Vec<(Option<String>, Folder)>, StateError> {
-        let numbered = store.playbook_workspaces().await?;
-        let root = self.root.clone();
-        let held = numbered.clone();
-        if let Err(error) = tokio::task::spawn_blocking(move || prune(&root, &held)).await {
-            tracing::warn!(%error, "could not delete removed playbooks' workspaces");
+    pub async fn rename(
+        &self,
+        store: &Store,
+        id: u64,
+        name: &str,
+    ) -> Result<WorkspaceRename, StateError> {
+        let renamed = store.rename_workspace(id, name).await?;
+        if let WorkspaceRename::Renamed { old } = &renamed {
+            let (folder, old, name) = (self.folder(id), old.clone(), name.to_owned());
+            if let Err(error) = blocking(move || retitle(&folder, &old, &name)).await {
+                tracing::warn!(%error, "could not put a workspace's new name in its README.md");
+            }
         }
-        let playbooks = numbered.playbooks.into_iter();
-        let playbooks = playbooks.map(|(name, number)| (Some(name), self.numbered(number)));
-        Ok(std::iter::once((None, self.general())).chain(playbooks).collect())
+        Ok(renamed)
+    }
+
+    /// Deletes everything in the folder of `row`'s workspace, then lays it out again the way
+    /// [`Workspaces::create`] does, so it holds a fresh `README.md`, `files/` and `notes/`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the folder can't be emptied or laid out again.
+    pub async fn clear(&self, row: &WorkspaceRow) -> Result<(), WorkspaceError> {
+        let (folder, text) = (self.folder(row.id), readme(&row.name, &row.description));
+        blocking(move || {
+            folder.clear()?;
+            lay_out(&folder, &text)
+        })
+        .await
+    }
+
+    /// Removes the workspace with id `id` and deletes its folder. Returns whether there was
+    /// one. A folder that can't be deleted now is deleted the next time the workspaces are
+    /// listed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written.
+    pub async fn remove(&self, store: &Store, id: u64) -> Result<bool, StateError> {
+        if !store.remove_workspace(id).await? {
+            return Ok(false);
+        }
+        let folder = self.folder(id).root().to_path_buf();
+        let deleted = tokio::task::spawn_blocking(move || match fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+            _ => Ok(()),
+        });
+        if let Err(error) = deleted.await.map_err(|error| error.to_string()).and_then(|done| done) {
+            tracing::warn!(%error, "could not delete a removed workspace");
+        }
+        Ok(true)
     }
 
     /// The Python runtime, unpacked and compiled the first time it's asked for. A failure is
@@ -173,11 +259,6 @@ impl Workspaces {
             .await?;
         Ok(Arc::clone(python))
     }
-
-    /// The folder of the playbook workspace numbered `number`.
-    fn numbered(&self, number: u64) -> Folder {
-        Folder::at(self.root.join(format!("{PLAYBOOK_PREFIX}{number}")))
-    }
 }
 
 /// Runs `work` on a blocking thread, since every file operation blocks.
@@ -196,19 +277,61 @@ where
         .map_err(WorkspaceError::from)
 }
 
-/// Deletes each playbook folder under `root` whose number no playbook in `numbered` holds. A
-/// number above `numbered.highest` belongs to a playbook made since, so its folder stays.
+/// A new workspace's `README.md`: its name as the heading, the description under it when it
+/// has one, then where things go.
+fn readme(name: &str, description: &str) -> String {
+    let description = description.trim();
+    let about = if description.is_empty() { String::new() } else { format!("{description}\n\n") };
+    format!("# {name}\n\n{about}{LAYOUT_NOTE}\n")
+}
+
+/// Writes `readme` into `folder` and makes the folders a workspace starts with.
+fn lay_out(folder: &Folder, readme: &str) -> Result<(), SandboxError> {
+    folder.write(README, readme)?;
+    for name in LAYOUT {
+        let path = folder.root().join(name);
+        fs::create_dir_all(&path).map_err(|reason| SandboxError::Io {
+            action: "make",
+            path,
+            reason,
+        })?;
+    }
+    Ok(())
+}
+
+/// Swaps the `# old` heading at the top of `folder`'s `README.md` for `# name`. A README that
+/// is gone, isn't text, or starts some other way is left as it is.
+fn retitle(folder: &Folder, old: &str, name: &str) -> Result<(), SandboxError> {
+    let contents = match folder.read(README, MAX_SHOWN_BYTES) {
+        Ok(contents) => contents,
+        Err(SandboxError::NotFound(_)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let new =
+        contents.text.filter(|_| !contents.truncated).and_then(|text| retitled(&text, old, name));
+    new.map_or(Ok(()), |text| folder.write(README, &text).map(drop))
+}
+
+/// `text` with its first line `# old` swapped for `# name`, or `None` when it doesn't start
+/// with that line.
+fn retitled(text: &str, old: &str, name: &str) -> Option<String> {
+    let rest = text.strip_prefix(&format!("# {old}"))?;
+    (rest.is_empty() || rest.starts_with('\n')).then(|| format!("# {name}{rest}"))
+}
+
+/// Deletes each folder under `root` named by an id no workspace in `numbered` holds. An id
+/// above `numbered.highest` belongs to a workspace made since, so its folder stays.
 fn prune(root: &Path, numbered: &Numbered) {
-    let held: HashSet<u64> = numbered.playbooks.iter().map(|(_, number)| *number).collect();
+    let held: HashSet<u64> = numbered.workspaces.iter().map(|row| row.id).collect();
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(number) = name.to_str().and_then(playbook_number) else {
+        let Some(id) = name.to_str().and_then(folder_id) else {
             continue;
         };
-        if number > numbered.highest || held.contains(&number) {
+        if id > numbered.highest || held.contains(&id) {
             continue;
         }
         if let Err(error) = fs::remove_dir_all(entry.path()) {
@@ -218,8 +341,8 @@ fn prune(root: &Path, numbered: &Numbered) {
     }
 }
 
-/// The number in a playbook folder's `name`, or `None` when it isn't one.
-fn playbook_number(name: &str) -> Option<u64> {
-    let number = name.strip_prefix(PLAYBOOK_PREFIX)?.parse().ok()?;
-    (name == format!("{PLAYBOOK_PREFIX}{number}")).then_some(number)
+/// The id a workspace folder's `name` holds, or `None` when it isn't one, such as `07`.
+fn folder_id(name: &str) -> Option<u64> {
+    let id: u64 = name.parse().ok()?;
+    (name == id.to_string()).then_some(id)
 }

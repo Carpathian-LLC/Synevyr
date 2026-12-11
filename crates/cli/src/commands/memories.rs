@@ -1,5 +1,6 @@
-//! `synevyr memory`: facts a playbook carries into later answers. A model can only suggest
-//! one, and it reaches no model until you keep it.
+//! `synevyr memory`: facts later answers read. A project memory belongs to one workspace, and a
+//! platform memory reaches every answer. A model can only suggest one, and it reaches no model
+//! until you keep it.
 
 use synevyr_protocol::Home;
 use synevyr_protocol::methods::{
@@ -19,10 +20,11 @@ pub async fn memories(home: &Home, params: &ListMemoriesParams) -> anyhow::Resul
         );
         return Ok(());
     }
-    let mut rows = vec![vec!["ID".into(), "PLAYBOOK".into(), "STATE".into(), "TEXT".into()]];
+    let mut rows = vec![vec!["ID".into(), "FOR".into(), "STATE".into(), "TEXT".into()]];
     rows.extend(memories.into_iter().map(|memory| {
         let text = memory.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        vec![memory.id.to_string(), memory.playbook, state_of(memory.state).to_owned(), text]
+        let kept_for = memory.workspace.map_or_else(|| "platform".into(), workspace_of);
+        vec![memory.id.to_string(), kept_for, state_of(memory.state).to_owned(), text]
     }));
     output::columns(&rows);
     Ok(())
@@ -42,6 +44,13 @@ pub async fn write_memory(home: &Home, params: &WriteMemoryParams) -> anyhow::Re
     Ok(())
 }
 
+/// `synevyr memory promote`: a project memory becomes a platform memory.
+pub async fn promote_memory(home: &Home, id: u64) -> anyhow::Result<()> {
+    let promoted = connect(home).await?.promote_memory(id).await?;
+    output::line(&format!("Memory {} is now a platform memory.", promoted.id));
+    Ok(())
+}
+
 /// `synevyr memory remove`.
 pub async fn remove_memory(home: &Home, id: u64) -> anyhow::Result<()> {
     connect(home).await?.remove_memory(id).await?;
@@ -57,7 +66,15 @@ const fn state_of(state: MemoryState) -> &'static str {
     }
 }
 
+/// How the CLI names the workspace with the id `id`, such as `workspace 1`.
+fn workspace_of(id: u64) -> String {
+    format!("workspace {id}")
+}
+
 /// What `keep` and `write` print once `memory` is kept.
 fn kept_line(memory: &MemoryInfo) -> String {
-    format!("Kept memory {} for {}.", memory.id, memory.playbook)
+    memory.workspace.map_or_else(
+        || format!("Kept platform memory {}.", memory.id),
+        |workspace| format!("Kept memory {} for {}.", memory.id, workspace_of(workspace)),
+    )
 }

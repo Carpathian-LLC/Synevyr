@@ -1,5 +1,5 @@
 //! Conformance: every model call leaves one line in the model log, with what was sent and the
-//! clean reply, whether it came from a client or a workflow step.
+//! clean reply, whether it came from a client or a Play in a run.
 
 #![expect(
     clippy::unwrap_used,
@@ -11,12 +11,11 @@ use std::future::pending;
 use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::methods::{
-    ChatMessage, CompleteParams, Grade, Role, SaveWorkflowParams, StepKind, StepSpec, ToolCallInfo,
-    Wire, WorkflowSpec,
+    ChatMessage, CompleteParams, Grade, Role, SavePlaybookParams, ToolCallInfo, Wire,
 };
 use synevyr_testkit::{
-    FakeProvider, INPUT_TOKENS, OUTPUT_TOKENS, Reply, TestDaemon, call, connected_daemon_through,
-    instructions_of, watched,
+    FakeProvider, INPUT_TOKENS, OUTPUT_TOKENS, Reply, TestDaemon, WORKSPACE, call,
+    connected_daemon_through, instructions_of, model_play, playbook_of, run_of, watched,
 };
 
 /// A key distinctive enough that finding it anywhere in the log means it leaked.
@@ -35,6 +34,7 @@ fn hello() -> CompleteParams {
         messages: vec![ChatMessage { role: Role::User, content: "hello".into(), echo: None }],
         playbook: None,
         conversation: None,
+        workspace: Some(WORKSPACE),
     }
 }
 
@@ -159,37 +159,38 @@ async fn model_log_provider_error_that_echoes_the_key_holds_no_key() {
     assert!(lines[0].contains("Incorrect API key provided"), "{}", lines[0]);
 }
 
-/// A workflow called `review` with one model step, `Draft`.
-fn review() -> SaveWorkflowParams {
-    let step = StepSpec {
-        name: "Draft".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Write it.".into(),
-        playbook: None,
-    };
-    let workflow =
-        WorkflowSpec { name: "review".into(), description: String::new(), steps: vec![step] };
-    SaveWorkflowParams { workflow, replaces: None }
+/// A playbook called `review`, offering `math.calculate`, with one model Play, `Draft`.
+fn review() -> SavePlaybookParams {
+    playbook_of("review", &["math.calculate"], vec![model_play("Draft", "Write it.")])
+}
+
+/// Saves [`review`] and starts a run of it on "the brief", returning the run's number.
+async fn review_run(client: &mut Client) -> u64 {
+    client.save_playbook(&review()).await.unwrap();
+    client.run_playbook(&run_of("review", "the brief")).await.unwrap().id
 }
 
 #[tokio::test]
-async fn model_log_workflow_step_records_its_run_step_and_controller() {
+async fn model_log_play_records_its_run_step_and_controller() {
     let reply = Reply::Text(vec!["draft".into()]);
     let (daemon, mut client, _fake) = connect(Wire::Gemini, "gemini", reply).await;
-    client.save_workflow(&review()).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    watched(&mut client, run.id).await;
+    let run = review_run(&mut client).await;
+    let system = instructions_of(&mut client, "review").await;
+    watched(&mut client, run).await;
     let lines = logged(daemon).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line = parsed(&lines[0]);
     assert_eq!(
         (&line["run"], &line["step"], &line["step_name"], &line["client"]),
-        (&json!(run.id), &json!(0), &json!("Draft"), &json!("synevyr-testkit/0"))
+        (&json!(run), &json!(0), &json!("Draft"), &json!("synevyr-testkit/0"))
     );
     assert_eq!(
         line["messages"],
-        json!([{ "role": "system", "content": "Write it." }, { "role": "user", "content": "the brief" }])
+        json!([
+            { "role": "system", "content": system },
+            { "role": "system", "content": "Write it." },
+            { "role": "user", "content": "the brief" }
+        ])
     );
     assert_eq!((&line["text"], &line["finish_reason"]), (&json!("draft"), &json!("STOP")));
 }
@@ -210,7 +211,10 @@ async fn model_log_tool_round_is_one_line_each_with_that_rounds_calls_and_result
         (&json!("math.calculate"), &json!({"expression": "6*7"}), &json!("done"), &json!("42"))
     );
     assert_eq!((&second["text"], second.get("calls")), (&json!("It is 42."), None));
-    assert!(second.get("messages").is_none(), "{second}");
+    let added = second["messages"].as_array().unwrap();
+    let note = added[0]["content"].as_str().unwrap();
+    assert_eq!((added.len(), &added[0]["role"]), (1, &json!("user")), "{second}");
+    assert!(note.starts_with("You've used 1 of your 16 turns, so 15 are left."), "{note}");
 }
 
 #[tokio::test]
@@ -220,13 +224,12 @@ async fn model_log_round_resumed_after_restart_has_a_line_for_its_calls_settling
     let reply = Reply::Calls { said, calls, answer: vec!["It is 42.".into()] };
     let (daemon, mut client, _fake) = connect(Wire::OpenAi, "openai", reply).await;
     client.grade_tool("math.calculate", Grade::G2).await.unwrap();
-    client.save_workflow(&review()).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    watched(&mut client, run.id).await;
+    let run = review_run(&mut client).await;
+    watched(&mut client, run).await;
     let daemon = daemon.restart().await.unwrap();
     let mut client = daemon.client().await.unwrap();
-    client.approve_run(run.id, true).await.unwrap();
-    watched(&mut client, run.id).await;
+    client.approve_run(run, true).await.unwrap();
+    watched(&mut client, run).await;
     let lines: Vec<Value> = logged(daemon).await.iter().map(|line| parsed(line)).collect();
     let resumed: Vec<&Value> = lines.iter().filter(|line| line.get("resumed").is_some()).collect();
     assert_eq!(resumed.len(), 1, "{lines:?}");
@@ -269,10 +272,9 @@ async fn model_log_run_cancelled_while_a_call_waits_records_the_call_as_stopped(
     // The store stops the call as the run ends, so the line says the same.
     let (daemon, mut client, _fake) = connect(Wire::OpenAi, "openai", Reply::six_sevens()).await;
     client.grade_tool("math.calculate", Grade::G2).await.unwrap();
-    client.save_workflow(&review()).await.unwrap();
-    let run = client.run_workflow("review", "the brief").await.unwrap();
-    watched(&mut client, run.id).await;
-    client.cancel_run(run.id).await.unwrap();
+    let run = review_run(&mut client).await;
+    watched(&mut client, run).await;
+    client.cancel_run(run).await.unwrap();
     let lines = logged(daemon).await;
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(first_call_status(&lines), "stopped", "{lines:?}");

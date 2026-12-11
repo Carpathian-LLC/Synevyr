@@ -1,5 +1,5 @@
 //! Conformance: the check a second model makes when a model step reports its goal met
-//! (`workflow.run` with `max_turns`). The check asks once with no tools, and its verdict shows
+//! (`playbook.run` with `max_turns`). The check asks once with no tools, and its verdict shows
 //! on the step beside the model's own report.
 
 #![expect(
@@ -10,11 +10,11 @@
 use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::methods::{
-    CallStatus, GoalCheck, GoalVerdict, RunInfo, RunStatus, RunWorkflowParams, SaveWorkflowParams,
-    StepKind, StepSpec, StepStatus, WorkflowSpec,
+    CallStatus, GoalCheck, GoalVerdict, RunInfo, RunPlaybookParams, RunStatus, StepStatus,
 };
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, call, connected_daemon, results_sent, tools_offered, watched,
+    FakeProvider, Reply, TestDaemon, call, connected_daemon, model_play, playbook_of, results_sent,
+    run_of, tools_offered, watched,
 };
 
 /// The step's goal.
@@ -50,24 +50,12 @@ async fn checked(
     (daemon, fake, run)
 }
 
-/// Saves a one-model-step workflow `goal` and starts a run of it with `max_turns`.
+/// Saves a playbook `goal` with one model Play and starts a run of it with `max_turns`.
 async fn start(client: &mut Client, max_turns: u32) -> u64 {
-    let step = StepSpec {
-        name: "Work".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: GOAL.into(),
-        playbook: None,
-    };
-    let workflow =
-        WorkflowSpec { name: "goal".into(), description: String::new(), steps: vec![step] };
-    client.save_workflow(&SaveWorkflowParams { workflow, replaces: None }).await.unwrap();
-    let params = RunWorkflowParams {
-        workflow: "goal".into(),
-        input: INPUT.into(),
-        max_turns: Some(max_turns),
-    };
-    client.start_run(&params).await.unwrap().id
+    let goal = playbook_of("goal", &[], vec![model_play("Work", GOAL)]);
+    client.save_playbook(&goal).await.unwrap();
+    let params = RunPlaybookParams { max_turns: Some(max_turns), ..run_of("goal", INPUT) };
+    client.run_playbook(&params).await.unwrap().id
 }
 
 #[tokio::test]

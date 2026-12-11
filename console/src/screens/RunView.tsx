@@ -21,11 +21,7 @@ export interface RunViewProps {
 }
 
 function startedBy(run: api.Run | undefined): string {
-  if (!run) return "";
-  const hook = run.started_by;
-  return hook
-    ? `, started by hook ${hook.hook} after run ${hook.run}`
-    : `, started by ${run.controller}`;
+  return run ? `, started by ${run.controller}` : "";
 }
 
 export function RunView(props: RunViewProps) {
@@ -103,9 +99,14 @@ export function RunView(props: RunViewProps) {
     return listed ? api.playbookModel(listed, step.playbook) : undefined;
   };
 
+  const title = () => {
+    const current = run();
+    return current ? api.runName(current) : "Run";
+  };
+
   return (
     <Page
-      title={run()?.workflow ?? "Run"}
+      title={title()}
       lead={`Run ${props.id}${startedBy(run())}`}
       actions={
         <>
@@ -216,11 +217,18 @@ interface StepViewProps {
   onDecided: () => Promise<void>;
 }
 
+function automaticLine(step: api.RunStep): string {
+  if (step.kind === "model") return "Runs automatically";
+  return step.status === "done" ? "Passed automatically" : "Passes automatically";
+}
+
 function StepView(props: StepViewProps) {
+  const go = useNav();
   const [open, setOpen] = createSignal(false);
   const meta = () => {
     const parts: string[] = [];
     if (props.step.kind === "approval") parts.push("Approval");
+    if (props.step.automatic) parts.push(automaticLine(props.step));
     if (props.step.playbook) parts.push(`${props.step.playbook} playbook`);
     const answered = props.step.model ? `${props.step.provider ?? ""}/${props.step.model}` : null;
     const model = answered ?? props.step.requested_model ?? props.playbookModel;
@@ -252,6 +260,13 @@ function StepView(props: StepViewProps) {
             </div>
             <div class="row">
               <StepStatusBadge status={props.step.status} />
+              <Show when={props.step.run}>
+                {(child) => (
+                  <Button kind="quiet" onClick={() => go({ to: "run", id: child() })}>
+                    Open Run
+                  </Button>
+                )}
+              </Show>
               <Show when={props.step.kind === "model" && props.step.status === "done"}>
                 <Button kind="quiet" onClick={() => setOpen(!open())}>
                   {open() ? "Hide Output" : "Show Output"}

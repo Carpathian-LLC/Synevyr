@@ -11,7 +11,7 @@ const PLAIN: Record<string, string> = {
   "memory.search": "Searches the facts you kept for this playbook, older ones included.",
   "memory.suggest":
     "Suggests a fact for this playbook to remember. It waits in Memories until you keep it.",
-  "runs.read_output": "Reads what a workflow run produced, step by step.",
+  "runs.read_output": "Reads what a playbook run produced, step by step.",
   "time.now": "Tells the model today's date and the time.",
   "web.fetch": "Reads a web page at an address the model picks.",
 };

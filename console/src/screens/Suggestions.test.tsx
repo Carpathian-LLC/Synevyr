@@ -23,9 +23,9 @@ const suggestion = (change: Partial<api.Suggestion> = {}): api.Suggestion => ({
   ...change,
 });
 
-const finished = (id: number, workflow: string): api.RunSummary => ({
+const finished = (id: number, playbook: string): api.RunSummary => ({
   id,
-  workflow,
+  playbook,
   controller: "synevyr-app/0.1.0",
   status: "succeeded",
   steps_done: 1,
@@ -33,14 +33,6 @@ const finished = (id: number, workflow: string): api.RunSummary => ({
   error: null,
   started_at: 0,
   finished_at: 1,
-});
-
-const workflow = (name: string, uses: string | null): api.Workflow => ({
-  name,
-  description: "",
-  steps: [{ name: "Draft", kind: "model", model: null, instruction: "", playbook: uses }],
-  updated_at: 0,
-  last_run: null,
 });
 
 let waiting: api.Suggestion[] = [];
@@ -56,11 +48,10 @@ beforeEach(() => {
   answer("tools", () => []);
   answer("skills", () => []);
   answer("models", () => ({ models: [], unreachable: [] }));
-  answer("workflows", () => [workflow("Drafting", WRITER.name), workflow("Other", null)]);
   answer("runs", () => [
-    finished(12, "Drafting"),
+    finished(12, WRITER.name),
     finished(13, "Other"),
-    { ...finished(14, "Drafting"), status: "running", finished_at: null },
+    { ...finished(14, WRITER.name), status: "running", finished_at: null },
   ]);
   answer("suggestions", () => waiting);
 });
@@ -73,7 +64,7 @@ afterEach(() => {
 const openSuggestions = async () => {
   render(() => <App />);
   await settle();
-  await press("Playbooks");
+  await press("Playbook Library");
   fireEvent.click(cardOf(WRITER.name).getByRole("button", { name: "Edit" }));
   await settle();
   fireEvent.click(screen.getByRole("tab", { name: "Suggestions" }));
@@ -91,11 +82,11 @@ describe("Suggestions", () => {
     expect(screen.queryByText("The run buried its point.")).not.toBeNull();
   });
 
-  it("suggestions_run_picker_lists_only_finished_runs_that_used_the_playbook", async () => {
+  it("suggestions_run_picker_lists_only_finished_runs_of_the_playbook", async () => {
     await openSuggestions();
     const picker = screen.getByLabelText<HTMLSelectElement>(RUN_FIELD);
     const labels = [...picker.options].map((option) => option.text);
-    expect(labels).toEqual(["No run, the playbook alone", "Run 12 of Drafting"]);
+    expect(labels).toEqual(["No run, the playbook alone", `Run 12 of ${WRITER.name}`]);
   });
 
   it("suggestions_ask_sends_the_playbook_and_the_picked_run_then_lists_what_came_back", async () => {
@@ -191,7 +182,7 @@ describe("Suggestions", () => {
   it("suggestions_new_playbook_has_no_tabs", async () => {
     render(() => <App />);
     await settle();
-    await press("Playbooks");
+    await press("Playbook Library");
     const opener = screen.getAllByRole("button", { name: "New Playbook" })[0];
     if (!opener) throw new Error("Nothing opens the editor");
     fireEvent.click(opener);

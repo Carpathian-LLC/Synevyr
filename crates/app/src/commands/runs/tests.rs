@@ -12,7 +12,8 @@ use tauri::async_runtime::block_on;
 use tauri::test::MockRuntime;
 
 use super::super::tests::{
-    MESSAGE_LIMIT, clock_reader_of, console_with_a_waiting_call, failure, invoke, save, workflow,
+    MESSAGE_LIMIT, analyst, clock_reader_of, console_with_a_waiting_call, failure, invoke,
+    save_playbook,
 };
 
 /// The console's calls into the app, which hold the turn limit its field allows and the tool it
@@ -40,22 +41,24 @@ const STEER_REQUEST: &str = "s1";
 const STEER: &str = "Give the time in UTC.";
 
 /// A console connected to a model that reads the clock `times` times in one reply, each read
-/// waiting for a person, with the one-model-step workflow `clock` saved.
+/// waiting for a person, with the playbook `clock` saved, whose one model Play may read it.
 fn clock_console(
     daemon: &TestDaemon,
     times: usize,
 ) -> (WebviewWindow<MockRuntime>, Receiver<(u32, Value)>, FakeProvider) {
     let fake = clock_reader_of(times);
     let (window, received) = console_with_a_waiting_call(daemon, &fake);
-    save(&window, workflow("clock", "Read"), None);
+    let mut clock = analyst("clock", &["time.now"], &[]);
+    clock["plays"] = json!([{ "name": "Read", "kind": "model", "instructions": "Read it." }]);
+    save_playbook(&window, clock, None).unwrap();
     (window, received, fake)
 }
 
-/// Starts `clock` the way the Workflows screen does, letting each model step take
+/// Starts `clock` the way the Playbooks screen does, letting each model Play take
 /// `max_turns`, which `null` leaves out.
 fn start(window: &WebviewWindow<MockRuntime>, max_turns: &Value) -> Result<Value, Value> {
-    let args = json!({ "workflow": "clock", "input": "What time is it?", "maxTurns": max_turns });
-    invoke(window, "run_workflow", args)
+    let run = json!({ "playbook": "clock", "input": "What time is it?", "max_turns": max_turns });
+    invoke(window, "run_playbook", json!({ "run": run }))
 }
 
 /// The number of a run of `clock` started without a turn limit.
@@ -109,11 +112,21 @@ fn model_got(fake: &FakeProvider, text: &str) -> bool {
 }
 
 #[test]
-fn run_workflow_with_more_turns_than_allowed_fails_on_the_max_turns_field() {
+fn run_playbook_with_more_turns_than_allowed_fails_on_the_max_turns_field() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let (window, _received, _fake) = clock_console(&daemon, 1);
     let refused = start(&window, &json!(MAX_TURNS + 1));
     assert_eq!(failure(refused), (ErrorCode::INVALID_PARAMS.0, Some("/max_turns".to_owned())));
+}
+
+#[test]
+fn run_playbook_of_a_playbook_without_plays_fails_on_the_playbook_field() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let (window, _received, _fake) = clock_console(&daemon, 1);
+    save_playbook(&window, analyst("Notes", &[], &[]), None).unwrap();
+    let args = json!({ "run": { "playbook": "Notes", "input": "Tighten this." } });
+    let refused = invoke(&window, "run_playbook", args);
+    assert_eq!(failure(refused), (ErrorCode::INVALID_PARAMS.0, Some("/playbook".to_owned())));
 }
 
 #[test]
@@ -150,6 +163,7 @@ fn steer_run_sends_the_queued_run_and_answers_once_the_model_reads_the_instructi
     invoke(&window, "approve_run", json!({ "run": run, "approve": true })).unwrap();
     let answered: RunSummary = serde_json::from_value(sending.join().unwrap().unwrap()).unwrap();
     assert_eq!(answered.id, run);
+    assert_eq!(rested(&window, run).summary.status, RunStatus::Succeeded);
     assert!(model_got(&fake, STEER));
 }
 

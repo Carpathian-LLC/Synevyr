@@ -4,6 +4,7 @@
 One copy of each helper, so a fix to how a payload or a transcript is read lands in every hook.
 Standard library only, because a hook that needs an install is a hook that silently stops running.
 """
+import functools
 import hashlib
 import json
 import os
@@ -90,6 +91,16 @@ def state_path(session_id, name):
     return state_dir() / f"{sid}.{name}"
 
 
+@functools.lru_cache(maxsize=None)
+def _names(folder):
+    # A session's edits name thousands of paths in the same few folders, and a hook runs for well
+    # under a second, so each folder is listed once per run.
+    try:
+        return tuple(os.listdir(folder))
+    except OSError:
+        return ()
+
+
 def on_disk_case(full):
     """The absolute path spelled as the filesystem spells it. On a case-insensitive disk
     `LIB.RS` opens `lib.rs`, so every rule keyed on a path must see the name that exists."""
@@ -98,10 +109,7 @@ def on_disk_case(full):
     for part in parts[1:]:
         target = os.path.join(out, part)
         if os.path.exists(target):
-            try:
-                names = os.listdir(out)
-            except OSError:
-                names = [part]
+            names = _names(out) or (part,)
             if part not in names:
                 part = next((n for n in names if n.lower() == part.lower()), part)
         out = os.path.join(out, part)
@@ -120,21 +128,85 @@ def edit_text(tool, tool_input):
     return NEW_TEXT[tool](tool_input) if tool in NEW_TEXT else ""
 
 
-def transcript_rows(path):
+# What the hooks read from a transcript. Tool output, thinking and Claude Code's bookkeeping rows
+# are most of a long session's bytes and no hook reads them.
+KEPT_ROWS = ("user", "assistant")
+KEPT_ROW_KEYS = ("type", "timestamp", "isMeta", "isCompactSummary", "origin")
+KEPT_BLOCKS = ("text", "tool_use", "tool_result")
+KEPT_BLOCK_KEYS = ("type", "text", "id", "name", "input", "tool_use_id", "is_error")
+# Bytes compared before a cached read is trusted: the file's start, and the bytes just before
+# where the last read stopped. A rewritten transcript differs in one of them.
+CHECKED_BYTES = 4096
+
+
+def _slim(row):
+    out = {key: row[key] for key in KEPT_ROW_KEYS if key in row}
+    content = as_dict(row.get("message")).get("content")
+    if isinstance(content, list):
+        content = [{key: b[key] for key in KEPT_BLOCK_KEYS if key in b} for b in content
+                   if isinstance(b, dict) and b.get("type") in KEPT_BLOCKS]
+    out["message"] = {"content": content}
+    return out
+
+
+def _parse_rows(data):
     rows = []
+    # A line may end halfway through a character, so a cut character must not crash the hook.
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") in KEPT_ROWS:
+            rows.append(_slim(row))
+    return rows
+
+
+def _fingerprint(fh, offset):
+    fh.seek(0)
+    head = fh.read(min(offset, CHECKED_BYTES))
+    tail_start = max(0, offset - CHECKED_BYTES)
+    fh.seek(tail_start)
+    tail = fh.read(offset - tail_start)
+    return hashlib.sha256(head + b"\0" + tail).hexdigest()
+
+
+def transcript_rows(path):
+    """The user and assistant rows of a transcript, cut to the fields the hooks read. Only bytes
+    added since the last read are parsed; the rest comes from a cache in the hook state folder,
+    so a long session doesn't slow every hook call."""
     try:
-        # The last line may still be half written, so a cut character must not crash the hook.
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                line = line.strip()
-                if line:
-                    try:
-                        rows.append(json.loads(line))
-                    except ValueError:
-                        pass
-    except (OSError, TypeError):
+        name = hashlib.sha256(os.path.abspath(path).encode()).hexdigest()[:32]
+        cache_file = state_dir() / "transcripts" / f"{name}.json"
+        cached = as_dict(load_json(cache_file, {}))
+        offset, rows = cached.get("offset"), cached.get("rows")
+        with open(path, "rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            if (not isinstance(offset, int) or not isinstance(rows, list) or offset > size
+                    or _fingerprint(fh, offset) != cached.get("fingerprint")):
+                offset, rows = 0, []
+            fh.seek(offset)
+            data = fh.read()
+            whole = data.rfind(b"\n") + 1
+            rows += _parse_rows(data[:whole])
+            fingerprint = _fingerprint(fh, offset + whole)
+    except (OSError, TypeError, ValueError):
         return []
-    return [row for row in rows if isinstance(row, dict)]
+    if whole:
+        _save_cache(cache_file, {"offset": offset + whole, "fingerprint": fingerprint,
+                                 "rows": rows})
+    return rows + _parse_rows(data[whole:])
+
+
+def _save_cache(cache_file, data):
+    # Hooks run side by side, so another one must never read half a cache.
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, separators=(",", ":")))
+        os.replace(tmp, cache_file)
+    except OSError:
+        pass
 
 
 def blocks(row):

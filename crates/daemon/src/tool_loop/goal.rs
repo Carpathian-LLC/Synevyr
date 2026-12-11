@@ -11,10 +11,11 @@
 //! An instruction a person sends a running step joins the conversation as the model's next
 //! turn starts, so the model reads it before it writes again.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use synevyr_protocol::methods::{CallStatus, ChatMessage, GoalVerdict, Role, ToolCallInfo};
 use synevyr_protocol::{ErrorCode, RpcError};
 
+use super::role::own_spec;
 use super::{Conversation, Halt, Host, Place, round_limit};
 use crate::providers::{Completion, ToolSpec, Turn};
 use crate::state::StoredCall;
@@ -22,6 +23,8 @@ use crate::state::StoredCall;
 mod check;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use check::verdict;
 
 /// The name the model calls [`synevyr_protocol::methods::GOAL_TOOL`] by.
 pub(super) const CALLED: &str = "run_goal_met";
@@ -45,19 +48,12 @@ pub(super) struct Goal {
 
 /// How the model is offered [`synevyr_protocol::methods::GOAL_TOOL`].
 pub(super) fn spec() -> ToolSpec {
-    let summary =
-        json!({"type": "string", "description": "What you did, and how it meets the goal."});
-    ToolSpec {
-        name: CALLED.to_owned(),
-        description: "Report that the goal in your instructions is met. Your work on it ends \
-                      after this turn, so call it only once the goal is met."
-            .to_owned(),
-        input_schema: json!({
-            "type": "object",
-            "properties": {"summary": summary},
-            "required": ["summary"],
-        }),
-    }
+    own_spec(
+        CALLED,
+        "Report that the goal in your instructions is met. Your work on it ends after this \
+         turn, so call it only once the goal is met.",
+        &[("summary", "What you did, and how it meets the goal.")],
+    )
 }
 
 /// `opening` with the system message that tells the model how a goal of `turns` turns works,
@@ -117,9 +113,11 @@ impl<H: Host> Conversation<'_, H> {
         self.goal.is_some() && called == CALLED
     }
 
-    /// Whether `completion` reports the goal met among its calls.
+    /// Whether `completion` reports the goal met, or a problem the model can't get past, among
+    /// its calls. Either one settles even in the last round.
     pub(super) fn reports(&self, completion: &Completion) -> bool {
-        completion.calls.iter().any(|call| self.is_goal_call(&call.name))
+        let reported = |name: &str| self.is_goal_call(name) || self.is_blocked_call(name);
+        completion.calls.iter().any(|call| reported(&call.name))
     }
 
     /// Why the answer stopped at its last round without an answer.
@@ -217,7 +215,7 @@ impl<H: Host> Conversation<'_, H> {
     }
 
     /// Adds `message` to the conversation, and to what the next model-log line says was sent.
-    fn add_message(&mut self, message: ChatMessage) {
+    pub(super) fn add_message(&mut self, message: ChatMessage) {
         self.told.push(message.clone());
         self.turns.push(Turn::Message(message));
     }

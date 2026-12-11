@@ -108,7 +108,7 @@ export function CategorySections<T extends Filed>(props: CategorySectionsProps<T
   );
 }
 
-function Section(props: ParentProps<{ title: string }>) {
+export function Section(props: ParentProps<{ title: string }>) {
   const id = createUniqueId();
   return (
     <section class="category" aria-labelledby={id}>

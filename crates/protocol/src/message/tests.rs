@@ -159,12 +159,6 @@ fn error_code_run_finished_is_named_and_sits_with_the_run_codes() {
 }
 
 #[test]
-fn error_code_hook_not_found_is_named_and_sits_with_the_workflow_codes() {
-    assert_eq!(ErrorCode::HOOK_NOT_FOUND.name(), "HOOK_NOT_FOUND");
-    assert!((1_200..1_300).contains(&ErrorCode::HOOK_NOT_FOUND.0));
-}
-
-#[test]
 fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
     assert_eq!(ErrorCode::MEMORY_NOT_FOUND.name(), "MEMORY_NOT_FOUND");
     assert!((1_700..1_800).contains(&ErrorCode::MEMORY_NOT_FOUND.0));
@@ -172,8 +166,15 @@ fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
 
 #[test]
 fn error_code_workspace_codes_are_named_and_sit_in_the_1800_range() {
-    assert_eq!(ErrorCode::WORKSPACE_FILE_NOT_FOUND.name(), "WORKSPACE_FILE_NOT_FOUND");
-    assert!((1_800..1_900).contains(&ErrorCode::WORKSPACE_FILE_NOT_FOUND.0));
+    let codes = [
+        (ErrorCode::WORKSPACE_FILE_NOT_FOUND, "WORKSPACE_FILE_NOT_FOUND"),
+        (ErrorCode::WORKSPACE_NOT_FOUND, "WORKSPACE_NOT_FOUND"),
+        (ErrorCode::WORKSPACE_EXISTS, "WORKSPACE_EXISTS"),
+    ];
+    for (code, name) in codes {
+        assert_eq!(code.name(), name);
+        assert!((1_800..1_900).contains(&code.0), "{name}");
+    }
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! The arguments `synevyr skill` and `synevyr memory` take, and the command each one runs:
-//! the know-how and the facts a playbook carries into every answer it gives.
+//! the know-how a playbook carries, and the facts answers read in one workspace or in all.
 
 use clap::{ArgGroup, Args, Subcommand};
 use synevyr_protocol::Home;
@@ -71,11 +71,11 @@ impl SaveSkill {
 
 #[derive(Subcommand)]
 pub enum MemoryCommand {
-    /// List memories, newest first: every one, or only one playbook's, or only those waiting
-    /// for you or kept.
+    /// List memories, newest first: every one, or only one workspace's or the platform's, or
+    /// only those waiting for you or kept.
     List(ListMemories),
-    /// Keep a memory a model suggested, so models in its playbook read it. Edit a kept one's
-    /// text the same way.
+    /// Keep a memory a model suggested, so models read it. Edit a kept one's text the same
+    /// way.
     Keep {
         /// The memory's id, from `synevyr memory list`.
         id: u64,
@@ -83,14 +83,21 @@ pub enum MemoryCommand {
         #[arg(long)]
         text: Option<String>,
     },
-    /// Write a fact for a playbook. It's kept as soon as it's saved.
+    /// Write a fact. It's kept as soon as it's saved, as a platform memory every answer reads,
+    /// or with --workspace as a project memory.
     Write {
-        /// The playbook it belongs to, from `synevyr playbook list`.
+        /// The workspace it belongs to, by its id from `synevyr workspace list`. Leave it out
+        /// for a platform memory.
         #[arg(long)]
-        playbook: String,
+        workspace: Option<u64>,
         /// The fact, such as "Our VPN logs are in UTC."
         #[arg(long)]
         text: String,
+    },
+    /// Make a project memory a platform memory, so answers in every workspace read it.
+    Promote {
+        /// The memory's id, from `synevyr memory list`.
+        id: u64,
     },
     /// Discard a memory a model suggested, or forget one you kept.
     Remove {
@@ -103,9 +110,13 @@ pub enum MemoryCommand {
 #[derive(Args)]
 #[command(group(ArgGroup::new("state").args(["suggested", "kept"])))]
 pub struct ListMemories {
-    /// Only this playbook's memories.
+    /// Only this workspace's project memories, by its id from `synevyr workspace list`. Add
+    /// --platform for the platform memories as well.
     #[arg(long)]
-    playbook: Option<String>,
+    workspace: Option<u64>,
+    /// Only platform memories, which every answer reads.
+    #[arg(long)]
+    platform: bool,
     /// Only memories a model suggested, which wait for you to keep them.
     #[arg(long)]
     suggested: bool,
@@ -121,7 +132,7 @@ impl ListMemories {
             (false, true) => Some(MemoryState::Kept),
             (false, false) => None,
         };
-        ListMemoriesParams { playbook: self.playbook, state }
+        ListMemoriesParams { workspace: self.workspace, platform: self.platform, state }
     }
 }
 
@@ -142,9 +153,10 @@ pub async fn memory_command(home: &Home, command: MemoryCommand) -> anyhow::Resu
         MemoryCommand::Keep { id, text } => {
             commands::keep_memory(home, &KeepMemoryParams { id, text }).await
         }
-        MemoryCommand::Write { playbook, text } => {
-            commands::write_memory(home, &WriteMemoryParams { playbook, text }).await
+        MemoryCommand::Write { workspace, text } => {
+            commands::write_memory(home, &WriteMemoryParams { workspace, text }).await
         }
+        MemoryCommand::Promote { id } => commands::promote_memory(home, id).await,
         MemoryCommand::Remove { id } => commands::remove_memory(home, id).await,
     }
 }

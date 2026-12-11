@@ -1,8 +1,8 @@
 use synevyr_protocol::methods::{PlaybookChange, PlaybookSpec};
 
 use super::{Keep, SuggestionDraft, editable_text};
+use crate::fixtures::playbook;
 use crate::state::Store;
-use crate::state::playbooks::tests::playbook;
 
 /// A store holding a playbook called Editor, which includes the starter skill Plain language.
 async fn store_with_editor() -> (Store, PlaybookSpec) {

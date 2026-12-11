@@ -132,7 +132,7 @@ fn shown(lines: &[Line<'_>]) -> String {
 fn fold(text: &mut String, folded: &mut usize) {
     if *folded > 0 {
         let plural = if *folded == 1 { "line" } else { "lines" };
-        text.push_str(&format!("@@ {folded} unchanged {plural} @@\n"));
+        text.push_str(&["@@ ", &folded.to_string(), " unchanged ", plural, " @@\n"].concat());
         *folded = 0;
     }
 }

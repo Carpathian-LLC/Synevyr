@@ -28,6 +28,7 @@ const STANDING: Record<api.LevelStatus, string> = {
   pending: "Your application is being reviewed.",
   approved: "You have this level.",
   denied: "Your application wasn't approved. You can apply again below.",
+  ended: "Your access ended. You can apply again below.",
 };
 
 const OPEN = "Everyone has this level, so there's no need to apply.";

@@ -41,3 +41,16 @@ fn without_key_long_streamed_error_is_cut_to_a_readable_length() {
     };
     assert_eq!(text.chars().count(), 300);
 }
+
+#[test]
+fn refused_with_a_server_error_says_the_provider_isnt_answering_now() {
+    let error = ProviderError::Refused { status: 503, body: "overloaded".into() };
+    let said = error.to_string();
+    assert_eq!(said, "the provider isn't answering right now (503: overloaded). Try again later.");
+}
+
+#[test]
+fn refused_with_a_client_error_says_the_status_and_body_it_answered() {
+    let error = ProviderError::Refused { status: 429, body: "slow down".into() };
+    assert_eq!(error.to_string(), "the provider answered 429: slow down");
+}

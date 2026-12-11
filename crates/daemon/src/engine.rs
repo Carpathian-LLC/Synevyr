@@ -1,14 +1,18 @@
-//! Drives workflow runs: each step in order, the output of one feeding the next, pausing at
-//! approval steps until a person decides. Runs belong to the daemon, not to the connection that
-//! started them, so a controller can start a run, disconnect, and check on it later. A run
-//! waiting for a person, at an approval step or on a model step's tool call, outlives the
-//! daemon too: it stays waiting when the daemon stops, and the next start picks it back up.
+//! Drives the runs of playbooks' Plays: each step in order, the output of one feeding the
+//! next, pausing at approval steps until a person decides. Runs belong to the daemon, not to
+//! the connection that started them, so a controller can start a run, disconnect, and check on
+//! it later. A run waiting for a person, at an approval step or on a model step's tool call,
+//! outlives the daemon too: it stays waiting when the daemon stops, and the next start picks
+//! it back up. `workflow` drives a workflow's run, which follows arrows from box to box.
 
-mod hooks;
+mod approval;
 mod model_step;
 mod steering;
 #[cfg(test)]
 mod tests;
+mod workflow;
+
+pub use workflow::{WorkflowPlan, start_workflow};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,15 +20,14 @@ use std::time::Duration;
 
 use synevyr_protocol::RpcError;
 use synevyr_protocol::methods::{
-    CallStatus, ChatMessage, HookEvent, HookNotice, Role, RunInfo, RunStatus, StepKind, StepSpec,
-    StepStatus,
+    CallStatus, ChatMessage, Role, RunInfo, RunStatus, StepKind, StepStatus,
 };
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::context::{Shared, lock};
 use crate::router;
-use crate::state::{INTERRUPTED, RunPlan, StateError, StepResult, Store};
+use crate::state::{INTERRUPTED, RunPlan, StateError, StepResult, StepSpec, Store};
 use crate::tool_loop::Resumed;
 
 /// How often a streaming step announces its growing output, so watchers see it move without
@@ -33,12 +36,10 @@ const PARTIAL_EVERY: Duration = Duration::from_millis(200);
 /// How many change announcements a slow watcher may fall behind before it reloads.
 const CHANGE_BUFFER: usize = 256;
 
-/// The runs in progress, a channel announcing every change to any run, and one carrying every
-/// notice a hook sends.
+/// The runs in progress, and a channel announcing every change to any run.
 pub struct Engine {
     active: Mutex<HashMap<u64, Active>>,
     changes: broadcast::Sender<u64>,
-    notices: broadcast::Sender<HookNotice>,
 }
 
 /// One run being driven.
@@ -61,7 +62,7 @@ enum End {
 
 /// Where driving a run starts.
 enum Entry {
-    /// At its first step, as `workflow.run` starts it.
+    /// At its first step, as `playbook.run` starts it.
     First,
     /// At the approval step it was left waiting on, already stored as waiting.
     Waiting,
@@ -79,11 +80,7 @@ enum Pending {
 
 impl Default for Engine {
     fn default() -> Self {
-        Self {
-            active: Mutex::default(),
-            changes: broadcast::channel(CHANGE_BUFFER).0,
-            notices: broadcast::channel(CHANGE_BUFFER).0,
-        }
+        Self { active: Mutex::default(), changes: broadcast::channel(CHANGE_BUFFER).0 }
     }
 }
 
@@ -183,7 +180,6 @@ async fn resume_call(shared: &Arc<Shared>, plan: RunPlan) -> Result<(), StateErr
 
 /// Drives `plan` in the background, entering it at `entry`, and records how it ends.
 fn drive_in_background(shared: &Arc<Shared>, plan: RunPlan, entry: Entry) {
-    let cancel = shared.stopping.child_token();
     // A run already waiting takes a decision from now, before its task first runs.
     let (approval, pending) = match entry {
         Entry::First => (None, None),
@@ -193,31 +189,41 @@ fn drive_in_background(shared: &Arc<Shared>, plan: RunPlan, entry: Entry) {
         }
         Entry::Tool(resumed) => (None, Some(Pending::Tool(resumed))),
     };
-    let steering = steering::Steering::default();
-    let active = Active { cancel: cancel.clone(), approval, partial: None, steering };
-    shared.engine.lock().insert(plan.id, active);
+    let cancel = driven(shared, plan.id, approval);
     let shared = Arc::clone(shared);
     shared.background.clone().spawn(async move {
-        let RunPlan { id, controller, steps, from, input, max_turns } = plan;
-        let max_turns = max_turns.map(|turns| usize::try_from(turns).unwrap_or(usize::MAX));
-        let controller = controller.as_str();
-        let driver = Driver { shared: &shared, id, controller, cancel: &cancel, max_turns };
-        let ended = ending(driver.drive(&steps, from, input, pending).await);
-        if let Some((status, error)) = ended.clone() {
-            // A store that can't record the end leaves the run for the next start to repair.
-            let _ = shared.store.finish_run(id, status, error).await;
-        }
-        shared.engine.lock().remove(&id);
-        shared.engine.announce(id);
-        let event = match ended {
-            Some((RunStatus::Succeeded, _)) => Some(HookEvent::Finished),
-            Some((RunStatus::Failed, _)) => Some(HookEvent::Failed),
-            _ => None,
-        };
-        if let Some(event) = event {
-            hooks::fire(&shared, id, event).await;
-        }
+        let RunPlan { id, controller, steps, from, input, setup } = plan;
+        let max_turns = setup.max_turns.map(|turns| usize::try_from(turns).unwrap_or(usize::MAX));
+        let (controller, workspace) = (controller.as_str(), setup.workspace);
+        let cancel = &cancel;
+        let driver = Driver { shared: &shared, id, controller, cancel, max_turns, workspace };
+        let ended = driver.drive(&steps, from, input, pending).await;
+        end_driving(&shared, id, ended).await;
     });
+}
+
+/// Registers run `id` as driven, with `approval` already waiting when it was left waiting,
+/// and returns what stops it: a run, or the daemon stopping.
+fn driven(
+    shared: &Shared,
+    id: u64,
+    approval: Option<(usize, oneshot::Sender<bool>)>,
+) -> CancellationToken {
+    let cancel = shared.stopping.child_token();
+    let steering = steering::Steering::default();
+    let active = Active { cancel: cancel.clone(), approval, partial: None, steering };
+    shared.engine.lock().insert(id, active);
+    cancel
+}
+
+/// Records how run `id` ended, as `ended` says, and stops driving it.
+async fn end_driving(shared: &Shared, id: u64, ended: Result<Option<End>, StateError>) {
+    if let Some((status, error)) = ending(ended) {
+        // A store that can't record the end leaves the run for the next start to repair.
+        let _ = shared.store.finish_run(id, status, error).await;
+    }
+    shared.engine.lock().remove(&id);
+    shared.engine.announce(id);
 }
 
 /// The status and error to record for a run that stopped being driven, or `None` when it
@@ -241,6 +247,8 @@ struct Driver<'a> {
     cancel: &'a CancellationToken,
     /// How many turns each model step may take toward its goal, or `None` to answer once.
     max_turns: Option<usize>,
+    /// The workspace whose folder each model step's file and code tools reach.
+    workspace: Option<u64>,
 }
 
 /// What a step produced for the next one, or why the run ends here.
@@ -278,54 +286,6 @@ impl Driver<'_> {
             }
         }
         Ok(None)
-    }
-
-    async fn approval_step(
-        &self,
-        position: usize,
-        step: &StepSpec,
-        input: &str,
-    ) -> Result<Step, StateError> {
-        let Self { shared, id, .. } = *self;
-        let (decide, decision) = oneshot::channel();
-        if let Some(run) = shared.engine.lock().get_mut(&id) {
-            run.approval = Some((position, decide));
-        }
-        shared.store.begin_step(id, position, StepStatus::Waiting).await?;
-        shared.engine.announce(id);
-        hooks::fire(shared, id, HookEvent::Waiting).await;
-        self.decided(position, step, input, decision).await
-    }
-
-    /// Waits for `decision` on approval step `position` and records it. Approved, the step
-    /// passes `input` on; rejected, the run fails. A stop of the daemon leaves it waiting, even
-    /// with a decision already sent.
-    async fn decided(
-        &self,
-        position: usize,
-        step: &StepSpec,
-        input: &str,
-        decision: oneshot::Receiver<bool>,
-    ) -> Result<Step, StateError> {
-        let Self { shared, id, cancel, .. } = *self;
-        let approved = tokio::select! {
-            // The stop cancels the call that sent a decision, so that call never says it took,
-            // and the run must wait for it again at the next start.
-            biased;
-            () = cancel.cancelled() => return Ok(Err(stopped(shared, End::LeftWaiting))),
-            decision = decision => decision.unwrap_or(false),
-        };
-        let (status, error, next) = if approved {
-            (StepStatus::Done, None, Ok(input.to_owned()))
-        } else {
-            let why = format!("Rejected at {}.", step.name);
-            (StepStatus::Failed, Some("Rejected.".to_owned()), Err(End::Failed(why)))
-        };
-        let result =
-            StepResult { status, provider: None, model: None, output: input.to_owned(), error };
-        shared.store.end_step(id, position, result).await?;
-        shared.engine.announce(id);
-        Ok(next)
     }
 }
 

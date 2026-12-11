@@ -35,13 +35,19 @@ static CHATS: AtomicU64 = AtomicU64::new(0);
 ///
 /// # Errors
 ///
-/// Fails when the conversation is empty, the playbook isn't saved, routing fails, the model
-/// can't call the tools its playbook lists, the provider fails, the model keeps calling tools
-/// past the round limit, or the request is cancelled.
+/// Fails when the conversation is empty, it names no workspace or one that isn't there, the
+/// playbook isn't saved, routing fails, the model can't call the tools its playbook lists, the
+/// provider fails, the model keeps calling tools past the round limit, or the request is
+/// cancelled.
 pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, RpcError> {
     if request.messages.is_empty() {
         return Err(RpcError::invalid_field("/messages", "The conversation has no messages."));
     }
+    let Some(workspace) = request.workspace else {
+        let why = "Pick a workspace for this chat, or create one first.";
+        return Err(RpcError::invalid_field("/workspace", why));
+    };
+    crate::workspace_admin::known(&call.shared.store, workspace).await?;
     let mut host = Chat::start(call, request.conversation.as_deref());
     let ask = Ask {
         model: request.model.as_deref(),
@@ -50,6 +56,7 @@ pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, Rpc
         cancel: &call.cancel,
         playbook: request.playbook.as_deref(),
         max_turns: None,
+        workspace: Some(workspace),
     };
     let answer = tool_loop::converse(&call.shared, ask, &mut host, None).await;
     if answer.is_err() {

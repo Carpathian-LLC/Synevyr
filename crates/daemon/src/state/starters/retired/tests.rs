@@ -4,6 +4,7 @@ use rusqlite::Connection;
 
 use super::{playbook_content, skill_content};
 use crate::state::Store;
+use crate::state::tests::migrated_before;
 
 /// Every playbook and skill Carpathian now sends instead of Synevyr, as the Carpathian builder
 /// moved them.
@@ -73,71 +74,73 @@ fn listed_as_shipped(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(sql)
 }
 
-/// A new store holding [`STARTERS`], listed as shipped, then changed by `change` and retired.
-/// Returns each playbook and skill named in [`STARTERS`] that stays, with its flag.
-async fn retired_after(change: &'static str) -> (Vec<(String, i64)>, Vec<(String, i64)>) {
-    let store = Store::in_memory().unwrap();
-    let left = store.run(move |connection| {
-        connection.execute_batch(STARTERS)?;
-        listed_as_shipped(connection)?;
-        connection.execute_batch(change)?;
-        connection.execute_batch(super::retiring!())?;
-        let rows = |sql: &str| -> rusqlite::Result<Vec<(String, i64)>> {
-            let mut statement = connection.prepare(sql)?;
-            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            rows.collect()
-        };
-        let playbooks = rows("SELECT name, starter FROM playbooks WHERE name = 'Probe'")?;
-        let skills = rows(
-            "SELECT name, starter FROM skills WHERE name IN ('Probe steps', 'Spare') ORDER BY name",
-        )?;
-        Ok((playbooks, skills))
-    });
-    left.await.unwrap()
+/// Each playbook or skill name that stays, with its starter flag.
+type Flagged = Vec<(String, i64)>;
+
+/// A store at the schema retiring was written for, holding [`STARTERS`], listed as shipped,
+/// then changed by `change` and retired. Returns each playbook and skill named in [`STARTERS`]
+/// that stays, with its flag.
+fn retired_after(change: &str) -> (Flagged, Flagged) {
+    let folder = tempfile::tempdir().unwrap();
+    let connection = migrated_before(&folder.path().join("state.sqlite3"), super::MIGRATION);
+    connection.execute_batch(STARTERS).unwrap();
+    listed_as_shipped(&connection).unwrap();
+    connection.execute_batch(change).unwrap();
+    connection.execute_batch(super::retiring!()).unwrap();
+    let rows = |sql: &str| -> Flagged {
+        let mut statement = connection.prepare(sql).unwrap();
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let playbooks = rows("SELECT name, starter FROM playbooks WHERE name = 'Probe'");
+    let skills = rows(
+        "SELECT name, starter FROM skills WHERE name IN ('Probe steps', 'Spare') ORDER BY name",
+    );
+    (playbooks, skills)
 }
 
-#[tokio::test]
-async fn retiring_a_starter_as_it_shipped_deletes_it_and_the_skills_it_alone_included() {
-    let (playbooks, skills) = retired_after("").await;
+#[test]
+fn retiring_a_starter_as_it_shipped_deletes_it_and_the_skills_it_alone_included() {
+    let (playbooks, skills) = retired_after("");
     assert_eq!(playbooks, []);
     assert_eq!(skills, []);
 }
 
-#[tokio::test]
-async fn retiring_a_starter_the_person_edited_keeps_it_as_their_own() {
+#[test]
+fn retiring_a_starter_the_person_edited_keeps_it_as_their_own() {
     let edit = "UPDATE playbooks SET instructions = 'Probe it gently.' WHERE name = 'Probe';";
-    let (playbooks, skills) = retired_after(edit).await;
+    let (playbooks, skills) = retired_after(edit);
     assert_eq!(playbooks, [("Probe".to_owned(), 0)]);
     assert_eq!(skills, [("Probe steps".to_owned(), 0)]);
 }
 
-#[tokio::test]
-async fn retiring_a_starter_whose_tools_or_skills_changed_keeps_it() {
+#[test]
+fn retiring_a_starter_whose_tools_or_skills_changed_keeps_it() {
     let tools = "UPDATE playbook_tools SET preauthorized = 1 WHERE playbook = 'Probe';";
-    assert_eq!(retired_after(tools).await.0, [("Probe".to_owned(), 0)]);
+    assert_eq!(retired_after(tools).0, [("Probe".to_owned(), 0)]);
     let skills = "DELETE FROM playbook_skills WHERE playbook = 'Probe';";
-    assert_eq!(retired_after(skills).await.0, [("Probe".to_owned(), 0)]);
+    assert_eq!(retired_after(skills).0, [("Probe".to_owned(), 0)]);
 }
 
-#[tokio::test]
-async fn retiring_a_skill_the_person_edited_keeps_it_as_their_own() {
+#[test]
+fn retiring_a_skill_the_person_edited_keeps_it_as_their_own() {
     let edit = "UPDATE skills SET text = 'Spare text, changed.' WHERE name = 'Spare';";
-    assert_eq!(retired_after(edit).await.1, [("Spare".to_owned(), 0)]);
+    assert_eq!(retired_after(edit).1, [("Spare".to_owned(), 0)]);
 }
 
-#[tokio::test]
-async fn retiring_a_starter_with_memories_keeps_it_and_them() {
+#[test]
+fn retiring_a_starter_with_memories_keeps_it_and_them() {
     let memory = "INSERT INTO memories (playbook, text, state, updated_at)
         VALUES ('Probe', 'The lab is 10.0.0.0/24.', 'kept', 1);";
-    let (playbooks, skills) = retired_after(memory).await;
+    let (playbooks, skills) = retired_after(memory);
     assert_eq!(playbooks, [("Probe".to_owned(), 0)]);
     assert_eq!(skills, [("Probe steps".to_owned(), 0)]);
 }
 
-#[tokio::test]
-async fn retiring_leaves_a_persons_own_playbook_under_a_retired_name_alone() {
+#[test]
+fn retiring_leaves_a_persons_own_playbook_under_a_retired_name_alone() {
     let own = "UPDATE playbooks SET starter = 0 WHERE name = 'Probe';";
-    let (playbooks, _) = retired_after(own).await;
+    let (playbooks, _) = retired_after(own);
     assert_eq!(playbooks, [("Probe".to_owned(), 0)]);
 }
 

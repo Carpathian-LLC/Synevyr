@@ -16,7 +16,9 @@ fn was() -> PlaybookText {
 fn run_with(step: RunStepInfo) -> RunInfo {
     let summary = RunSummary {
         id: 3,
-        workflow: "Edit".into(),
+        playbook: "Edit".into(),
+        workflow: None,
+        play: None,
         controller: "console".into(),
         status: RunStatus::Failed,
         error: Some("Draft: too long".into()),
@@ -24,7 +26,6 @@ fn run_with(step: RunStepInfo) -> RunInfo {
         finished_at: Some(1),
         steps_done: 0,
         steps_total: 1,
-        started_by: None,
     };
     RunInfo { summary, input: "the input".into(), steps: vec![step] }
 }
@@ -44,6 +45,8 @@ fn step() -> RunStepInfo {
         calls: Vec::new(),
         playbook: Some("Editor".into()),
         goal_check: Some(GoalCheck { verdict: GoalVerdict::NotMet, reason: "It rambles.".into() }),
+        automatic: false,
+        run: None,
     }
 }
 

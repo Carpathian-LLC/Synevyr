@@ -14,7 +14,7 @@ fn skill(name: &str, text: &str) -> SkillSpec {
 fn memory(text: &str) -> MemoryInfo {
     MemoryInfo {
         id: 1,
-        playbook: "Writer".into(),
+        workspace: None,
         text: text.into(),
         state: MemoryState::Kept,
         updated_at: 0,
@@ -24,6 +24,13 @@ fn memory(text: &str) -> MemoryInfo {
 #[test]
 fn briefing_with_no_skills_or_memories_is_the_instructions_alone() {
     assert_eq!(briefing("Edit text.", &[], &[], None), "Edit text.");
+}
+
+#[test]
+fn briefing_without_instructions_is_the_memories_alone_or_nothing() {
+    let text = briefing("", &[], &[memory("Use UTC.")], None);
+    assert_eq!(text, format!("## Memories\n\n{MEMORIES_ARE_NOTES}\n\n- Use UTC."));
+    assert_eq!(briefing("", &[], &[], None), "");
 }
 
 #[test]

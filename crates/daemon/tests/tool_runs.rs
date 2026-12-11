@@ -1,4 +1,4 @@
-//! Conformance: tool calls in a workflow's model steps, and a run that waits on one, across a
+//! Conformance: tool calls in a playbook's model Plays, and a run that waits on one, across a
 //! daemon restart.
 
 #![expect(
@@ -9,27 +9,17 @@
 use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::methods::{
-    CallStatus, Grade, MAX_MEMORY_CHARS, PlaybookSpec, RunInfo, RunStatus, SavePlaybookParams,
-    SaveWorkflowParams, StepKind, StepSpec, StepStatus, ToolCallInfo, Wire, WorkflowSpec,
-    WriteMemoryParams,
+    BLOCKED_TOOL, CallStatus, Grade, MAX_MEMORY_CHARS, PlaySpec, PlaybookSpec, RunInfo, RunStatus,
+    SavePlaybookParams, StepStatus, ToolCallInfo, Wire, WriteMemoryParams,
 };
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, call, connected_daemon, connected_daemon_through,
-    results_sent, tools_offered, watched,
+    FakeProvider, Reply, TestDaemon, call, connected_daemon, connected_daemon_through, model_play,
+    playbook_of, results_sent, run_of, tools_offered, watched,
 };
 
-/// A workflow called `sum` with one model step, `Count`.
-fn workflow() -> SaveWorkflowParams {
-    let step = StepSpec {
-        name: "Count".into(),
-        kind: StepKind::Model,
-        model: None,
-        instruction: "Work it out.".into(),
-        playbook: None,
-    };
-    let workflow =
-        WorkflowSpec { name: "sum".into(), description: String::new(), steps: vec![step] };
-    SaveWorkflowParams { workflow, replaces: None }
+/// The model Play `Count`.
+fn count() -> PlaySpec {
+    model_play("Count", "Work it out.")
 }
 
 /// A daemon with an OpenAI-format fake connected, `math.calculate` at `grade`, and a run of
@@ -52,8 +42,9 @@ async fn ran_on(
 ) -> (TestDaemon, FakeProvider, RunInfo) {
     let (daemon, mut client, fake) = connected;
     client.grade_tool("math.calculate", grade).await.unwrap();
-    client.save_workflow(&workflow()).await.unwrap();
-    let run = client.run_workflow("sum", "six sevens").await.unwrap();
+    let sum = playbook_of("sum", &["math.calculate"], vec![count()]);
+    client.save_playbook(&sum).await.unwrap();
+    let run = client.run_playbook(&run_of("sum", "six sevens")).await.unwrap();
     let rested = watched(&mut client, run.id).await;
     (daemon, fake, rested)
 }
@@ -72,6 +63,49 @@ async fn a_model_step_runs_its_g0_calls_and_keeps_them_on_the_step() {
     assert_eq!((call.tool.as_str(), call.status), ("math.calculate", CallStatus::Done));
     assert_eq!(call.result.as_deref(), Some("42"));
     assert_eq!(results_sent(&fake.completions()[1]), ["42"]);
+}
+
+#[tokio::test]
+async fn a_model_step_that_reports_a_problem_it_cant_get_past_stops_with_the_report_shown() {
+    let report = json!({"tried": "Fetched the page twice.", "blocked": "It needs a login."});
+    let reply = Reply::calls_then_answers(vec![call("run_blocked", report.clone())], "Done.");
+    let (_daemon, fake, run) = ran_on(connected_daemon(&["m1"], reply).await, Grade::G0).await;
+    assert_eq!((run.summary.status, run.steps[0].status), (RunStatus::Failed, StepStatus::Failed));
+    let error = run.steps[0].error.as_deref().unwrap();
+    assert!(error.contains("What it tried: Fetched the page twice."), "{error}");
+    assert!(error.contains("What blocked it: It needs a login."), "{error}");
+    let call = &calls(&run)[0];
+    let recorded = (call.tool.as_str(), call.grade, call.status, &call.arguments);
+    assert_eq!(recorded, (BLOCKED_TOOL, Grade::G0, CallStatus::Done, &report));
+    let bodies = fake.completions();
+    assert_eq!(bodies.len(), 1, "the model was asked again after its report");
+    assert!(tools_offered(&bodies[0]).iter().any(|tool| tool == "run_blocked"));
+}
+
+#[tokio::test]
+async fn a_model_step_problem_report_that_leaves_out_what_blocked_it_fails_and_the_step_goes_on() {
+    let report = json!({"tried": "Fetched the page twice."});
+    let reply = Reply::calls_then_answers(vec![call("run_blocked", report)], "Done.");
+    let (_daemon, fake, run) = ran_on(connected_daemon(&["m1"], reply).await, Grade::G0).await;
+    assert_eq!(run.summary.status, RunStatus::Succeeded);
+    assert_eq!(calls(&run)[0].status, CallStatus::Failed);
+    let said = results_sent(&fake.completions()[1]);
+    assert_eq!(said, ["Say what you tried and what blocked you, then call run_blocked again."]);
+}
+
+#[tokio::test]
+async fn a_model_step_on_a_model_without_tools_in_a_playbook_listing_none_answers_without_them() {
+    // The problem report is the loop's own tool, so it never makes a playbook need tools.
+    let reply = Reply::RefusesTools(vec!["Hi.".into()]);
+    let (_daemon, mut client, fake) = connected_daemon(&["m1"], reply).await;
+    client.save_playbook(&playbook_of("plain", &[], vec![count()])).await.unwrap();
+    let run = client.run_playbook(&run_of("plain", "six sevens")).await.unwrap();
+    let rested = watched(&mut client, run.id).await;
+    let answered = (rested.summary.status, rested.steps[0].output.as_str());
+    assert_eq!(answered, (RunStatus::Succeeded, "Hi."));
+    let offered: Vec<bool> =
+        fake.completions().iter().map(|body| body.get("tools").is_some()).collect();
+    assert_eq!(offered, [true, false]);
 }
 
 #[tokio::test]
@@ -131,8 +165,8 @@ async fn a_gemini_run_approved_after_restart_sends_the_call_back_with_its_though
     assert_eq!(signature, Some(&json!("sig_0")), "{sent}");
 }
 
-/// A playbook called `Counter` that offers `math.calculate` and asks `model`, saved over the
-/// one `replaces` names.
+/// A playbook called `Counter` that offers `math.calculate`, asks `model` and holds the Play
+/// [`count`], saved over the one `replaces` names.
 fn counter(model: &str, replaces: Option<&str>) -> SavePlaybookParams {
     let playbook = PlaybookSpec {
         name: "Counter".into(),
@@ -143,25 +177,22 @@ fn counter(model: &str, replaces: Option<&str>) -> SavePlaybookParams {
         tools: vec!["math.calculate".into()],
         preauthorized: vec![],
         model: Some(model.into()),
+        plays: vec![count()],
     };
-    SavePlaybookParams { playbook, replaces: replaces.map(str::to_owned) }
+    SavePlaybookParams { playbook, replaces: replaces.map(str::to_owned), workspace: None }
 }
 
-/// Puts `math.calculate` at G2, saves `playbook` and a `sum` whose step takes it on, and starts
-/// a run, watched until it waits on the call the model made. Returns the run's id.
+/// Puts `math.calculate` at G2, saves `playbook` and starts a run of its Plays, watched until
+/// it waits on the call the model made. Returns the run's id.
 async fn waiting_as(client: &mut Client, playbook: &SavePlaybookParams) -> u64 {
     client.grade_tool("math.calculate", Grade::G2).await.unwrap();
     client.save_playbook(playbook).await.unwrap();
-    let mut sum = workflow();
-    sum.workflow.steps.first_mut().unwrap().playbook = Some(playbook.playbook.name.clone());
-    client.save_workflow(&sum).await.unwrap();
-    let run = client.run_workflow("sum", "six sevens").await.unwrap();
+    let run = client.run_playbook(&run_of(&playbook.playbook.name, "six sevens")).await.unwrap();
     assert_eq!(watched(client, run.id).await.summary.status, RunStatus::Waiting);
     run.id
 }
 
-/// A daemon with a Gemini fake offering `m1` and `m2`, after a run of `sum` whose step takes
-/// on `Counter` waited on a call `m1` made, `Counter` moved to `m2`, the daemon restarted, and
+/// A daemon with a Gemini fake offering `m1` and `m2`, after a run of `Counter` waited on a call `m1` made, `Counter` moved to `m2`, the daemon restarted, and
 /// the call was approved and the run finished.
 async fn moved_while_waiting() -> (TestDaemon, FakeProvider) {
     let (daemon, mut client, fake) = on_gemini(&["m1", "m2"]).await;
@@ -188,7 +219,8 @@ async fn a_run_resumed_after_its_playbook_dropped_the_tool_runs_the_call_with_th
     let done = watched(&mut client, run).await;
     let call = &calls(&done)[0];
     assert_eq!((call.status, call.result.as_deref()), (CallStatus::Done, Some("42")));
-    assert_eq!(tools_offered(&fake.completions().pop().unwrap()), ["math_calculate"]);
+    let offered = tools_offered(&fake.completions().pop().unwrap());
+    assert_eq!(offered, ["math_calculate", "run_blocked"]);
 }
 
 #[tokio::test]
@@ -209,8 +241,8 @@ async fn a_run_resumed_after_its_playbook_preauthorized_the_tool_runs_its_next_c
     assert_eq!(statuses, [CallStatus::Done, CallStatus::Done]);
 }
 
-/// How many memories [`resumed_briefing`] keeps for `Counter`, each [`MAX_MEMORY_CHARS`]
-/// long: more than the system message has room for, so it leaves the older ones out.
+/// How many platform memories [`resumed_briefing`] keeps, each [`MAX_MEMORY_CHARS`] long:
+/// more than the system message has room for, so it leaves the older ones out.
 const CROWD: usize = 10;
 
 /// The tool names `tools` lists, such as `memory.search`, owned.
@@ -219,8 +251,8 @@ fn owned(tools: &[&str]) -> Vec<String> {
 }
 
 /// The system message the last round of a run sent, after the run waited on a call as
-/// `Counter` offering `began_with`, `Counter` kept [`CROWD`] memories and came to offer
-/// `offers_now`, the daemon restarted, and the call was approved.
+/// `Counter` offering `began_with`, a person kept [`CROWD`] platform memories, `Counter` came
+/// to offer `offers_now`, the daemon restarted, and the call was approved.
 async fn resumed_briefing(began_with: &[&str], offers_now: &[&str]) -> String {
     let (daemon, mut client, fake) = connected_daemon(&["m1"], Reply::six_sevens()).await;
     let mut playbook = counter("m1", None);
@@ -228,7 +260,7 @@ async fn resumed_briefing(began_with: &[&str], offers_now: &[&str]) -> String {
     let run = waiting_as(&mut client, &playbook).await;
     for kept in 0..CROWD {
         let text = format!("{kept:0>MAX_MEMORY_CHARS$}");
-        client.write_memory(&WriteMemoryParams { playbook: "Counter".into(), text }).await.unwrap();
+        client.write_memory(&WriteMemoryParams { workspace: None, text }).await.unwrap();
     }
     playbook.playbook.tools = owned(offers_now);
     playbook.replaces = Some("Counter".into());
@@ -307,6 +339,26 @@ async fn a_run_waiting_on_a_call_declined_after_restart_goes_on_without_it() {
     assert_eq!(done.summary.status, RunStatus::Succeeded);
     assert_eq!(calls(&done)[0].status, CallStatus::Declined);
     assert!(results_sent(&fake.completions()[1])[0].contains("declined"));
+}
+
+#[tokio::test]
+async fn a_run_resumed_after_restart_sends_back_the_note_on_its_turns_as_first_sent() {
+    // A note sent back changed would void any thinking a provider bound to the conversation.
+    let reply = Reply::CallsEveryTime(vec![call("math_calculate", json!({"expression": "6*7"}))]);
+    let (daemon, fake, run) = ran_on(connected_daemon(&["m1"], reply).await, Grade::G2).await;
+    let mut client = daemon.client().await.unwrap();
+    client.decide_call(&calls(&run)[0].id, true).await.unwrap();
+    let second = watched(&mut client, run.summary.id).await;
+    let daemon = daemon.restart().await.unwrap();
+    let mut client = daemon.client().await.unwrap();
+    client.decide_call(&calls(&second)[1].id, true).await.unwrap();
+    watched(&mut client, run.summary.id).await;
+    let bodies = fake.completions();
+    let before = bodies[1]["messages"].as_array().unwrap();
+    let note = before.last().unwrap()["content"].as_str().unwrap();
+    assert!(note.starts_with("You've used 1 of your "), "{note}");
+    let after = bodies[2]["messages"].as_array().unwrap();
+    assert_eq!(&after[..before.len()], before.as_slice());
 }
 
 #[tokio::test]

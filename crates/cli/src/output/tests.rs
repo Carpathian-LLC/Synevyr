@@ -157,7 +157,7 @@ fn hint_for_each_playbook_refusal_at_the_name_goes_by_its_code_not_the_name_flag
     for (code, says) in [
         (ErrorCode::PLAYBOOK_NOT_FOUND, "synevyr playbook list"),
         (ErrorCode::PLAYBOOK_EXISTS, "--replaces"),
-        (ErrorCode::PLAYBOOK_IN_USE, "Synevyr app"),
+        (ErrorCode::PLAYBOOK_IN_USE, "synevyr workflow save --replaces"),
     ] {
         let refusal = RpcError::with_field(code, "/name", "Wrong.");
         let hint = hint(&ClientError::Rpc(refusal).into());
@@ -286,4 +286,16 @@ fn hint_for_a_workspace_file_not_found_names_the_files_command() {
     let refusal = RpcError::with_field(ErrorCode::WORKSPACE_FILE_NOT_FOUND, "/path", "Wrong.");
     let hint = hint(&ClientError::Rpc(refusal).into());
     assert!(hint.is_some_and(|hint| hint.contains("synevyr workspace files")), "{hint:?}");
+}
+
+#[test]
+fn hint_for_each_workspace_refusal_names_the_list_command() {
+    for (code, field) in
+        [(ErrorCode::WORKSPACE_NOT_FOUND, "/workspace"), (ErrorCode::WORKSPACE_EXISTS, "/name")]
+    {
+        let refusal = RpcError::with_field(code, field, "Wrong.");
+        let hint = hint(&ClientError::Rpc(refusal).into());
+        let names = |hint: &str| hint.contains("synevyr workspace list");
+        assert!(hint.is_some_and(names), "{code:?}: {hint:?}");
+    }
 }

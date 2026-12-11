@@ -151,14 +151,13 @@ fn ladder_grants_never_counts_an_approval_whose_expiry_it_cannot_read() {
 }
 
 #[test]
-fn ladder_infos_show_an_ended_approval_as_denied_with_the_day_it_ended() {
+fn ladder_infos_show_an_ended_approval_as_ended_with_the_day_it_ended() {
     let ladder = Ladder::proposed();
     let decisions = [approved_until("red-team", "2026-12-01T08:30:00Z")];
     let infos = ladder.infos(&decisions, now());
     let statuses: Vec<LevelStatus> = infos.iter().map(|info| info.status).collect();
-    assert_eq!(statuses, [LevelStatus::Included, LevelStatus::NotRequested, LevelStatus::Denied]);
-    let reason = infos.last().unwrap().reason.as_deref();
-    assert_eq!(reason, Some("Your access ended on 2026-12-01. Apply again to renew it."));
+    assert_eq!(statuses, [LevelStatus::Included, LevelStatus::NotRequested, LevelStatus::Ended]);
+    assert_eq!(infos.last().unwrap().reason.as_deref(), Some("2026-12-01"));
 }
 
 #[test]

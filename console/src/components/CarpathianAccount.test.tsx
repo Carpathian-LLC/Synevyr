@@ -1,8 +1,10 @@
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type * as api from "../api";
+import { LIVE_MS } from "../nav";
 import { Settings } from "../screens/Settings";
+import { nowSeconds } from "../text";
 import {
   ACCOUNT,
   answer,
@@ -51,14 +53,32 @@ function cancelling(started: Pending[]) {
 
 const account = () => cardOf("Carpathian Account");
 
-const showAccount = async (status: api.AccountStatus, levels = ladder()) => {
+const checkedAgo = (seconds: number): api.ContentStatus => ({
+  state: "up_to_date",
+  playbooks: 1,
+  skills: 2,
+  checked_at: nowSeconds() - seconds,
+});
+
+const showAccount = async (
+  status: api.AccountStatus,
+  levels = ladder(),
+  content: () => api.ContentStatus = () => checkedAgo(0),
+) => {
   answer("account_status", () => status);
   answer("access", () => ({ signed_in: status.signed_in, stale: false, levels }));
+  answer("content_status", content);
   render(() => <CarpathianAccount />);
   await settle();
 };
 
 const levelShown = () => account().getByText("Level").closest(".list-row")?.textContent;
+
+const contentShown = () =>
+  account().getByText("Content").closest(".list-row")?.querySelector(".row-detail")?.textContent;
+
+const UNREACHABLE =
+  "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -76,6 +96,21 @@ describe("CarpathianAccount", () => {
     expect(account().queryByRole("button", { name: "Sign In" })).not.toBeNull();
     expect(account().queryByText("Name")).toBeNull();
     expect(account().queryByRole("button", { name: "Sign Out" })).toBeNull();
+  });
+
+  it("carpathian_account_signed_out_create_account_opens_the_sign_up_page", async () => {
+    answer("open_carpathian_sign_up", () => null);
+    await showAccount({ signed_in: false });
+    const link = account().getByRole("link", { name: "Create Account" });
+    expect(link.getAttribute("href")).toBe("https://carpathian.ai/signup?service=synevyr");
+    fireEvent.click(link);
+    await settle();
+    expect(callsTo("open_carpathian_sign_up")).toBe(1);
+  });
+
+  it("carpathian_account_signed_in_offers_no_create_account_link", async () => {
+    await showAccount({ signed_in: true, account: ACCOUNT });
+    expect(account().queryByRole("link", { name: "Create Account" })).toBeNull();
   });
 
   it("carpathian_account_loading_shows_no_button_before_the_answer", () => {
@@ -170,16 +205,74 @@ describe("CarpathianAccount", () => {
   });
 
   it("carpathian_account_unreachable_shows_only_the_plain_sentence", async () => {
-    const unreachable =
-      "Synevyr couldn't reach Carpathian's servers. Check your connection and try again.";
     answer("account_status", () => ({ signed_in: true, account: ACCOUNT }));
     answer("access", () => {
-      throw { code: 1902, message: unreachable };
+      throw { code: 1902, message: UNREACHABLE };
     });
+    answer("content_status", () => checkedAgo(0));
     render(() => <CarpathianAccount />);
     await settle();
-    expect(account().getByRole("alert").textContent).toBe(unreachable);
+    expect(account().getByRole("alert").textContent).toBe(UNREACHABLE);
     expect(account().queryByText("Ada Lovelace")).not.toBeNull();
+  });
+
+  it("carpathian_account_signed_in_shows_the_content_up_to_date_with_counts_and_time", async () => {
+    await showAccount({ signed_in: true, account: ACCOUNT }, ladder(), () => checkedAgo(300));
+    expect(contentShown()).toBe("Up to date with 1 playbook and 2 skills. Checked 5 minutes ago.");
+  });
+
+  it("carpathian_account_content_downloading_says_so_then_shows_the_next_check", async () => {
+    let downloading = true;
+    const content = (): api.ContentStatus =>
+      downloading ? { state: "downloading" } : checkedAgo(0);
+    await showAccount({ signed_in: true, account: ACCOUNT }, ladder(), content);
+    expect(contentShown()).toBe("Downloading content.");
+    downloading = false;
+    await vi.advanceTimersByTimeAsync(LIVE_MS);
+    expect(contentShown()).toBe("Up to date with 1 playbook and 2 skills. Checked just now.");
+  });
+
+  it("carpathian_account_content_that_failed_says_what_could_not_be_done", async () => {
+    const failed = (): api.ContentStatus => ({ state: "failed", problem: UNREACHABLE });
+    await showAccount({ signed_in: true, account: ACCOUNT }, ladder(), failed);
+    expect(contentShown()).toBe(`Couldn't download content. ${UNREACHABLE}`);
+  });
+
+  it("carpathian_account_content_check_failing_keeps_the_last_status", async () => {
+    let up = true;
+    const content = () => {
+      if (up) return checkedAgo(0);
+      throw { code: 0, message: "Synevyr is not running." };
+    };
+    await showAccount({ signed_in: true, account: ACCOUNT }, ladder(), content);
+    up = false;
+    await vi.advanceTimersByTimeAsync(LIVE_MS);
+    expect(contentShown()).toBe("Up to date with 1 playbook and 2 skills. Checked just now.");
+  });
+
+  it("carpathian_account_check_now_starts_a_download_and_shows_it_at_once", async () => {
+    answer("check_content", () => ({ state: "downloading" }));
+    await showAccount({ signed_in: true, account: ACCOUNT });
+    await press("Check Now");
+    expect(callsTo("check_content")).toBe(1);
+    expect(contentShown()).toBe("Downloading content.");
+  });
+
+  it("carpathian_account_check_now_refused_says_why", async () => {
+    const refusal = "Sign in to Carpathian under Settings to download its playbooks and skills.";
+    answer("check_content", () => {
+      throw { code: 1900, message: refusal };
+    });
+    await showAccount({ signed_in: true, account: ACCOUNT });
+    await press("Check Now");
+    expect(account().getByRole("alert").textContent).toBe(refusal);
+  });
+
+  it("carpathian_account_signed_out_asks_for_no_content_and_offers_no_check_now", async () => {
+    await showAccount({ signed_in: false });
+    await vi.advanceTimersByTimeAsync(LIVE_MS);
+    expect(callsTo("content_status")).toBe(0);
+    expect(account().queryByRole("button", { name: "Check Now" })).toBeNull();
   });
 
   it("carpathian_account_status_that_fails_says_so_in_the_card", async () => {

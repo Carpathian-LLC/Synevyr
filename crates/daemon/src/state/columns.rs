@@ -1,11 +1,10 @@
-//! How the run and workflow tables store their values: integers as SQLite holds them, and
-//! each enum as the text its table's CHECK constraint allows.
+//! How the run and Play tables store their values: integers as SQLite holds them, and each
+//! enum as the text its table's CHECK constraint allows.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use synevyr_protocol::methods::{
-    CallGrant, CallStatus, GoalVerdict, Grade, HookAction, HookEvent, MemoryState, RunStatus,
-    StepKind, StepStatus, Wire,
+    CallGrant, CallStatus, GoalVerdict, Grade, MemoryState, RunStatus, StepKind, StepStatus, Wire,
 };
 
 /// Seconds since the Unix epoch, as SQLite stores integers.
@@ -123,27 +122,31 @@ pub(super) fn call_status_of(text: &str) -> CallStatus {
     .unwrap_or(CallStatus::Stopped)
 }
 
-/// A call's `grant_playbook`, `grant_call` and `grant_auto` columns, at most one of them set.
-pub(super) fn grant_texts(grant: Option<&CallGrant>) -> (Option<&str>, Option<&str>, bool) {
+/// A call's `grant_playbook`, `grant_call`, `grant_auto` and `grant_automatic` columns, at
+/// most one of them set.
+pub(super) fn grant_texts(grant: Option<&CallGrant>) -> (Option<&str>, Option<&str>, bool, bool) {
     match grant {
-        Some(CallGrant::Playbook { playbook }) => (Some(playbook), None, false),
-        Some(CallGrant::Standing { call }) => (None, Some(call), false),
-        Some(CallGrant::Auto) => (None, None, true),
-        None => (None, None, false),
+        Some(CallGrant::Playbook { playbook }) => (Some(playbook), None, false, false),
+        Some(CallGrant::Standing { call }) => (None, Some(call), false, false),
+        Some(CallGrant::Auto) => (None, None, true, false),
+        Some(CallGrant::Automatic) => (None, None, false, true),
+        None => (None, None, false, false),
     }
 }
 
-/// What let a call run without asking, from its `grant_playbook`, `grant_call` and
-/// `grant_auto` columns.
+/// What let a call run without asking, from its `grant_playbook`, `grant_call`, `grant_auto`
+/// and `grant_automatic` columns.
 pub(super) fn grant_of(
     playbook: Option<String>,
     call: Option<String>,
     auto: bool,
+    automatic: bool,
 ) -> Option<CallGrant> {
     playbook
         .map(|playbook| CallGrant::Playbook { playbook })
         .or_else(|| call.map(|call| CallGrant::Standing { call }))
         .or_else(|| auto.then_some(CallGrant::Auto))
+        .or_else(|| automatic.then_some(CallGrant::Automatic))
 }
 
 pub(super) fn memory_text(state: MemoryState) -> &'static str {
@@ -191,33 +194,4 @@ pub(super) fn verdict_of(text: &str) -> GoalVerdict {
         .into_iter()
         .find(|verdict| verdict_text(*verdict) == text)
         .unwrap_or(GoalVerdict::Unchecked)
-}
-
-pub(super) const fn event_text(event: HookEvent) -> &'static str {
-    match event {
-        HookEvent::Finished => "finished",
-        HookEvent::Failed => "failed",
-        HookEvent::Waiting => "waiting",
-    }
-}
-
-/// An event the table's CHECK constraint allows, or `None` for anything else, so a damaged row
-/// fires nothing.
-pub(super) fn event_of(text: &str) -> Option<HookEvent> {
-    [HookEvent::Finished, HookEvent::Failed, HookEvent::Waiting]
-        .into_iter()
-        .find(|event| event_text(*event) == text)
-}
-
-pub(super) const fn action_text(action: HookAction) -> &'static str {
-    match action {
-        HookAction::Notify => "notify",
-        HookAction::Run => "run",
-    }
-}
-
-/// An action the table's CHECK constraint allows. Anything else reads as notify, so a damaged
-/// row never starts a run.
-pub(super) fn action_of(text: &str) -> HookAction {
-    if text == action_text(HookAction::Run) { HookAction::Run } else { HookAction::Notify }
 }

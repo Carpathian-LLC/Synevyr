@@ -73,7 +73,8 @@ pub(super) const MADE_IN_MIGRATION: &str = "
 /// The columns `skill_info` reads, in its order.
 macro_rules! skill_columns {
     () => {
-        "name, description, category, text, updated_at, made_in, made_in_run, made_in_chat"
+        "name, description, category, text, updated_at, made_in, made_in_run, made_in_chat, \
+         carpathian_level"
     };
 }
 
@@ -138,7 +139,7 @@ impl Store {
     /// # Errors
     ///
     /// Fails when the store can't be read.
-    pub async fn included_skills(&self, playbook: &str) -> Result<Vec<SkillSpec>, StateError> {
+    pub async fn included_skills(&self, playbook: &str) -> Result<Vec<SkillInfo>, StateError> {
         let playbook = playbook.to_owned();
         self.run(move |connection| {
             connection
@@ -148,7 +149,7 @@ impl Store {
                     " FROM playbook_skills JOIN skills ON skills.name = playbook_skills.skill
                      WHERE playbook_skills.playbook = ?1 ORDER BY playbook_skills.position",
                 ))?
-                .query_map([&playbook], |row| skill_info(row).map(|info| info.skill))?
+                .query_map([&playbook], skill_info)?
                 .collect()
         })
         .await
@@ -287,5 +288,5 @@ fn skill_info(row: &rusqlite::Row<'_>) -> Result<SkillInfo, rusqlite::Error> {
         Some(_) | None => None,
     };
     let updated_at = unsigned(row.get(4)?);
-    Ok(SkillInfo { skill, updated_at, made_in, carpathian_level: None })
+    Ok(SkillInfo { skill, updated_at, made_in, carpathian_level: row.get(8)? })
 }

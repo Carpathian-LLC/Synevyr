@@ -70,7 +70,7 @@ pub struct SkillInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MadeIn {
-    /// A step of the workflow run with this number.
+    /// A step of the run with this number.
     Run(u64),
     /// A chat, by the conversation id its client sent, or `None` when it sent none. The daemon
     /// keeps no chats, so the id only tells one chat's skills from another's.

@@ -81,9 +81,9 @@ fn entries_of(dir: &Dir, at: &Path) -> io::Result<cap_std::fs::ReadDir> {
     if at.as_os_str().is_empty() { dir.entries() } else { dir.read_dir(at) }
 }
 
-/// Hands each file under `dir`, whose path on this machine is `root`, to `visit` by path,
-/// until `visit` returns `false` or the walk passes [`MAX_WALKED`] entries. Links are skipped,
-/// never followed. `false` when the walk stopped early.
+/// Hands each file and folder under `dir`, whose path on this machine is `root`, to `visit` by
+/// path, until `visit` returns `false` or the walk passes [`MAX_WALKED`] entries. Links are
+/// skipped, never followed. `false` when the walk stopped early.
 pub(super) fn walk(
     dir: &Dir,
     root: &Path,
@@ -103,10 +103,12 @@ pub(super) fn walk(
             let at = folder.join(entry.file_name());
             let metadata =
                 dir.symlink_metadata(&at).map_err(SandboxError::io("read", root.join(&at)))?;
+            let listed = metadata.is_dir() || metadata.is_file();
+            if listed && !visit(shown(&at), &metadata) {
+                return Ok(false);
+            }
             if metadata.is_dir() {
                 folders.push(at);
-            } else if metadata.is_file() && !visit(shown(&at), &metadata) {
-                return Ok(false);
             }
         }
     }

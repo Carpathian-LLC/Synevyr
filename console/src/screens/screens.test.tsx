@@ -16,6 +16,7 @@ import {
   markedIn,
   noteOf,
   playbook,
+  playsSent,
   press,
   pressFocused,
   refusing,
@@ -31,6 +32,7 @@ import {
   toolCall,
   type,
   waitingRun,
+  workspace,
 } from "../test-support";
 import { Agents } from "./Agents";
 import { Approvals } from "./Approvals";
@@ -44,8 +46,6 @@ import { RunView } from "./RunView";
 import { Runs } from "./Runs";
 import { Settings } from "./Settings";
 import { Skills } from "./Skills";
-import { WorkflowEditor } from "./WorkflowEditor";
-import { Workflows } from "./Workflows";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
@@ -107,9 +107,9 @@ afterEach(() => {
 
 function appDaemon() {
   answer("runs", () => [fullRun({})]);
-  answer("workflows", () => []);
   answer("providers", () => []);
   answer("memories", () => []);
+  answer("workspaces", () => [workspace()]);
 }
 
 describe("App", () => {
@@ -117,7 +117,7 @@ describe("App", () => {
     appDaemon();
     render(() => <App />);
     await settle();
-    const home = screen.getByRole("button", { name: "Home" });
+    const home = screen.getByRole("button", { name: "Overview" });
     await vi.advanceTimersByTimeAsync(2000);
     expect(home.isConnected).toBe(true);
   });
@@ -193,6 +193,21 @@ describe("Sidebar", () => {
     expect(within(approvals()).queryByText("1")).not.toBeNull();
   });
 
+  it("sidebar_content_downloading_shows_a_line_until_the_download_ends", async () => {
+    let downloading = true;
+    answer("content_status", () =>
+      downloading
+        ? { state: "downloading" }
+        : { state: "up_to_date", playbooks: 1, skills: 2, checked_at: 0 },
+    );
+    await showApp(() => []);
+    const activity = () => sidebarFooter().previousElementSibling?.textContent;
+    expect(activity()).toBe("Downloading content");
+    downloading = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(activity()).toBe("");
+  });
+
   it("sidebar_approvals_count_is_read_out_as_waiting", async () => {
     await showApp(() => [waitingRun()]);
     expect(screen.queryByRole("button", { name: "Approvals, 1 waiting" })).not.toBeNull();
@@ -250,33 +265,46 @@ describe("Sidebar", () => {
     expect(approvals().textContent).toBe("Approvals");
   });
 
-  it("sidebar_lists_chat_right_after_home", async () => {
+  it("sidebar_shows_the_workspace_switcher_above_overview_and_chat", async () => {
     await showApp(() => []);
     const sections = within(screen.getByRole("navigation", { name: "Sections" }));
     const labels = sections.getAllByRole("button").map((button) => button.textContent);
-    expect(labels.slice(0, 3)).toEqual(["Home", "Chat", "Approvals"]);
+    expect(labels.slice(0, 3)).toEqual(["Project", "Overview", "Chat"]);
   });
 
-  it("sidebar_groups_show_only_built_screens", async () => {
+  it("sidebar_groups_hold_the_workspace_then_what_is_shared_then_the_platform", async () => {
     await showApp(() => []);
     const sections = within(screen.getByRole("navigation", { name: "Sections" }));
-    const groups = ["Work", "Library", "Platform"].map((label) => {
+    const groups = ["This Workspace", "Shared", "Platform"].map((label) => {
       const group = sections.getByText(label).parentElement;
       if (!group) throw new Error(`No ${label} group`);
       const buttons = within(group).getAllByRole("button");
       return buttons.map((button) => button.textContent);
     });
     expect(groups).toEqual([
-      ["Home", "Workspaces", "Chat", "Approvals", "Workflows", "Runs"],
-      ["Playbooks", "Toolkit", "Skills", "Memories"],
-      ["Agents", "Connections", "Integrations", "Access", "Settings"],
+      [
+        "Overview",
+        "Chat",
+        "Workflows",
+        "Playbooks",
+        "Runs",
+        "Approvals",
+        "Files",
+        "Project Memories",
+      ],
+      ["Playbook Library", "Toolkit", "Skills", "Platform Memories", "Integrations"],
+      ["Agents", "Connections", "Access", "Settings"],
     ]);
   });
 
-  it("sidebar_groups_run_work_then_library_then_platform_at_the_bottom", async () => {
+  it("sidebar_groups_run_this_workspace_then_shared_then_platform_at_the_bottom", async () => {
     await showApp(() => []);
     const labels = [...document.querySelectorAll(".sidebar-group-label")];
-    expect(labels.map((label) => label.textContent)).toEqual(["Work", "Library", "Platform"]);
+    expect(labels.map((label) => label.textContent)).toEqual([
+      "This Workspace",
+      "Shared",
+      "Platform",
+    ]);
   });
 
   it("sidebar_run_waiting_on_a_tool_call_counts_on_approvals", async () => {
@@ -427,7 +455,7 @@ describe("Chat", () => {
   it("chat_leaving_while_a_call_waits_shows_it_stopped_on_return", async () => {
     const reply = await askingFirst();
     stopping(reply);
-    await press("Home");
+    await press("Overview");
     await press("Chat");
     expect(callCard().queryByText("Stopped")).not.toBeNull();
   });
@@ -605,6 +633,7 @@ describe("Chat", () => {
     await send("Again");
     expect(sent[1]).toEqual({
       model: "cloud/big",
+      workspace: 1,
       conversation: expect.any(String),
       messages: [
         { role: "user", content: "Hi" },
@@ -645,6 +674,7 @@ describe("Chat", () => {
     await send("Again");
     expect(sent[1]).toEqual({
       model: "local/m",
+      workspace: 1,
       conversation: expect.any(String),
       messages: [
         { role: "user", content: "Hi" },
@@ -747,7 +777,7 @@ describe("Chat", () => {
     replying();
     await openChat();
     await send("Hi");
-    await press("Home");
+    await press("Overview");
     expect(callsTo("cancel")).toBe(1);
   });
 
@@ -836,7 +866,7 @@ describe("Chat", () => {
     answer("ask", () => ({ provider: "local", model: "m", text: "Hello" }));
     await openChat();
     await send("Hi");
-    await press("Home");
+    await press("Overview");
     await press("Chat");
     expect(conversation().queryByText("Hello")).not.toBeNull();
   });
@@ -845,7 +875,7 @@ describe("Chat", () => {
     twoModels();
     await openChat();
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "cloud/big" } });
-    await press("Home");
+    await press("Overview");
     await press("Chat");
     expect(modelChoice()).toBe("cloud/big");
   });
@@ -919,6 +949,7 @@ describe("Chat", () => {
       {
         model: "local/m",
         playbook: "Writer",
+        workspace: 1,
         conversation: expect.any(String),
         messages: [{ role: "user", content: "Hi" }],
       },
@@ -983,7 +1014,7 @@ describe("Chat", () => {
     analystAndWriter();
     await openChat();
     fireEvent.change(playbookChoice(), { target: { value: "Writer" } });
-    await press("Home");
+    await press("Overview");
     await press("Chat");
     expect(playbookChoice().value).toBe("Writer");
   });
@@ -998,7 +1029,7 @@ describe("Chat", () => {
     });
     await openChat();
     fireEvent.change(playbookChoice(), { target: { value: "Writer" } });
-    await press("Home");
+    await press("Overview");
     answer("playbooks", never);
     await press("Chat");
     expect(playbookChoice().value).toBe("Writer");
@@ -1007,6 +1038,7 @@ describe("Chat", () => {
       {
         model: "local/m",
         playbook: "Writer",
+        workspace: 1,
         conversation: expect.any(String),
         messages: [{ role: "user", content: "Hi" }],
       },
@@ -1020,7 +1052,7 @@ describe("Chat", () => {
     askRefusedAt("/playbook", gone);
     await openChat();
     fireEvent.change(playbookChoice(), { target: { value: "Writer" } });
-    await press("Home");
+    await press("Overview");
     answer("playbooks", () => [playbook({ name: "Analyst" })]);
     await press("Chat");
     expect(playbookChoice().value).toBe("Writer");
@@ -1045,11 +1077,10 @@ describe("Empty lists", () => {
   it.each([
     ["integrations", () => <Integrations />, "Add Integration"],
     ["skills", () => <Skills />, "New Skill"],
-    ["playbooks", () => <Playbooks />, "New Playbook"],
-    ["workflows", () => <Workflows />, "New Workflow"],
-    ["memories", () => <Memories />, "Write a Memory"],
+    ["playbooks", () => <Playbooks scope="library" />, "New Playbook"],
+    ["memories", () => <Memories scope="platform" />, "Write a Memory"],
   ])("%s_with_none_yet_offers_its_add_button_once_in_the_header", async (_, shown, add) => {
-    for (const command of ["integrations", "skills", "workflows", "memories"]) {
+    for (const command of ["integrations", "skills", "memories"]) {
       answer(command, () => []);
     }
     render(shown);
@@ -1102,7 +1133,7 @@ describe("Playbooks", () => {
     input_schema: {},
   });
 
-  const openPlaybooks = async (saved: api.Playbook[]) => {
+  const openPlaybooks = async (saved: api.Playbook[], page = "Playbook Library") => {
     appDaemon();
     answer("playbooks", () => saved);
     answer("tools", () => [
@@ -1117,27 +1148,145 @@ describe("Playbooks", () => {
     answer("skills", () => []);
     render(() => <App />);
     await settle();
-    await press("Playbooks");
+    await press(page);
   };
 
-  it("playbooks_lead_says_a_playbook_sets_a_model_up_for_one_job", async () => {
+  const readPorts: api.PlaySpec = {
+    name: "Read ports",
+    kind: "model",
+    instructions: "List the open ports.",
+  };
+  const waitForOk: api.PlaySpec = { name: "Wait for my OK", kind: "approval", instructions: "" };
+  const portTesting = () =>
+    playbook({
+      name: "Port Testing",
+      plays: [readPorts, waitForOk, { ...readPorts, name: "Fuzz" }],
+    });
+
+  const lead = () => document.querySelector(".page-lead")?.textContent;
+
+  it("playbooks_lead_says_in_plain_words_what_each_page_holds", async () => {
     await openPlaybooks([]);
-    expect(document.querySelector(".page-lead")?.textContent).toBe(
-      "Each playbook sets a model up for one job: what to do, which tools it can use and which model runs it.",
-    );
+    expect(lead()).toBe("Playbooks you can add to any workspace.");
+    await press("Playbooks");
+    expect(lead()).toBe("The playbooks you use in this workspace.");
   });
 
-  it("playbooks_card_shows_the_description_tool_count_and_model", async () => {
-    await openPlaybooks([playbook({ tools: ["time.now", "web.fetch"], model: "local/m" })]);
-    const card = cardOf("Writer");
-    expect(card.queryByText("Turns notes into clear drafts.")).not.toBeNull();
-    expect(card.queryByText("2 tools")).not.toBeNull();
-    expect(card.queryByText("local/m")).not.toBeNull();
+  const inProject = (name: string, change: Partial<api.Playbook> = {}) =>
+    playbook({ name, workspace: 1, copied_from: "Writer", ...change });
+
+  it("playbooks_each_page_lists_only_the_playbooks_that_live_there", async () => {
+    const elsewhere = playbook({ name: "Atlas notes", workspace: 2 });
+    await openPlaybooks([playbook({}), inProject("Writer for Project"), elsewhere]);
+    expect(screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Writer",
+    ]);
+    await press("Playbooks");
+    expect(screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
+      "Writer for Project",
+    ]);
   });
 
-  it("playbooks_card_without_a_model_says_any_model", async () => {
+  it("playbooks_copy_says_where_it_came_from_and_the_library_says_where_it_went", async () => {
+    await openPlaybooks([playbook({}), inProject("Writer for Project")]);
+    expect(cardOf("Writer").queryByText("In this workspace as Writer for Project.")).not.toBeNull();
+    await press("Playbooks");
+    const copy = cardOf("Writer for Project");
+    expect(copy.queryByText("From Writer in the Playbook Library.")).not.toBeNull();
+  });
+
+  const copiesSent = () => {
+    const sent: unknown[] = [];
+    answer("copy_playbook", (args) => {
+      sent.push(args);
+      return inProject(String(args["copy"]));
+    });
+    return sent;
+  };
+
+  it("playbook_library_add_to_this_workspace_sends_a_copy_named_for_the_workspace", async () => {
+    const sent = copiesSent();
     await openPlaybooks([playbook({})]);
-    expect(cardOf("Writer").queryByText("Any model")).not.toBeNull();
+    fireEvent.click(cardOf("Writer").getByRole("button", { name: "Add to This Workspace" }));
+    await settle();
+    const name = screen.getByLabelText<HTMLInputElement>("Name in this workspace");
+    expect(name.value).toBe("Writer for Project");
+    await press("Add");
+    expect(sent).toEqual([{ name: "Writer", workspace: 1, copy: "Writer for Project" }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("playbook_library_add_with_the_name_taken_starts_on_a_free_one", async () => {
+    const taken = playbook({ name: "Writer for Project", workspace: 2 });
+    await openPlaybooks([playbook({}), taken]);
+    fireEvent.click(cardOf("Writer").getByRole("button", { name: "Add to This Workspace" }));
+    await settle();
+    const name = screen.getByLabelText<HTMLInputElement>("Name in this workspace");
+    expect(name.value).toBe("Writer for Project 2");
+  });
+
+  it("playbooks_add_to_playbook_library_sends_a_copy_with_no_workspace", async () => {
+    const sent = copiesSent();
+    await openPlaybooks([playbook({ name: "Notes for Project", workspace: 1 })], "Playbooks");
+    const card = cardOf("Notes for Project");
+    fireEvent.click(card.getByRole("button", { name: "Add to Playbook Library" }));
+    await settle();
+    const name = screen.getByLabelText<HTMLInputElement>("Name in the Playbook Library");
+    expect(name.value).toBe("Notes");
+    await press("Add");
+    expect(sent).toEqual([{ name: "Notes for Project", workspace: null, copy: "Notes" }]);
+  });
+
+  it("playbooks_add_refused_on_the_name_shows_why_under_it", async () => {
+    const why = "A playbook called Notes is already saved. Choose another name for the copy.";
+    refusing("copy_playbook", "/as", why);
+    await openPlaybooks([inProject("Notes for Project")], "Playbooks");
+    const card = cardOf("Notes for Project");
+    fireEvent.click(card.getByRole("button", { name: "Add to Playbook Library" }));
+    await settle();
+    await press("Add");
+    const name = screen.getByLabelText("Name in the Playbook Library");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(noteOf(name)).toBe(why);
+  });
+
+  it("playbooks_copy_behind_the_library_says_so_and_update_brings_it_level", async () => {
+    const updated: unknown[] = [];
+    answer("update_playbook", (args) => {
+      updated.push(args);
+      return inProject("Writer for Project");
+    });
+    await openPlaybooks(
+      [playbook({}), inProject("Writer for Project", { behind: true })],
+      "Playbooks",
+    );
+    const copy = cardOf("Writer for Project");
+    expect(
+      copy.queryByText("Writer in the Playbook Library changed since you added it."),
+    ).not.toBeNull();
+    fireEvent.click(copy.getByRole("button", { name: "Update" }));
+    await settle();
+    expect(updated).toEqual([{ name: "Writer for Project" }]);
+  });
+
+  it("playbooks_copy_that_is_current_offers_no_update", async () => {
+    await openPlaybooks([playbook({}), inProject("Writer for Project")], "Playbooks");
+    expect(cardOf("Writer for Project").queryByRole("button", { name: "Update" })).toBeNull();
+  });
+
+  it("playbooks_card_shows_only_the_name_and_play_count_on_one_line", async () => {
+    await openPlaybooks([portTesting(), playbook({ plays: [readPorts] })]);
+    const card = cardOf("Port Testing");
+    expect(card.queryByText("3 Plays")).not.toBeNull();
+    expect(cardOf("Writer").queryByText("1 Play")).not.toBeNull();
+    expect(card.queryByText("Turns notes into clear drafts.")).toBeNull();
+    expect(cardElement("Port Testing").querySelector(".facts")).toBeNull();
+  });
+
+  it("playbooks_card_from_carpathian_shows_where_it_came_from_and_no_edit", async () => {
+    await openPlaybooks([playbook({ carpathian_level: "defense-team" })]);
+    expect(cardOf("Writer").queryByText("From Carpathian")).not.toBeNull();
+    expect(cardOf("Writer").queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
   it("playbooks_grouped_under_each_category_with_the_uncategorized_last", async () => {
@@ -1170,15 +1319,15 @@ describe("Playbooks", () => {
     answer("playbooks", () => {
       throw { code: 0, message: "Synevyr is not running." };
     });
-    await press("Home");
-    await press("Playbooks");
+    await press("Overview");
+    await press("Playbook Library");
     expect(screen.getByRole("alert").textContent).toBe(
       "Couldn't load the playbooks. Synevyr is not running.",
     );
   });
 
-  const openEditor = async (saved: api.Playbook[], name: string | null) => {
-    await openPlaybooks(saved);
+  const openEditor = async (saved: api.Playbook[], name: string | null, page?: string) => {
+    await openPlaybooks(saved, page);
     const opener =
       name === null
         ? screen.getAllByRole("button", { name: "New Playbook" })[0]
@@ -1221,6 +1370,7 @@ describe("Playbooks", () => {
         tools: ["time.now", "web.fetch"],
         preauthorized: ["web.fetch"],
         model: "local/m",
+        plays: [],
       },
     ]);
   });
@@ -1245,16 +1395,278 @@ describe("Playbooks", () => {
         tools: ["web.fetch"],
         preauthorized: ["web.fetch"],
         model: null,
+        plays: [],
         replaces: "Writer",
       },
     ]);
   });
 
-  it("playbook_editor_saved_goes_back_to_the_playbooks", async () => {
+  it("playbook_editor_adding_moving_and_removing_plays_lands_in_the_saved_order", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor([portTesting()], "Port Testing");
+    fireEvent.click(screen.getByRole("button", { name: "Add a Play" }));
+    fireEvent.click(cardOf("Play 3").getByRole("button", { name: "Move up" }));
+    fireEvent.click(cardOf("Play 1").getByRole("button", { name: "Remove Play" }));
+    await save();
+    expect(playsSent(sent)).toEqual([
+      [
+        ["Fuzz", "model"],
+        ["Wait for my OK", "approval"],
+        ["Play 4", "model"],
+      ],
+    ]);
+  });
+
+  it("playbook_editor_new_wait_play_is_named_wait_for_my_ok_once", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor([], null);
+    fireEvent.click(screen.getByRole("button", { name: "Add a Wait for My OK" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a Wait for My OK" }));
+    await save();
+    expect(playsSent(sent)).toEqual([
+      [
+        ["Wait for my OK", "approval"],
+        ["Play 2", "approval"],
+      ],
+    ]);
+  });
+
+  it("playbook_editor_save_refused_at_a_play_marks_that_plays_field", async () => {
+    refusing("save_playbook", "/plays/2/name", "Two Plays are called Fuzz.");
+    await openEditor([portTesting()], "Port Testing");
+    await save();
+    const field = cardOf("Play 3").getByLabelText("Name");
+    expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual([
+      "true",
+      "Two Plays are called Fuzz.",
+    ]);
+  });
+
+  const runsAsked = () => {
+    const asked: unknown[] = [];
+    answer("run_playbook", (args) => {
+      asked.push(args["run"]);
+      return never();
+    });
+    return asked;
+  };
+
+  it("playbook_editor_run_on_a_saved_play_starts_a_run_of_that_play", async () => {
+    const asked = runsAsked();
+    await openEditor([portTesting()], "Port Testing");
+    fireEvent.click(cardOf("Play 3").getByRole("button", { name: "Run" }));
+    type("Input", "10.0.0.5");
+    await press("Start Run");
+    expect(asked).toEqual([
+      {
+        playbook: "Port Testing",
+        play: "Fuzz",
+        input: "10.0.0.5",
+        max_turns: null,
+        workspace: 1,
+      },
+    ]);
+  });
+
+  it("playbook_editor_run_playbook_starts_a_run_of_every_play", async () => {
+    const asked = runsAsked();
+    await openEditor([portTesting()], "Port Testing");
+    await press("Run Playbook");
+    const launcher = cardOf("Run Port Testing");
+    expect(launcher.queryByText("The first Play works on what you give it here.")).not.toBeNull();
+    type("Input", "10.0.0.5");
+    await press("Start Run");
+    expect(asked).toEqual([
+      { playbook: "Port Testing", input: "10.0.0.5", max_turns: null, workspace: 1 },
+    ]);
+  });
+
+  it("playbook_editor_unsaved_play_has_no_run_button", async () => {
+    await openEditor([portTesting()], "Port Testing");
+    fireEvent.click(screen.getByRole("button", { name: "Add a Play" }));
+    expect(cardOf("Play 4").queryByRole("button", { name: "Run" })).toBeNull();
+    expect(cardOf("Play 1").queryByRole("button", { name: "Run" })).not.toBeNull();
+  });
+
+  const launch = async (start: (args: Record<string, unknown>) => unknown) => {
+    answer("run_playbook", start);
+    await openEditor([portTesting()], "Port Testing");
+    await press("Run Playbook");
+  };
+
+  it("launcher_enter_twice_starts_one_run", async () => {
+    await launch(never);
+    const input = screen.getByLabelText("Input");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await settle();
+    expect(callsTo("run_playbook")).toBe(1);
+  });
+
+  const startRefused = async (failure: api.Failure) => {
+    await launch(() => {
+      throw failure;
+    });
+    await press("Start Run");
+  };
+
+  const NO_INPUT = "The run needs an input for the first step to work on.";
+
+  it("launcher_start_refused_for_the_input_marks_the_input_with_the_reason", async () => {
+    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
+    const input = screen.getByLabelText("Input");
+    expect([input.getAttribute("aria-invalid"), noteOf(input)]).toEqual(["true", NO_INPUT]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("launcher_typing_in_the_marked_input_clears_the_mark", async () => {
+    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
+    type("Input", "10.0.0.5");
+    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(NO_INPUT)).toBeNull();
+  });
+
+  it("launcher_start_refused_for_no_field_shows_the_notice", async () => {
+    await startRefused({ code: 1200, message: "No playbook is called Port Testing." });
+    expect(screen.getByRole("alert").textContent).toBe("No playbook is called Port Testing.");
+  });
+
+  it("launcher_starting_again_keeps_the_mark_until_the_answer", async () => {
+    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
+    answer("run_playbook", never);
+    await press("Start Run");
+    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBe("true");
+  });
+
+  const TURNS = "Turns per step";
+
+  const starting = async (turns: string) => {
+    const asked = runsAsked();
+    await openEditor([portTesting()], "Port Testing");
+    await press("Run Playbook");
+    type("Input", "10.0.0.5");
+    type(TURNS, turns);
+    await press("Start Run");
+    return asked;
+  };
+
+  it.each([
+    [" 8 ", 8],
+    ["", null],
+  ])("launcher_turns_of_%j_starts_a_run_with_max_turns_%s", async (turns, maxTurns) => {
+    expect(await starting(turns)).toEqual([
+      { playbook: "Port Testing", input: "10.0.0.5", max_turns: maxTurns, workspace: 1 },
+    ]);
+  });
+
+  it.each(["0", "65", "2.5", "eight"])(
+    "launcher_turns_of_%s_marks_the_turns_and_starts_nothing",
+    async (turns) => {
+      await starting(turns);
+      const field = screen.getByLabelText(TURNS);
+      expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual([
+        "true",
+        "Enter a whole number from 1 to 64, or leave it blank.",
+      ]);
+      expect(callsTo("run_playbook")).toBe(0);
+    },
+  );
+
+  const NO_TURNS = "A run takes 1 to 64 turns a step.";
+
+  it("launcher_start_refused_for_the_turns_marks_the_turns_with_the_reason", async () => {
+    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
+    const field = screen.getByLabelText(TURNS);
+    expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual(["true", NO_TURNS]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("launcher_typing_in_the_marked_turns_clears_the_mark", async () => {
+    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
+    type(TURNS, "8");
+    expect(screen.getByLabelText(TURNS).getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(NO_TURNS)).toBeNull();
+  });
+
+  const playNamed = (name: string) => {
+    const card = screen.getByDisplayValue(name).closest("section");
+    if (!card) throw new Error(`No Play card for ${name}`);
+    return within(card);
+  };
+
+  const withPlays = async (count: number) => {
+    await openEditor([], null);
+    for (let added = 0; added < count; added += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Add a Play" }));
+    }
+  };
+
+  const movedDown = async (count: number) => {
+    await withPlays(count);
+    const down = playNamed("Play 1").getByRole("button", { name: "Move down" });
+    down.focus();
+    fireEvent.click(down);
+  };
+
+  it("plays_move_down_keeps_keyboard_focus_on_the_moved_plays_button", async () => {
+    await movedDown(3);
+    expect(document.activeElement).toBe(
+      playNamed("Play 1").getByRole("button", { name: "Move down" }),
+    );
+  });
+
+  it("plays_move_down_to_the_bottom_moves_keyboard_focus_to_move_up", async () => {
+    await movedDown(2);
+    expect(document.activeElement).toBe(
+      playNamed("Play 1").getByRole("button", { name: "Move up" }),
+    );
+  });
+
+  it.each([
+    ["the second click of a double click", 2, 2],
+    ["a click", 1, 1],
+    ["a key press", 1, 0],
+  ])(
+    "plays_remove_play_by_%s_on_the_play_that_moved_up_leaves_%i_plays",
+    async (_, left, detail) => {
+      await withPlays(3);
+      const remove = (name: string) => playNamed(name).getByRole("button", { name: "Remove Play" });
+      fireEvent.click(remove("Play 1"), { detail: 1 });
+      fireEvent.click(remove("Play 2"), { detail });
+      expect(screen.getAllByRole("button", { name: "Remove Play" })).toHaveLength(left);
+    },
+  );
+
+  it.each([
+    ["a middle Play", "Play 2", "Play 3"],
+    ["the last Play", "Play 3", "Play 2"],
+  ])(
+    "plays_remove_play_on_%s_moves_keyboard_focus_to_the_remove_play_beside_it",
+    async (_, removed, beside) => {
+      await withPlays(3);
+      await pressFocused(playNamed(removed).getByRole("button", { name: "Remove Play" }));
+      expect(document.activeElement).toBe(
+        playNamed(beside).getByRole("button", { name: "Remove Play" }),
+      );
+    },
+  );
+
+  it("playbook_editor_saved_goes_back_to_the_playbook_library_it_came_from", async () => {
     specsSent("save_playbook", playbook());
     await openEditor([playbook({})], "Writer");
     await save();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbooks");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbook Library");
+  });
+
+  it("playbook_editor_new_from_this_workspace_saves_it_there_and_goes_back_there", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor([], null, "Playbooks");
+    expect(lead()).toBe("Tell a model what to do and which tools it may use.");
+    type("Name", "Analyst");
+    type("Instructions", "Show your working.");
+    await save();
+    expect(sent).toMatchObject([{ name: "Analyst", workspace: 1 }]);
+    expect(title()).toBe("Playbooks");
   });
 
   it("playbook_editor_tool_not_offered_has_no_pre_authorize_choice", async () => {
@@ -1396,7 +1808,7 @@ describe("Playbooks", () => {
     await settle();
   };
 
-  it("playbook_editor_delete_removes_it_and_goes_back_to_the_playbooks", async () => {
+  it("playbook_editor_delete_removes_it_and_goes_back_to_the_playbook_library", async () => {
     const removed: unknown[] = [];
     answer("remove_playbook", (args) => {
       removed.push(args["name"]);
@@ -1405,11 +1817,11 @@ describe("Playbooks", () => {
     await openEditor([playbook({})], "Writer");
     await deleteIt();
     expect(removed).toEqual(["Writer"]);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbooks");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbook Library");
   });
 
-  it("playbook_editor_delete_refused_as_in_use_names_the_workflows_on_the_name", async () => {
-    const why = "Writer is used by a step in Review. Pick another playbook for those steps.";
+  it("playbook_editor_delete_refused_as_in_use_names_the_playbooks_on_the_name", async () => {
+    const why = "Writer is run by a Play in Review. Pick another playbook there, then remove it.";
     answer("remove_playbook", () => {
       throw { code: 1402, message: why, field: "/name" };
     });
@@ -1451,7 +1863,7 @@ describe("Playbooks", () => {
     ).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await settle();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbooks");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Playbook Library");
   });
 
   it("playbook_editor_rename_carries_over_to_the_chat_using_it", async () => {
@@ -1459,7 +1871,7 @@ describe("Playbooks", () => {
     await openPlaybooks([playbook({})]);
     await press("Chat");
     fireEvent.change(screen.getByLabelText("Playbook"), { target: { value: "Writer" } });
-    await press("Playbooks");
+    await press("Playbook Library");
     fireEvent.click(cardOf("Writer").getByRole("button", { name: "Edit" }));
     await settle();
     type("Name", "Editor");
@@ -1670,28 +2082,23 @@ describe("Providers", () => {
 const DAY = 24 * 60 * 60;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-const savedWorkflow = (): api.Workflow => ({
-  name: "Review",
-  description: "",
-  steps: [{ name: "Draft", kind: "model", model: null, instruction: "" }],
-  updated_at: 0,
-  last_run: null,
-});
-
 function homeDaemon(runs: () => api.RunSummary[]) {
   answer("runs", runs);
-  answer("workflows", () => [savedWorkflow()]);
   answer("providers", () => []);
 }
 
 describe("Home", () => {
-  it("home_live_refresh_keeps_the_workflow_run_button", async () => {
+  it("home_new_playbook_opens_a_new_playbook", async () => {
+    const went: Route[] = [];
     homeDaemon(() => []);
-    render(() => <Home />);
+    render(() => (
+      <Nav.Provider value={(route) => went.push(route)}>
+        <Home />
+      </Nav.Provider>
+    ));
     await settle();
-    const run = screen.getByRole("button", { name: "Run" });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(run.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "New Playbook" }));
+    expect(went).toEqual([{ to: "playbook", name: null }]);
   });
 
   it("home_live_refresh_keeps_the_waiting_run_row", async () => {
@@ -1833,9 +2240,7 @@ describe("Agents", () => {
     answer("runs", never);
     render(() => <Agents />);
     await settle();
-    expect(
-      screen.getByText("Apps and agents that can start runs."),
-    ).toBeTruthy();
+    expect(screen.getByText("Apps and agents that can start runs.")).toBeTruthy();
     expect(screen.queryByText(/synevyr command/)).toBeNull();
   });
 });
@@ -1863,7 +2268,7 @@ describe("Runs", () => {
     answer("runs", never);
     render(() => <Runs />);
     await settle();
-    expect(screen.queryByText("No runs yet. Start one from Workflows.")).toBeNull();
+    expect(screen.queryByText("No runs yet. Start one from Playbooks.")).toBeNull();
     expect(screen.queryAllByText("0")).toHaveLength(0);
   });
 
@@ -2121,15 +2526,15 @@ describe("Approvals", () => {
 });
 
 describe("Approvals focus", () => {
-  const onCall = (id: number, workflow: string) =>
+  const onCall = (id: number, playbook: string) =>
     fullRun({
       id,
-      workflow,
+      playbook,
       status: "waiting",
       steps: [step({ status: "waiting", output: "", calls: [toolCall({ id: `c-${id}-0-0` })] })],
     });
 
-  async function deciding(listed: api.Run[], workflow: string, button: string) {
+  async function deciding(listed: api.Run[], playbook: string, button: string) {
     let waiting = listed;
     answer("runs", () => waiting);
     answer("run", (args) => listed.find((run) => run.id === args["run"]));
@@ -2143,12 +2548,12 @@ describe("Approvals focus", () => {
     });
     render(() => <Approvals />);
     await settle();
-    await pressFocused(cardOf(workflow).getByRole("button", { name: button }));
+    await pressFocused(cardOf(playbook).getByRole("button", { name: button }));
   }
 
   it("approvals_approve_moves_keyboard_focus_to_the_next_runs_approve", async () => {
     await deciding(
-      [waitingRun(), { ...waitingRun(), id: 8, workflow: "Audit" }],
+      [waitingRun(), { ...waitingRun(), id: 8, playbook: "Audit" }],
       "Review",
       "Approve",
     );
@@ -2165,7 +2570,7 @@ describe("Approvals focus", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
   });
 
-  const twoRuns = () => [waitingRun(), { ...waitingRun(), id: 8, workflow: "Audit" }];
+  const twoRuns = () => [waitingRun(), { ...waitingRun(), id: 8, playbook: "Audit" }];
   const twoCalls = () => [onCall(7, "Review"), onCall(8, "Audit")];
 
   it.each([
@@ -2191,642 +2596,6 @@ describe("Approvals focus", () => {
     fireEvent.click(cardOf("Audit").getByRole("button", { name: "Approve" }), { detail });
     await settle();
     expect(callsTo("approve_run")).toBe(2);
-  });
-});
-
-describe("WorkflowEditor", () => {
-  it("workflow_editor_typing_a_step_name_keeps_the_same_input", async () => {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    const stepName = screen.getAllByLabelText("Name")[1];
-    if (!stepName) throw new Error("No step name field");
-    fireEvent.input(stepName, { target: { value: "Extract" } });
-    expect(stepName.isConnected).toBe(true);
-  });
-
-  it("workflow_editor_saved_model_stays_chosen_once_models_load", async () => {
-    answer("workflows", () => [
-      {
-        name: "Review",
-        description: "",
-        steps: [{ name: "Draft", kind: "model", model: "local/m", instruction: "" }],
-        updated_at: 0,
-        last_run: null,
-      },
-    ]);
-    answer("models", () => ({ models: [{ id: "m", provider: "local" }], unreachable: [] }));
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    await settle();
-    expect(screen.getByLabelText<HTMLSelectElement>("Model").value).toBe("local/m");
-  });
-
-  it("workflow_editor_saved_model_not_connected_stays_chosen", async () => {
-    const steps = [{ name: "Draft", kind: "model", model: "cloud/big", instruction: "" }];
-    answer("workflows", () => [{ ...savedWorkflow(), steps }]);
-    answer("models", () => ({ models: [{ id: "m", provider: "local" }], unreachable: [] }));
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    await settle();
-    expect(screen.getByLabelText<HTMLSelectElement>("Model").value).toBe("cloud/big");
-  });
-
-  it("workflow_editor_model_picker_marks_a_model_without_tools", async () => {
-    someWithoutTools();
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    const picker = screen.getByLabelText<HTMLSelectElement>("Model");
-    expect(optionsOf(picker)).toEqual([
-      "The only model connected",
-      "local/m",
-      "local/tiny · No tools",
-    ]);
-    fireEvent.change(picker, { target: { value: "local/tiny" } });
-    expect(screen.queryByText("No tools")).not.toBeNull();
-  });
-
-  it("workflow_editor_load_fails_shows_the_daemons_message", async () => {
-    answer("workflows", () => {
-      throw { code: 0, message: "Synevyr is not running." };
-    });
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    expect(screen.getByRole("alert").textContent).toBe("Synevyr is not running.");
-  });
-
-  async function saveRefused(field: string, message: string, adding = "Add a Model Step") {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    refusing("save_workflow", field, message);
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: adding }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await settle();
-  }
-
-  const nameField = (at: number) => {
-    const field = screen.getAllByLabelText("Name")[at];
-    if (!field) throw new Error(`No name field ${at}`);
-    return field;
-  };
-
-  it("workflow_editor_save_refused_for_the_name_marks_the_name_with_the_reason", async () => {
-    await saveRefused("/name", "The workflow needs a name.");
-    expect(nameField(0).getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(nameField(0))).toBe("The workflow needs a name.");
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("workflow_editor_save_refused_for_the_name_focuses_the_name", async () => {
-    await saveRefused("/name", "The workflow needs a name.");
-    expect(document.activeElement).toBe(nameField(0));
-  });
-
-  it("workflow_editor_save_refused_for_the_description_marks_it_until_typed_in", async () => {
-    const why = "The description has a line break, tab or other hidden character.";
-    await saveRefused("/description", why);
-    const field = screen.getByLabelText("What it's for (optional)");
-    expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual(["true", why]);
-    expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.input(field, { target: { value: "Flags risks" } });
-    expect(field.getAttribute("aria-invalid")).toBeNull();
-  });
-
-  it("workflow_editor_typing_in_the_marked_field_clears_the_mark", async () => {
-    await saveRefused("/name", "The workflow needs a name.");
-    fireEvent.input(nameField(0), { target: { value: "Review" } });
-    expect(nameField(0).getAttribute("aria-invalid")).toBeNull();
-    expect(screen.queryByText("The workflow needs a name.")).toBeNull();
-  });
-
-  it("workflow_editor_save_refused_for_a_step_field_marks_that_step", async () => {
-    await saveRefused("/steps/1/name", "Every step needs a name.");
-    expect(nameField(2).getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(nameField(2))).toBe("Every step needs a name.");
-    expect(nameField(1).getAttribute("aria-invalid")).toBeNull();
-  });
-
-  it("workflow_editor_save_refused_for_a_field_not_on_screen_shows_the_banner", async () => {
-    await saveRefused("/steps", "Review needs at least one step.");
-    expect(screen.getByRole("alert").textContent).toBe("Review needs at least one step.");
-  });
-
-  it("workflow_editor_save_refused_at_the_name_of_an_approval_step_marks_its_name", async () => {
-    await saveRefused("/steps/1/name", "Every step needs a name.", "Add an Approval");
-    expect(nameField(2).getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(nameField(2))).toBe("Every step needs a name.");
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it.each(["model", "instruction", "playbook"])(
-    "workflow_editor_save_refused_at_%s_of_an_approval_step_shows_the_banner",
-    async (key) => {
-      const message = `An approval takes no ${key}.`;
-      await saveRefused(`/steps/1/${key}`, message, "Add an Approval");
-      expect(screen.getByRole("alert").textContent).toBe(message);
-    },
-  );
-
-  async function withAnApproval() {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Add an Approval" }));
-  }
-
-  const WAITS_HERE = "The run waits here for your approval. Rejecting ends the run.";
-
-  const checkpoint = () => {
-    const card = screen.getByText(WAITS_HERE).closest("section");
-    if (!card) throw new Error("No approval checkpoint");
-    return within(card);
-  };
-
-  it("workflow_editor_steps_offer_no_model_or_approval_tabs", async () => {
-    await withAnApproval();
-    expect(screen.queryAllByRole("tab")).toHaveLength(0);
-  });
-
-  it("workflow_editor_approval_says_the_run_waits_there_and_can_move_or_go", async () => {
-    await withAnApproval();
-    for (const name of ["Move up", "Move down", "Remove step"]) {
-      expect(checkpoint().queryByRole("button", { name })).not.toBeNull();
-    }
-  });
-
-  it("workflow_editor_approval_shows_its_name_as_the_only_field", async () => {
-    await withAnApproval();
-    const fields = checkpoint().queryAllByRole<HTMLInputElement>("textbox");
-    expect(fields.map((field) => field.value)).toEqual(["Approve"]);
-    expect(checkpoint().getByLabelText("Name")).toBe(fields[0]);
-  });
-
-  it("workflow_editor_approval_saves_as_an_approval_step", async () => {
-    const sent = specsSent("save_workflow", savedWorkflow());
-    await withAnApproval();
-    await save();
-    expect((sent[0] as api.SaveWorkflow).steps[1]).toEqual({
-      name: "Approve",
-      kind: "approval",
-      model: null,
-      instruction: "",
-    });
-  });
-
-  it("workflow_editor_approval_named_saves_its_name", async () => {
-    const sent = specsSent("save_workflow", savedWorkflow());
-    await withAnApproval();
-    fireEvent.input(checkpoint().getByLabelText("Name"), { target: { value: "Legal sign-off" } });
-    await save();
-    expect((sent[0] as api.SaveWorkflow).steps[1]).toEqual(
-      expect.objectContaining({ name: "Legal sign-off", kind: "approval" }),
-    );
-  });
-
-  it("workflow_editor_step_goal_says_what_to_write", async () => {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    expect(noteOf(screen.getByLabelText("Goal"))).toBe(
-      "What this step should get done. The model sees it along with the step's input.",
-    );
-  });
-
-  it("workflow_editor_typing_in_another_field_keeps_the_mark", async () => {
-    await saveRefused("/name", "The workflow needs a name.");
-    fireEvent.input(nameField(1), { target: { value: "Extract" } });
-    expect(nameField(0).getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("workflow_editor_moving_a_step_clears_its_mark", async () => {
-    await saveRefused("/steps/1/name", "Every step needs a name.");
-    const moveUp = screen.getAllByRole("button", { name: "Move up" })[1];
-    if (!moveUp) throw new Error("No second Move up button");
-    fireEvent.click(moveUp);
-    const marks = [nameField(1), nameField(2)].map((field) => field.getAttribute("aria-invalid"));
-    expect(marks).toEqual([null, null]);
-  });
-
-  const stepNamed = (name: string) => {
-    const card = screen.getByDisplayValue(name).closest("section");
-    if (!card) throw new Error(`No step card for ${name}`);
-    return within(card);
-  };
-
-  async function withSteps(steps: number) {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    for (let added = 1; added < steps; added += 1) {
-      fireEvent.click(screen.getByRole("button", { name: "Add a Model Step" }));
-    }
-  }
-
-  async function movedDown(steps: number) {
-    await withSteps(steps);
-    const down = stepNamed("Step 1").getByRole("button", { name: "Move down" });
-    down.focus();
-    fireEvent.click(down);
-  }
-
-  it("workflow_editor_move_down_keeps_keyboard_focus_on_the_moved_steps_button", async () => {
-    await movedDown(3);
-    expect(document.activeElement).toBe(
-      stepNamed("Step 1").getByRole("button", { name: "Move down" }),
-    );
-  });
-
-  it("workflow_editor_move_down_to_the_bottom_moves_keyboard_focus_to_move_up", async () => {
-    await movedDown(2);
-    expect(document.activeElement).toBe(
-      stepNamed("Step 1").getByRole("button", { name: "Move up" }),
-    );
-  });
-
-  it.each([
-    ["the second click of a double click", 2, 2],
-    ["a click", 1, 1],
-    ["a key press", 1, 0],
-  ])(
-    "workflow_editor_remove_step_by_%s_on_the_step_that_moved_up_leaves_%i_steps",
-    async (_, left, detail) => {
-      await withSteps(3);
-      const remove = (name: string) => stepNamed(name).getByRole("button", { name: "Remove step" });
-      fireEvent.click(remove("Step 1"), { detail: 1 });
-      fireEvent.click(remove("Step 2"), { detail });
-      expect(screen.getAllByRole("button", { name: "Remove step" })).toHaveLength(left);
-    },
-  );
-
-  it.each([
-    ["the second click of a double click", "Step 3", "Step 2", 2],
-    ["a click", "Step 2", "Step 3", 1],
-    ["a key press", "Step 2", "Step 3", 0],
-  ])(
-    "workflow_editor_move_up_by_%s_on_the_step_that_moved_down_into_its_place_puts_%s_second",
-    async (_, second, third, detail) => {
-      await withSteps(3);
-      const up = (name: string) => stepNamed(name).getByRole("button", { name: "Move up" });
-      fireEvent.click(up("Step 3"), { detail: 1 });
-      fireEvent.click(up("Step 2"), { detail });
-      const names = screen.getAllByLabelText<HTMLInputElement>("Name").map((field) => field.value);
-      expect(names.slice(1)).toEqual(["Step 1", second, third]);
-    },
-  );
-
-  it.each([
-    ["a middle step", 3, "Step 2", "Step 3"],
-    ["the last step", 3, "Step 3", "Step 2"],
-  ])(
-    "workflow_editor_remove_step_on_%s_moves_keyboard_focus_to_the_remove_step_beside_it",
-    async (_, steps, removed, beside) => {
-      await withSteps(steps);
-      await pressFocused(stepNamed(removed).getByRole("button", { name: "Remove step" }));
-      expect(document.activeElement).toBe(
-        stepNamed(beside).getByRole("button", { name: "Remove step" }),
-      );
-    },
-  );
-
-  it("workflow_editor_remove_step_on_the_only_step_moves_keyboard_focus_to_the_page_heading", async () => {
-    await withSteps(1);
-    await pressFocused(stepNamed("Step 1").getByRole("button", { name: "Remove step" }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-  });
-
-  it("workflow_editor_saving_again_keeps_the_mark_until_the_answer", async () => {
-    await saveRefused("/name", "The workflow needs a name.");
-    answer("save_workflow", never);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await settle();
-    expect(nameField(0).getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("workflow_editor_name_shows_no_example_name", async () => {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    expect(nameField(0).getAttribute("placeholder")).toBe("");
-  });
-
-  async function saveAs(opened: string | null, name: string) {
-    const sent: unknown[] = [];
-    answer("workflows", () => [savedWorkflow()]);
-    answer("models", () => ({ models: [], unreachable: [] }));
-    answer("save_workflow", (args) => {
-      sent.push(args["spec"]);
-      return { ...savedWorkflow(), name };
-    });
-    answer("remove_workflow", () => null);
-    render(() => <WorkflowEditor name={opened} />);
-    await settle();
-    fireEvent.input(nameField(0), { target: { value: name } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await settle();
-    return sent;
-  }
-
-  it.each(["Review", "Contract Review"])(
-    "workflow_editor_saving_review_as_%s_names_review_as_the_workflow_it_replaces",
-    async (name) => {
-      const sent = await saveAs("Review", name);
-      expect(sent).toEqual([expect.objectContaining({ name, replaces: "Review" })]);
-      expect(callsTo("remove_workflow")).toBe(0);
-    },
-  );
-
-  it("workflow_editor_saving_a_new_workflow_names_none_it_replaces", async () => {
-    const sent = await saveAs(null, "Contract Review");
-    expect(sent).toEqual([expect.not.objectContaining({ replaces: expect.anything() })]);
-  });
-
-  const researcherAndWriter = () =>
-    answer("playbooks", () => [
-      playbook({ name: "Researcher", description: "Finds sources and checks them." }),
-      playbook({ model: "local/m" }),
-    ]);
-  const whoDoesIt = (at = 0) => {
-    const picker = screen.getAllByLabelText<HTMLSelectElement>("Who does it")[at];
-    if (!picker) throw new Error(`No playbook picker ${at}`);
-    return picker;
-  };
-
-  async function editStepOf(playbookName: string) {
-    const sent: unknown[] = [];
-    const steps = [{ ...savedWorkflow().steps[0], playbook: playbookName }];
-    answer("workflows", () => [{ ...savedWorkflow(), steps }]);
-    answer("models", () => ({ models: [], unreachable: [] }));
-    answer("save_workflow", (args) => {
-      sent.push(args["spec"]);
-      return savedWorkflow();
-    });
-    researcherAndWriter();
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    await settle();
-    return sent;
-  }
-
-  const saveSteps = async (sent: unknown[]) => {
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await settle();
-    return sent.map((spec) => (spec as api.SaveWorkflow).steps);
-  };
-
-  it("workflow_editor_who_does_a_step_offers_no_playbook_then_each_playbook", async () => {
-    answer("models", () => ({ models: [], unreachable: [] }));
-    researcherAndWriter();
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    expect(optionsOf(whoDoesIt())).toEqual(["No playbook", "Researcher", "Writer"]);
-  });
-
-  it("workflow_editor_step_playbook_survives_an_edit_and_save", async () => {
-    const sent = await editStepOf("Writer");
-    expect(whoDoesIt().value).toBe("Writer");
-    fireEvent.input(screen.getByLabelText("Goal"), { target: { value: "Keep it short." } });
-    expect(await saveSteps(sent)).toEqual([
-      [
-        {
-          name: "Draft",
-          kind: "model",
-          model: null,
-          instruction: "Keep it short.",
-          playbook: "Writer",
-        },
-      ],
-    ]);
-  });
-
-  it("workflow_editor_who_does_it_shows_the_saved_playbook_while_the_playbooks_load", async () => {
-    const steps = [{ ...savedWorkflow().steps[0], playbook: "Writer" }];
-    answer("workflows", () => [{ ...savedWorkflow(), steps }]);
-    answer("models", () => ({ models: [], unreachable: [] }));
-    answer("playbooks", never);
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    await settle();
-    expect(whoDoesIt().value).toBe("Writer");
-  });
-
-  it("workflow_editor_choosing_who_does_a_step_saves_that_playbook", async () => {
-    const sent = await editStepOf("Writer");
-    fireEvent.change(whoDoesIt(), { target: { value: "Researcher" } });
-    expect(await saveSteps(sent)).toEqual([[expect.objectContaining({ playbook: "Researcher" })]]);
-  });
-
-  it("workflow_editor_choosing_no_playbook_saves_none", async () => {
-    const sent = await editStepOf("Writer");
-    fireEvent.change(whoDoesIt(), { target: { value: "" } });
-    expect(await saveSteps(sent)).toEqual([[expect.objectContaining({ playbook: null })]]);
-  });
-
-  it("workflow_editor_save_refused_for_a_step_playbook_marks_that_steps_picker", async () => {
-    const why = "No playbook is called Writer. Pick one from the playbook list.";
-    await saveRefused("/steps/1/playbook", why);
-    expect(whoDoesIt(1).getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(whoDoesIt(1))).toBe(why);
-    expect(whoDoesIt(0).getAttribute("aria-invalid")).toBeNull();
-  });
-
-  it("workflow_editor_step_playbook_with_a_model_offers_that_model_first", async () => {
-    answer("models", () => ({ models: [{ id: "m", provider: "local" }], unreachable: [] }));
-    researcherAndWriter();
-    render(() => <WorkflowEditor name={null} />);
-    await settle();
-    fireEvent.change(whoDoesIt(), { target: { value: "Writer" } });
-    const first = optionsOf(screen.getByLabelText<HTMLSelectElement>("Model"))[0];
-    expect(first).toBe("The playbook's model, local/m");
-  });
-
-  it("workflow_editor_delete_asks_once_more_then_removes_it", async () => {
-    const removed: unknown[] = [];
-    answer("workflows", () => [savedWorkflow()]);
-    answer("models", () => ({ models: [], unreachable: [] }));
-    answer("remove_workflow", (args) => {
-      removed.push(args["name"]);
-      return null;
-    });
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(removed).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Delete Workflow" }));
-    await settle();
-    expect(removed).toEqual(["Review"]);
-  });
-
-  it("workflow_editor_delete_double_clicked_leaves_the_workflows_page_it_goes_back_to_alone", async () => {
-    let listed = [savedWorkflow(), { ...savedWorkflow(), name: "Audit" }];
-    appDaemon();
-    answer("workflows", () => listed);
-    answer("models", () => ({ models: [], unreachable: [] }));
-    answer("remove_workflow", (args) => {
-      listed = listed.filter((workflow) => workflow.name !== args["name"]);
-      return null;
-    });
-    render(() => <App />);
-    await settle();
-    await press("Workflows");
-    fireEvent.click(screen.getByRole("button", { name: /Review/ }));
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }), { detail: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Delete Workflow" }), { detail: 1 });
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Run" }), { detail: 2 });
-    await settle();
-    expect([title(), screen.queryByRole("button", { name: "Start Run" })]).toEqual([
-      "Workflows",
-      null,
-    ]);
-  });
-
-  it("workflow_editor_listing_fails_says_it_could_not_be_opened", async () => {
-    answer("workflows", () => {
-      throw { code: 0, message: "Synevyr is not running." };
-    });
-    render(() => <WorkflowEditor name="Review" />);
-    await settle();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Review");
-    expect(screen.getByRole("alert").textContent).toBe("Synevyr is not running.");
-  });
-
-  it("workflow_editor_workflow_gone_says_it_could_not_be_found_and_goes_back", async () => {
-    const went: Route[] = [];
-    answer("workflows", () => []);
-    render(() => (
-      <Nav.Provider value={(route) => went.push(route)}>
-        <WorkflowEditor name="Review" />
-      </Nav.Provider>
-    ));
-    await settle();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Review");
-    expect(
-      screen.queryByText("This workflow couldn't be found. It may have been renamed or deleted."),
-    ).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(went).toEqual([{ to: "workflows" }]);
-  });
-});
-
-describe("Workflows", () => {
-  it("launcher_enter_twice_starts_one_run", async () => {
-    answer("workflows", () => []);
-    answer("run_workflow", never);
-    render(() => <Workflows launch="Review" />);
-    await settle();
-    const input = screen.getByLabelText("Input");
-    fireEvent.keyDown(input, { key: "Enter" });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await settle();
-    expect(callsTo("run_workflow")).toBe(1);
-  });
-
-  async function startRefused(failure: api.Failure) {
-    answer("workflows", () => []);
-    answer("run_workflow", () => {
-      throw failure;
-    });
-    render(() => <Workflows launch="Review" />);
-    await settle();
-    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
-    await settle();
-  }
-
-  const NO_INPUT = "The run needs an input for the first step to work on.";
-
-  it("launcher_start_refused_for_the_input_marks_the_input_with_the_reason", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    const input = screen.getByLabelText("Input");
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(input)).toBe(NO_INPUT);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("launcher_typing_in_the_marked_input_clears_the_mark", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    fireEvent.input(screen.getByLabelText("Input"), { target: { value: "Contract" } });
-    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBeNull();
-    expect(screen.queryByText(NO_INPUT)).toBeNull();
-  });
-
-  it("launcher_start_refused_for_no_field_shows_the_notice", async () => {
-    await startRefused({ code: 1200, message: "No workflow is called Review." });
-    expect(screen.getByRole("alert").textContent).toBe("No workflow is called Review.");
-  });
-
-  it("launcher_starting_again_keeps_the_mark_until_the_answer", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    answer("run_workflow", never);
-    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
-    await settle();
-    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBe("true");
-  });
-
-  const TURNS = "Turns per step";
-
-  async function starting(turns: string) {
-    const sent: unknown[] = [];
-    answer("workflows", () => []);
-    answer("run_workflow", (args) => {
-      sent.push(args);
-      return never();
-    });
-    render(() => <Workflows launch="Review" />);
-    await settle();
-    type("Input", "Contract");
-    type(TURNS, turns);
-    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
-    await settle();
-    return sent;
-  }
-
-  it("launcher_turns_given_starts_a_run_with_that_many_turns_a_step", async () => {
-    const sent = await starting(" 8 ");
-    expect(sent).toEqual([{ workflow: "Review", input: "Contract", maxTurns: 8 }]);
-  });
-
-  it("launcher_turns_left_blank_starts_a_run_that_answers_each_step_once", async () => {
-    const sent = await starting("");
-    expect(sent).toEqual([{ workflow: "Review", input: "Contract", maxTurns: null }]);
-  });
-
-  it.each(["0", "65", "2.5", "eight"])(
-    "launcher_turns_of_%s_marks_the_turns_and_starts_nothing",
-    async (turns) => {
-      await starting(turns);
-      const field = screen.getByLabelText(TURNS);
-      expect(field.getAttribute("aria-invalid")).toBe("true");
-      expect(noteOf(field)).toBe("Enter a whole number from 1 to 64, or leave it blank.");
-      expect(callsTo("run_workflow")).toBe(0);
-    },
-  );
-
-  const NO_TURNS = "A run takes 1 to 64 turns a step.";
-
-  it("launcher_start_refused_for_the_turns_marks_the_turns_with_the_reason", async () => {
-    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
-    const field = screen.getByLabelText(TURNS);
-    expect(field.getAttribute("aria-invalid")).toBe("true");
-    expect(noteOf(field)).toBe(NO_TURNS);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("launcher_typing_in_the_marked_turns_clears_the_mark", async () => {
-    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
-    type(TURNS, "8");
-    expect(screen.getByLabelText(TURNS).getAttribute("aria-invalid")).toBeNull();
-    expect(screen.queryByText(NO_TURNS)).toBeNull();
-  });
-
-  it("workflows_live_refresh_keeps_the_run_button", async () => {
-    answer("workflows", () => [savedWorkflow()]);
-    render(() => <Workflows />);
-    await settle();
-    const run = screen.getByRole("button", { name: "Run" });
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(run.isConnected).toBe(true);
   });
 });
 

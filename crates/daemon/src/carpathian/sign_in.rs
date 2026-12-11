@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::tokens::CodeGrant;
 use super::{
-    CLIENT_ID, Carpathian, CarpathianError, Metadata, Redirect, S256, SCOPE, Tokens, challenge,
+    CLIENT_ID, Carpathian, CarpathianError, Metadata, Redirect, S256, SERVICE, Tokens, challenge,
     random_token,
 };
 use crate::secrets::Secret;
@@ -27,14 +27,15 @@ pub struct SignedIn {
 
 /// What an authorization request carries besides the client and the scope.
 struct Request<'a> {
+    scope: &'a str,
     redirect_uri: &'a str,
     state: &'a str,
     challenge: &'a str,
 }
 
 impl Carpathian {
-    /// Signs in: hands the authorization URL to `show`, which sends it to the app, then waits
-    /// up to [`SIGN_IN_LIMIT`] for the redirect and trades its code for tokens.
+    /// Signs in for `scope`: hands the authorization URL to `show`, which sends it to the app,
+    /// then waits up to [`SIGN_IN_LIMIT`] for the redirect and trades its code for tokens.
     ///
     /// # Errors
     ///
@@ -42,24 +43,30 @@ impl Carpathian {
     /// can't be reached, the person declines, the time runs out, or the exchange is refused.
     pub async fn sign_in(
         &self,
+        scope: &str,
         show: impl FnOnce(String) + Send,
         cancel: &CancellationToken,
     ) -> Result<SignedIn, CarpathianError> {
         tokio::select! {
             () = cancel.cancelled() => Err(CarpathianError::Cancelled),
-            signed = self.signing_in(show) => signed,
+            signed = self.signing_in(scope, show) => signed,
         }
     }
 
     /// [`Self::sign_in`] without the cancellation.
-    async fn signing_in(&self, show: impl FnOnce(String)) -> Result<SignedIn, CarpathianError> {
+    async fn signing_in(
+        &self,
+        scope: &str,
+        show: impl FnOnce(String),
+    ) -> Result<SignedIn, CarpathianError> {
         let metadata = self.discover().await?;
         let verifier = Secret::new(random_token()?);
         let state = random_token()?;
         let redirect = Redirect::bind().await?;
         let redirect_uri = redirect.uri().to_owned();
         let challenge = challenge(verifier.expose());
-        let request = Request { redirect_uri: &redirect_uri, state: &state, challenge: &challenge };
+        let request =
+            Request { scope, redirect_uri: &redirect_uri, state: &state, challenge: &challenge };
         show(self.authorization_url(&metadata, &request)?);
         let issuer = metadata.authorization_response_iss_parameter_supported;
         let issuer = issuer.then_some(self.issuer.as_str());
@@ -86,11 +93,12 @@ impl Carpathian {
             .append_pair("response_type", "code")
             .append_pair("client_id", CLIENT_ID)
             .append_pair("redirect_uri", request.redirect_uri)
-            .append_pair("scope", SCOPE)
+            .append_pair("scope", request.scope)
             .append_pair("state", request.state)
             .append_pair("code_challenge", request.challenge)
             .append_pair("code_challenge_method", S256)
-            .append_pair("resource", &self.issuer.resource());
+            .append_pair("resource", &self.issuer.resource())
+            .append_pair("service", SERVICE);
         Ok(url.into())
     }
 }

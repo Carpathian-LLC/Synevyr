@@ -1,14 +1,14 @@
 use std::future::pending;
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{ApproveRunParams, RunWorkflowParams};
+use synevyr_protocol::methods::{ApproveRunParams, RunPlaybookParams, RunWorkflowParams};
 use synevyr_protocol::{ErrorCode, Message, Notification, RequestId, Response, RpcError};
 
 use super::super::tests::connected;
 
 /// Run 7 as the daemon answers with it.
 fn summary() -> Value {
-    json!({"id": 7, "workflow": "draft", "controller": "test/1", "status": "running",
+    json!({"id": 7, "playbook": "draft", "controller": "test/1", "status": "running",
         "steps_done": 0, "steps_total": 1, "error": null, "started_at": 1, "finished_at": null})
 }
 
@@ -60,15 +60,41 @@ async fn steer_run_cancel_sends_cancel_for_this_request_and_returns_the_daemons_
 }
 
 #[tokio::test]
-async fn start_run_sends_the_turn_limit() {
+async fn run_playbook_sends_the_turn_limit() {
     let (client, mut script) = connected().await;
     let mut client = client.await.unwrap();
-    let params =
-        RunWorkflowParams { workflow: "draft".into(), input: "x".into(), max_turns: Some(5) };
-    let call = tokio::spawn(async move { client.start_run(&params).await });
+    let params = RunPlaybookParams {
+        playbook: "draft".into(),
+        play: None,
+        input: "x".into(),
+        max_turns: Some(5),
+        workspace: None,
+        automatic: vec![],
+    };
+    let call = tokio::spawn(async move { client.run_playbook(&params).await });
+    let request = script.request().await;
+    assert_eq!(request.method, "playbook.run");
+    assert_eq!(request.params, json!({"playbook": "draft", "input": "x", "max_turns": 5}));
+    script.write(&Response::ok(request.id, summary())).await;
+    assert_eq!(call.await.unwrap().unwrap().id, 7);
+}
+
+#[tokio::test]
+async fn run_workflow_sends_the_workspace_and_whether_every_box_runs_automatically() {
+    let (client, mut script) = connected().await;
+    let mut client = client.await.unwrap();
+    let params = RunWorkflowParams {
+        workspace: 2,
+        workflow: "Audit".into(),
+        input: "x".into(),
+        automatic: true,
+        max_turns: None,
+    };
+    let call = tokio::spawn(async move { client.run_workflow(&params).await });
     let request = script.request().await;
     assert_eq!(request.method, "workflow.run");
-    assert_eq!(request.params, json!({"workflow": "draft", "input": "x", "max_turns": 5}));
+    let sent = json!({"workspace": 2, "workflow": "Audit", "input": "x", "automatic": true});
+    assert_eq!(request.params, sent);
     script.write(&Response::ok(request.id, summary())).await;
     assert_eq!(call.await.unwrap().unwrap().id, 7);
 }

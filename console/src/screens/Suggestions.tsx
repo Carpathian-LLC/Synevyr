@@ -18,15 +18,10 @@ export interface SuggestionsProps {
   onKept: (playbook: api.Playbook) => void;
 }
 
-function finishedRuns(playbook: string, workflows: api.Workflow[], runs: api.RunSummary[]) {
-  const using = new Set(
-    workflows
-      .filter((workflow) => workflow.steps.some((step) => step.playbook === playbook))
-      .map((workflow) => workflow.name),
-  );
+function finishedRuns(playbook: string, runs: api.RunSummary[]) {
   return runs
-    .filter((run) => run.finished_at !== null && using.has(run.workflow))
-    .map((run) => ({ value: String(run.id), label: `Run ${run.id} of ${run.workflow}` }));
+    .filter((run) => run.finished_at !== null && run.playbook === playbook)
+    .map((run) => ({ value: String(run.id), label: `Run ${run.id} of ${run.playbook}` }));
 }
 
 export function Suggestions(props: SuggestionsProps) {
@@ -34,17 +29,13 @@ export function Suggestions(props: SuggestionsProps) {
     storage: api.reconcileBy<api.Suggestion[]>("id"),
   });
   const [runs] = createResource(() => api.runs());
-  const [workflows] = createResource(api.workflows);
   const [run, setRun] = createSignal(NO_RUN.value);
   const [request, setRequest] = createSignal<string>();
   const [failure, setFailure] = createSignal<api.Failure>();
   const [problem, setProblem] = createSignal<string>();
   const [saved, setSaved] = createSignal<string>();
 
-  const choices = () => [
-    NO_RUN,
-    ...finishedRuns(props.playbook, api.loaded(workflows) ?? [], api.loaded(runs) ?? []),
-  ];
+  const choices = () => [NO_RUN, ...finishedRuns(props.playbook, api.loaded(runs) ?? [])];
   const runError = () => (failure()?.field === RUN_FIELD ? failure()?.message : undefined);
   const askError = () => (failure()?.field === RUN_FIELD ? undefined : failure()?.message);
 
@@ -99,7 +90,7 @@ export function Suggestions(props: SuggestionsProps) {
           label="Run to learn from (optional)"
           value={run()}
           choices={choices()}
-          hint="Finished runs of workflows with a step that uses this playbook."
+          hint="Finished runs of this playbook."
           error={runError()}
           onChange={(value) => {
             setRun(value);

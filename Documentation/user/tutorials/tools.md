@@ -15,7 +15,7 @@ covers:
 
 # Tools models call
 
-A tool is something a model can do besides write: read the clock, work out a sum, read what a workflow run produced, fetch a web page, suggest a fact for its playbook to remember, or keep files and run Python code in its workspace. When you ask a question, the model decides whether it needs a tool and calls it, Synevyr runs the call on your machine, and the model answers with the result in hand. Ask "What's 17.5% of 2,340?" and the model hands the sum to `math.calculate` instead of guessing at it.
+A tool is something a model can do besides write: read the clock, work out a sum, read what a playbook run produced, fetch a web page, suggest a fact for its playbook to remember, or keep files and run Python code in its workspace. When you ask a question, the model decides whether it needs a tool and calls it, Synevyr runs the call on your machine, and the model answers with the result in hand. Ask "What's 17.5% of 2,340?" and the model hands the sum to `math.calculate` instead of guessing at it.
 
 Some calls only read, so they run at once. Others reach past your machine, so they wait for you to say yes first. By the end of this tutorial you'll know which is which, how to change it, how to let a tool you trust run without asking, and how to answer a call that waits: in the app first, then from a terminal.
 
@@ -23,25 +23,30 @@ You need:
 
 - Synevyr open, with at least one provider connected. [The Synevyr app](desktop-app.md) walks through both, and [Your first answer through Synevyr](first-answer.md) does the same from a terminal.
 - A model that takes tools. Most hosted models do, and so do many local ones, such as `llama3.2` in Ollama.
+- A workspace to chat in. The examples use workspace 1, and [Workspaces](workspaces.md) shows how to make one.
 
 ## In the app
 
 ### 1. See the tools
 
-Select **Toolkit**, under **Library** in the sidebar. Synevyr has these ten tools built in, and each has a card with its name, a line saying what it does, and its grade:
+Select **Toolkit**, under **Library** in the sidebar. Synevyr has these tools built in, and each has a card with its name, a line saying what it does, and its grade:
 
 - `code.run` runs Python code the model wrote, or a `.py` file in its workspace, and gives the model what it printed. The code sees only the workspace and Python's standard library: no network, no other folder on your machine, and no way to install packages. A run stops after 30 seconds unless the model asks for up to 120.
 - `math.calculate` works out arithmetic, such as `(2 + 3) * 4` or `sqrt(2)`.
 - `memory.search` searches the facts you kept for the playbook in use.
 - `memory.suggest` suggests a fact for the playbook to remember. It waits for you to keep it.
-- `runs.read_output` reads what a workflow run produced, step by step. Asked for a step the run doesn't have, it tells the model which steps there are, or that the run has none.
+- `runs.read_output` reads what a playbook run produced, step by step. Asked for a step the run doesn't have, it tells the model which steps there are, or that the run has none.
+- `skill.create`, `skill.list` and `skill.read` let a model write a new skill when it needs one, and look up the skills you have.
+- `text.encode`, `text.decode`, `text.diff`, `text.hash`, `text.regex_find`, `text.regex_replace` and `text.stats` work on text the model gives them: encode or decode it, compare two versions, hash it, find or replace a pattern, or count its words and lines.
 - `time.now` reads the current date and time, in UTC and in your computer's time zone, with that zone's name, such as `America/New_York`.
+- `time.add`, `time.between` and `time.convert` add a length of time to a date, work out how long it is between two dates, and show a time in another zone, such as 2:30 PM UTC in `Europe/Kyiv`.
+- `units.convert` converts a number between units of the same kind, such as miles to kilometers or °F to °C.
 - `web.fetch` fetches a web page and gives the model its text. It won't fetch an address on your machine or your private network.
 - `workspace.list` lists the files in the model's workspace, with each one's size and when it last changed.
 - `workspace.read` reads a text file in the workspace.
 - `workspace.write` writes a text file in the workspace, replacing what the file held.
 
-A workspace is a folder Synevyr keeps for the files models write and the code they run, so a model can write a script in one answer and run it in the next. Each playbook has its own, and answers with no playbook share a general one. [Workspaces](workspaces.md) shows how to see what's in them and clear them out.
+A workspace is a folder you make for one of your projects, where models keep the files they write and run the code they write, so a model can write a script in one answer and run it in the next. Every chat happens in one, and a model sees only the workspace you're chatting in. [Workspaces](workspaces.md) shows how to make one and see what's in it.
 
 A tool from an MCP server you connected gets a card too, which names the integration it comes from under **Integration**, as [Integrations](integrations.md) shows.
 
@@ -87,11 +92,11 @@ A standing approval lasts for this chat. Each message you send carries the chat'
 
 ### 4. Approve a run's call in Approvals
 
-A model step in a workflow calls tools the same way a chat does. When one of its calls waits, the run waits with it, and it keeps waiting if Synevyr restarts. The count beside **Approvals** in the sidebar goes up by one, and **Approvals** shows the call's card with **Approve** and **Decline**, alongside any approval steps that are waiting. Once you decide, the count goes down at once, and keyboard focus moves to the same button on the next card waiting, as it does for an approval step in [Workflows](workflows.md). The run's page under **Runs** shows every call each step made, with its result on request, and you can decide a waiting call there too: focus moves once the page shows your decision, to the same button on the next call waiting or the one above, else to the page's heading, the workflow's name. If your decision went through but the page couldn't load the run again, it says "Couldn't reload the run." and why, and tries again every two seconds until it can, as it does whenever the page loses touch with Synevyr, such as while Synevyr restarts. If a decision doesn't go through, such as when the run moved on before it arrived, the card says so, and that note stays with that call: the next call waiting gets a clean card. **Approve and Let It Run** works on a run's call too, and lasts for the rest of that run, as [Workflows](workflows.md) shows.
+A model Play in a playbook run calls tools the same way a chat does. When one of its calls waits, the run waits with it, and it keeps waiting if Synevyr restarts. The count beside **Approvals** in the sidebar goes up by one, and **Approvals** shows the call's card with **Approve** and **Decline**, alongside any runs waiting for your OK. Once you decide, the count goes down at once, and keyboard focus moves to the same button on the next card waiting, as it does for a run in [Runs](runs.md). The run's page under **Runs** shows every call each step made, with its result on request, and you can decide a waiting call there too: focus moves once the page shows your decision, to the same button on the next call waiting or the one above, else to the page's heading, the playbook's name. If your decision went through but the page couldn't load the run again, it says "Couldn't reload the run." and why, and tries again every two seconds until it can, as it does whenever the page loses touch with Synevyr, such as while Synevyr restarts. If a decision doesn't go through, such as when the run moved on before it arrived, the card says so, and that note stays with that call: the next call waiting gets a clean card. **Approve and Let It Run** works on a run's call too, and lasts for the rest of that run, as [Workflows](workflows.md) shows.
 
 ### 5. Let a tool run on Auto
 
-Say a workflow fetches pages through the night while you're away, and you trust `web.fetch` with whatever page its model picks. On the `web.fetch` card, pick **Auto · Never asks** from **Level**. `web.fetch` reaches outside this computer, so the card asks first: "Let web.fetch run without asking? It reaches outside this computer, and it won't wait for you." Select **Set to Auto** to go ahead, or **Cancel** to keep the level it had. A tool at G0 or G1 goes on Auto as soon as you pick it, since it never asked.
+Say a playbook run fetches pages through the night while you're away, and you trust `web.fetch` with whatever page its model picks. On the `web.fetch` card, pick **Auto · Never asks** from **Level**. `web.fetch` reaches outside this computer, so the card asks first: "Let web.fetch run without asking? It reaches outside this computer, and it won't wait for you." Select **Set to Auto** to go ahead, or **Cancel** to keep the level it had. A tool at G0 or G1 goes on Auto as soon as you pick it, since it never asked.
 
 It's saved through `tool.auto`, and Synevyr keeps it across restarts. From now on every `web.fetch` call runs without asking, in Chat and in runs, at any grade: G3, and a tool from an integration, included. Its card reads "Ran without asking (Auto)." Auto skips the question and nothing else:
 
@@ -104,7 +109,7 @@ Only you set Auto, from the app or the `synevyr` command. Synevyr refuses it fro
 
 ### 6. Spot a model that takes no tools
 
-Some models take no tools, and their server says so when Synevyr offers them. Synevyr then asks again without tools, so you still get an answer, and the answer carries a **No tools** pill. Synevyr remembers the model from then on: the **Model** list in Chat and in a workflow step reads "No tools" after its name, and so does its row on the **Models** tab under **Connections**.
+Some models take no tools, and their server says so when Synevyr offers them. Synevyr then asks again without tools, so you still get an answer, and the answer carries a **No tools** pill. Synevyr remembers the model from then on: the **Model** list in Chat and in a playbook reads "No tools" after its name, and so does its row on the **Models** tab under **Connections**.
 
 ## In a terminal
 
@@ -114,17 +119,31 @@ The `synevyr` command does everything the app does here.
 
 ```console
 $ synevyr tool list
-TOOL              GRADE  FLOOR  AUTO
-code.run          G1     G1     off
-math.calculate    G0     G0     off
-memory.search     G0     G0     off
-memory.suggest    G1     G1     off
-runs.read_output  G0     G0     off
-time.now          G0     G0     off
-web.fetch         G2     G2     off
-workspace.list    G0     G0     off
-workspace.read    G0     G0     off
-workspace.write   G1     G1     off
+TOOL                GRADE  FLOOR  AUTO
+code.run            G1     G1     off
+math.calculate      G0     G0     off
+memory.search       G0     G0     off
+memory.suggest      G1     G1     off
+runs.read_output    G0     G0     off
+skill.create        G1     G1     off
+skill.list          G0     G0     off
+skill.read          G0     G0     off
+text.decode         G0     G0     off
+text.diff           G0     G0     off
+text.encode         G0     G0     off
+text.hash           G0     G0     off
+text.regex_find     G0     G0     off
+text.regex_replace  G0     G0     off
+text.stats          G0     G0     off
+time.add            G0     G0     off
+time.between        G0     G0     off
+time.convert        G0     G0     off
+time.now            G0     G0     off
+units.convert       G0     G0     off
+web.fetch           G2     G2     off
+workspace.list      G0     G0     off
+workspace.read      G0     G0     off
+workspace.write     G1     G1     off
 Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.
 ```
 
@@ -133,7 +152,7 @@ This calls `tool.list`, the same list the Toolkit shows, with each tool's grade,
 ### 8. Let a model use a tool
 
 ```console
-$ synevyr ask --model ollama/llama3.2 "What's 17.5% of 2,340?"
+$ synevyr ask --workspace 1 --model ollama/llama3.2 "What's 17.5% of 2,340?"
 17.5% of 2,340 is 409.5.
 (ollama/llama3.2)
 ```
@@ -147,7 +166,7 @@ The model decides whether to call a tool. If it answers from what it already kno
 Ask for something only a web page can tell you:
 
 ```console
-$ synevyr ask --model ollama/llama3.2 "What does the page at https://example.com say?"
+$ synevyr ask --workspace 1 --model ollama/llama3.2 "What does the page at https://example.com say?"
 I'll fetch the page.
 web.fetch wants to run at G2 with {"url":"https://example.com"}. Allow it? [y/N] y
 
@@ -162,7 +181,7 @@ A declined call doesn't run. The model hears that you declined it, and it answer
 Press Ctrl-C while a call waits, and the whole question stops. The call never runs, and a last `session.tool` notification gives its status as `stopped`:
 
 ```console
-$ synevyr ask "What does the page at https://example.com say?"
+$ synevyr ask --workspace 1 "What does the page at https://example.com say?"
 web.fetch wants to run at G2 with {"url":"https://example.com"}. Allow it? [y/N] ^C
 error: Cancelled before it finished.
 ```
@@ -170,7 +189,7 @@ error: Cancelled before it finished.
 When standard input isn't a terminal, such as in a script, there's nobody to ask, so `ask` declines every call that waits and says so:
 
 ```console
-$ synevyr ask "What does the page at https://example.com say?" < /dev/null
+$ synevyr ask --workspace 1 "What does the page at https://example.com say?" < /dev/null
 Declined web.fetch at G2 with {"url":"https://example.com"}, because there's no terminal to ask you. Run `synevyr ask` in a terminal to decide calls like it.
 I can't open the page without the fetch, so I can't say what it holds.
 (ollama/llama3.2)
@@ -249,7 +268,7 @@ error: No tool call r12-1-0-0 is waiting for a decision. It was decided already,
 A model that takes no tools, as in step 6, still gets you an answer, and the last line marks it:
 
 ```console
-$ synevyr ask --model ollama/gemma:2b "Hi"
+$ synevyr ask --workspace 1 --model ollama/gemma:2b "Hi"
 Hi! How can I help?
 (ollama/gemma:2b, no tools)
 ```
@@ -266,17 +285,31 @@ Synevyr never works around this by describing the tools in the prompt. Ask a mod
 
 ## When a model keeps calling
 
+Before each round after its first, Synevyr tells the model how many of its 16 rounds it has used and how long it has worked, such as "You've used 3 of your 16 turns, so 13 are left. You've worked for 2 minutes." The model can plan its work around the limit instead of running into it. Before its last round, the note says tools called in it won't run, so the model answers then.
+
 A model that keeps calling tools for 16 rounds without answering is stopped, and none of its last round's calls run:
 
 ```console
 error: The model called tools for 16 rounds without answering, so it was stopped. Ask for a smaller part of the task.
 ```
 
+## When a run's model gets stuck
+
+In a playbook run, a model that hits a problem it can't get past, such as a file that isn't there or a page that won't load, can stop on its own. It calls `run.blocked` with what it tried and what blocked it, and its step stops there instead of guessing or trying the same thing again. The run fails, and its page shows the report on the step:
+
+```text
+The model stopped on a problem it couldn't get past.
+What it tried: Read sales.csv in the workspace.
+What blocked it: The file has no rows after the header. This month's sales would get me past it.
+```
+
+Fix what blocked it, then run the playbook again. Chat doesn't offer this tool, since you read every reply there.
+
 ## What to try next
 
 - Ask a question that needs two tools, such as "How many days until the first of next month?", and watch the model read the clock and then work out the sum.
-- Build a workflow whose model step fetches a page, with [Workflows](workflows.md), and decide its call in **Approvals** or with `synevyr tool decide`.
+- Give a playbook a Play that fetches a page, with [Playbooks](playbooks.md), run it, and decide its call in **Approvals** or with `synevyr tool decide`.
 
 ## Keywords
 
-tutorial, tools, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings
+tutorial, tools, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, turns left, time worked, run.blocked, stuck model, problem report, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings
