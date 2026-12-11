@@ -68,12 +68,17 @@ pub async fn rename(call: &Call, params: RenameWorkspaceParams) -> Result<Value,
     }
 }
 
-/// Removes a workspace and deletes its folder.
+/// Stops the workspace's runs still going or waiting, then removes it with its run history
+/// and deletes its folder.
 ///
 /// # Errors
 ///
 /// Fails with `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id.
 pub async fn remove(call: &Call, params: WorkspaceParams) -> Result<Value, RpcError> {
+    let runs = call.shared.store.runs(None, Some(params.workspace)).await?;
+    for run in runs.iter().filter(|run| run.finished_at.is_none()) {
+        crate::runs::stop(call, run.id).await?;
+    }
     let workspaces = call.shared.tools.workspaces();
     if !workspaces.remove(&call.shared.store, params.workspace).await? {
         return Err(not_found(params.workspace));

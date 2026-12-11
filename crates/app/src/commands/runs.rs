@@ -1,5 +1,5 @@
 //! The commands the Playbooks, Runs and Approvals screens and a run's page call: start a run,
-//! follow it, decide what it waits on, send its model an instruction and stop it.
+//! follow it, decide what it waits on, send its model an instruction, stop it and delete it.
 
 #[cfg(test)]
 mod tests;
@@ -22,13 +22,15 @@ pub async fn run_playbook(
     backend.start_playbook_run(&run).await
 }
 
-/// The most recent runs of `playbook`, or of every playbook, newest first.
+/// The most recent runs of `playbook`, or of every playbook, in workspace `workspace`, or in
+/// every workspace, newest first.
 #[tauri::command]
 pub async fn runs(
     backend: State<'_, Backend>,
     playbook: Option<String>,
+    workspace: Option<u64>,
 ) -> Result<Vec<RunSummary>, CommandError> {
-    backend.runs(playbook.as_deref()).await
+    backend.runs(playbook.as_deref(), workspace).await
 }
 
 /// Run `run` with every step.
@@ -90,4 +92,16 @@ pub async fn steer_run(
 #[tauri::command]
 pub async fn cancel_run(backend: State<'_, Backend>, run: u64) -> Result<RunSummary, CommandError> {
     backend.cancel_run(run).await
+}
+
+/// Deletes finished run `run` and its steps. A run still going or waiting stays.
+#[tauri::command]
+pub async fn delete_run(backend: State<'_, Backend>, run: u64) -> Result<(), CommandError> {
+    backend.delete_run(run).await
+}
+
+/// Deletes every finished run in workspace `workspace`. Runs still going stay.
+#[tauri::command]
+pub async fn clear_runs(backend: State<'_, Backend>, workspace: u64) -> Result<(), CommandError> {
+    backend.clear_runs(workspace).await
 }

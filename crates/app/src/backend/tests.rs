@@ -82,7 +82,7 @@ async fn watch_run_passes_every_change_and_returns_the_finished_run() {
     let last = backend.watch_run("w1".into(), run.id, |_| changes += 1).await.unwrap();
     assert_eq!(last.summary.status, RunStatus::Succeeded);
     assert!(changes >= 1);
-    assert_eq!(backend.runs(Some("draft")).await.unwrap().len(), 1);
+    assert_eq!(backend.runs(Some("draft"), None).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

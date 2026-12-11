@@ -1,7 +1,8 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 
 import * as api from "../api";
 import { Card, Row, RowList } from "../components/Card";
+import { Confirm } from "../components/Confirm";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Progress, Tabs } from "../components/Stat";
@@ -9,6 +10,7 @@ import { RunStatusBadge } from "../components/Status";
 import { StopFailures, StopRun, createStopFailure, stoppable } from "../components/StopRun";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds } from "../text";
+import { createWorkspaceRuns, useWorkspaces } from "../workspace";
 
 type Filter = "all" | api.RunStatus;
 
@@ -22,10 +24,10 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 export function Runs() {
   const go = useNav();
-  const [runs, { refetch }] = createResource(() => api.runs(), {
-    storage: api.reconcileBy<api.RunSummary[]>("id"),
-  });
+  const choice = useWorkspaces();
+  const [runs, { refetch }] = createWorkspaceRuns(choice);
   const [filter, setFilter] = createSignal<Filter>("all");
+  const [failed, setFailed] = createSignal<string>();
   every(LIVE_MS, () => void refetch());
 
   const all = () => api.loaded(runs) ?? [];
@@ -36,10 +38,37 @@ export function Runs() {
     return key === "all" ? all().length : all().filter((run) => run.status === key).length;
   };
   const tabs = () => FILTERS.map((tab) => ({ ...tab, count: counted(tab.key) }));
+  const finished = () => all().filter((run) => !stoppable(run.status));
+  const removing = (what: string, work: () => Promise<null>) => {
+    setFailed(undefined);
+    work()
+      .catch((error: unknown) =>
+        setFailed(`Couldn't delete ${what}. ${api.failureOf(error).message}`),
+      )
+      .finally(() => void refetch());
+  };
+  const clear = () => {
+    const workspace = choice?.current();
+    if (workspace) removing("the history", () => api.clearRuns(workspace.id));
+  };
 
   return (
-    <Page title="Runs" lead="Every run on this computer, newest first.">
+    <Page
+      title="Runs"
+      lead="Runs in this workspace, newest first."
+      actions={
+        <Show when={choice?.current() && finished().length > 0}>
+          <Confirm
+            label="Clear History"
+            confirm="Delete Finished Runs"
+            kind="secondary"
+            onConfirm={clear}
+          />
+        </Show>
+      }
+    >
       <StopFailures of={stopFailure} />
+      <Show when={failed()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
       <Tabs tabs={tabs()} current={filter()} onSelect={setFilter} />
       <Card>
         <Show
@@ -69,7 +98,17 @@ export function Runs() {
                         <Progress done={run.steps_done} total={run.steps_total} />
                       </Show>
                       <span>{ago(run.started_at, nowSeconds())}</span>
-                      <Show when={stoppable(run.status)}>
+                      <Show
+                        when={stoppable(run.status)}
+                        fallback={
+                          <Confirm
+                            label="Delete"
+                            confirm="Delete Run"
+                            kind="quiet"
+                            onConfirm={() => removing(`run ${run.id}`, () => api.deleteRun(run.id))}
+                          />
+                        }
+                      >
                         <StopRun
                           id={run.id}
                           onStopped={() => refetch()}

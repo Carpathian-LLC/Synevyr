@@ -203,16 +203,7 @@ export function Files() {
           <Notice kind="error">Couldn't list the files. {api.failureOf(error()).message}</Notice>
         )}
       </Show>
-      <Show
-        when={current()}
-        fallback={
-          <Card
-            icon="workspaces"
-            title="No workspaces yet"
-            detail="Make one with the switcher at the top of the sidebar."
-          />
-        }
-      >
+      <Show when={current()}>
         {(workspace) => (
           <div class="files-layout">
             <Card
@@ -222,10 +213,14 @@ export function Files() {
                 <Show when={chosen()}>
                   {(row) => (
                     <div class="row">
-                      <Button onClick={() => setAsking({ kind: "rename", start: row().path })}>
+                      <Button
+                        kind="quiet"
+                        onClick={() => setAsking({ kind: "rename", start: row().path })}
+                      >
                         Rename
                       </Button>
                       <Confirm
+                        kind="quiet"
                         label="Delete"
                         confirm={`Delete ${row().name}`}
                         onConfirm={() => void remove(row())}

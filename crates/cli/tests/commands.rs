@@ -290,10 +290,11 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
     let output = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
     let rows: Vec<Vec<&str>> = output.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(
-        rows[..25],
+        rows[..26],
         [
             ["TOOL", "GRADE", "FLOOR", "AUTO"],
             ["code.run", "G1", "G1", "off"],
+            ["command.run", "G2", "G2", "off"],
             ["math.calculate", "G0", "G0", "off"],
             ["memory.search", "G0", "G0", "off"],
             ["memory.suggest", "G1", "G1", "off"],
@@ -320,7 +321,7 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
         ]
     );
     assert_eq!(
-        output.lines().nth(25),
+        output.lines().nth(26),
         Some("Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.")
     );
 }
@@ -569,11 +570,11 @@ async fn playbook_list_of_a_category_shows_its_playbooks_whatever_the_case_typed
     assert_eq!(
         stdout(&output),
         "CATEGORY  NAME                TOOLS  PLAYS  DESCRIPTION\n\
-         Research  Comparison analyst  3      4      Compares options against the criteria \
+         Research  Comparison analyst  4      4      Compares options against the criteria \
          that matter to the person.\n\
-         Research  Fact checker        2      4      Checks a claim against sources and gives \
+         Research  Fact checker        3      4      Checks a claim against sources and gives \
          a verdict with the evidence.\n\
-         Research  Researcher          3      4      Answers from sources it reads, and cites \
+         Research  Researcher          4      4      Answers from sources it reads, and cites \
          each one.\n"
     );
 }
@@ -633,7 +634,7 @@ async fn playbook_list_with_every_playbook_removed_says_how_to_save_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn playbook_show_of_a_starter_with_no_tools_says_none_and_ends_with_its_instructions() {
+async fn playbook_show_of_a_starter_names_its_tools_and_ends_with_its_instructions() {
     let daemon = TestDaemon::start().await.unwrap();
     let output = run(synevyr(daemon.home(), &["playbook", "show", "Writer"])).await;
     assert!(output.status.success(), "{}", stderr(&output));
@@ -646,7 +647,7 @@ async fn playbook_show_of_a_starter_with_no_tools_says_none_and_ends_with_its_in
              Category        Writing\n\
              Skills          Plain language, Tone change, Cutting to length, Headlines and \
              titles\n\
-             Tools           none\n\
+             Tools           command.run\n\
              Pre-authorized  none\n\
              Model           not set\n\
              Plays           Plan the Piece, Check the Plan (waits for your OK), Write the \
@@ -785,7 +786,7 @@ async fn playbook_save_with_an_automatic_play_it_lacks_names_the_plays_given() {
 /// The Plays of the latest run's steps that ran automatically, by name.
 async fn automatic_steps(daemon: &TestDaemon) -> Vec<String> {
     let mut client = daemon.client().await.unwrap();
-    let runs = client.runs(None).await.unwrap().runs;
+    let runs = client.runs(None, None).await.unwrap().runs;
     let run = client.run(runs.first().unwrap().id).await.unwrap();
     run.steps.into_iter().filter(|step| step.automatic).map(|step| step.name).collect()
 }
@@ -838,7 +839,7 @@ async fn playbook_run_starts_a_run_of_its_plays_in_the_workspace() {
         "{}",
         stderr(&output)
     );
-    let runs = daemon.client().await.unwrap().runs(None).await.unwrap().runs;
+    let runs = daemon.client().await.unwrap().runs(None, None).await.unwrap().runs;
     assert_eq!((runs[0].playbook.as_str(), runs[0].steps_total), ("Port Testing", 3));
 }
 

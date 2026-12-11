@@ -50,6 +50,8 @@ impl ErrorCode {
     pub const WORKFLOW_EXISTS: Self = Self(1_203);
     /// The run has finished, so there's nothing left to steer.
     pub const RUN_FINISHED: Self = Self(1_204);
+    /// The run is still going or waiting for an approval, so it can't be deleted yet.
+    pub const RUN_STILL_GOING: Self = Self(1_205);
     /// No tool with that name exists.
     pub const TOOL_NOT_FOUND: Self = Self(1_300);
     /// No tool call with that id is waiting for a decision: it was decided, or it stopped.
@@ -149,6 +151,7 @@ impl ErrorCode {
             Self::RUN_NOT_WAITING => "RUN_NOT_WAITING",
             Self::WORKFLOW_EXISTS => "WORKFLOW_EXISTS",
             Self::RUN_FINISHED => "RUN_FINISHED",
+            Self::RUN_STILL_GOING => "RUN_STILL_GOING",
             Self::TOOL_NOT_FOUND => "TOOL_NOT_FOUND",
             Self::CALL_NOT_WAITING => "CALL_NOT_WAITING",
             Self::GRADE_BELOW_FLOOR => "GRADE_BELOW_FLOOR",

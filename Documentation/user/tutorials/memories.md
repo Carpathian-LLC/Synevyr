@@ -17,7 +17,7 @@ covers:
 
 # Memories
 
-A memory is a fact models read before they answer, such as `Our readers are engineers.` or `VPN logs use UTC.` Tell Synevyr once, and every later answer starts from that fact, so you stop repeating yourself. A project memory belongs to one workspace, and a platform memory reaches every workspace.
+A memory is a fact models read before they answer, such as `Our readers are engineers.` or `VPN logs use UTC.` Tell Synevyr once, and every later answer starts from that fact, so you stop repeating yourself. A workspace memory belongs to one workspace, and a platform memory reaches every workspace.
 
 Nothing is saved until you keep it. You can write a memory yourself, and it's kept at once. A model can only suggest one, and the suggestion waits for you: no answer sees it until you keep it, as the model wrote it or in your own words.
 
@@ -26,7 +26,7 @@ By the end of this tutorial you'll have written a memory, let a model suggest on
 You need:
 
 - Synevyr open, with at least one provider connected. [The Synevyr app](desktop-app.md) walks through both, and [Your first answer through Synevyr](first-answer.md) does the same from a terminal.
-- A workspace, as [Workspaces](workspaces.md) shows. Project memories belong to one.
+- A workspace, as [Workspaces](workspaces.md) shows. Workspace memories belong to one.
 - A model that takes tools, for steps 3 and 9. Most hosted models do, and so do many local ones, such as `llama3.2` in Ollama.
 - A workspace to chat in. The examples use workspace 1, and [Workspaces](workspaces.md) shows how to make one.
 
@@ -34,9 +34,9 @@ You need:
 
 ### 1. Write a memory
 
-A memory is a short fact models read before they answer. A project memory belongs to one workspace, so only chats and runs in that workspace read it. A platform memory reaches every chat and run, in every workspace.
+A memory is a short fact models read before they answer. A workspace memory belongs to one workspace, so only chats and runs in that workspace read it. A platform memory reaches every chat and run, in every workspace.
 
-Say everything in your Squares workspace is for engineers. With Squares chosen in the workspace switcher, select **Project Memories** under **This Workspace** in the sidebar, and choose **Write a Memory**. Type `Our readers are engineers.` in **Memory**. Under it, `26 of 500 characters` counts as you type. Choose **Save Memory**.
+Say everything in your Squares workspace is for engineers. With Squares chosen in the workspace switcher, select **Workspace Memories** under **This Workspace** in the sidebar, and choose **Write a Memory**. Type `Our readers are engineers.` in **Memory**. Under it, `26 of 500 characters` counts as you type. Choose **Save Memory**.
 
 For a fact every project needs, such as how you like answers written, select **Platform Memories** under **Platform** instead, and write it there the same way.
 
@@ -60,7 +60,7 @@ The model decides whether to suggest anything, so yours may not. When it does, i
 
 ### 4. Keep or discard a suggestion
 
-Choose **Open Memories**, or select **Memories**. **Suggestions** sits at the top of **Project Memories**. A suggestion made in a workspace waits in that workspace.
+Choose **Open Memories**, or select **Memories**. **Suggestions** sits at the top of **Workspace Memories**. A suggestion made in a workspace waits in that workspace.
 
 Read each suggestion before you keep it. A model wrote it, and a page or a message the model read can steer what it writes, so keep only facts you'd tell the model yourself. A character that hides text on screen, such as a zero-width space, shows in its place as a small marked code, such as `U+200B`, so what you read is what a model reads. Then:
 
@@ -76,7 +76,7 @@ From the keyboard, press Tab to reach **Keep** or **Discard** and Enter to press
 
 Under **Kept Memories**, choose **Edit** beside a memory, change it, and choose **Save**. Choose **Remove** to forget it.
 
-A project memory you'd like in every workspace has **Make Platform Memory** beside it. Say you wrote `Use American spelling.` in Squares and want it everywhere: choose **Make Platform Memory**, and it moves to **Platform Memories**, so every chat and run reads it from then on. That calls `memory.promote`.
+A workspace memory you'd like in every workspace has **Make Platform Memory** beside it. Say you wrote `Use American spelling.` in Squares and want it everywhere: choose **Make Platform Memory**, and it moves to **Platform Memories**, so every chat and run reads it from then on. That calls `memory.promote`.
 
 If a change doesn't go through, such as when the memory was removed from a terminal while the page was open, a notice says what couldn't be done and why, such as "Couldn't remove the memory." followed by the reason.
 
@@ -121,7 +121,7 @@ ID  FOR          STATE  TEXT
 
 This calls `memory.list`, newest first. Each memory has an id, which the other commands take. A memory's text shows on one line here, even when it holds line breaks. Narrow the list:
 
-- `--workspace 1` lists one workspace's project memories, and `--platform` the platform memories. Give both to see what a model working in workspace 1 reads.
+- `--workspace 1` lists one workspace's workspace memories, and `--platform` the platform memories. Give both to see what a model working in workspace 1 reads.
 - `--suggested` lists only the suggestions waiting for you, and `--kept` only the memories you kept. Give one or neither.
 
 With nothing to list, it says how to start:
@@ -190,7 +190,7 @@ This calls `memory.keep`. From now on, every answer in workspace 1 starts from i
 
 To discard a suggestion instead, remove it, as in step 12.
 
-### 11. Make a project memory a platform memory
+### 11. Make a workspace memory a platform memory
 
 A fact you wrote for one workspace can reach every workspace. Promote it by its id:
 
@@ -218,7 +218,7 @@ error: No memory has the id 1. Pick one from the memory list.
 Run `synevyr memory list` to see every memory and its id.
 ```
 
-A workspace's memories belong to it. Remove the workspace, as [Workspaces](workspaces.md) shows, and its project memories go with it. Platform memories stay.
+A workspace's memories belong to it. Remove the workspace, as [Workspaces](workspaces.md) shows, and its workspace memories go with it. Platform memories stay.
 
 ## From your own client
 
@@ -228,7 +228,7 @@ Memories came in protocol 1.5. Protocol 2.5 moved them from playbooks to workspa
 | --- | --- | --- |
 | `memory.list` | `workspace`, `platform` and `state` (`suggested` or `kept`), each optional | `memories`, newest first: each with `id`, `workspace` (left out for a platform memory), `text`, `state` and `updated_at` |
 | `memory.keep` | `id`, plus `text` to keep in place of its own | the memory as kept |
-| `memory.write` | `text`, and `workspace` for a project memory | the memory, kept |
+| `memory.write` | `text`, and `workspace` for a workspace memory | the memory, kept |
 | `memory.promote` | `id` | the memory as a platform memory |
 | `memory.remove` | `id` | `null` |
 | `session.complete` | `workspace`, as before | the answer, with the workspace's and the platform's kept memories in its instructions |
@@ -250,4 +250,4 @@ A call of `memory.suggest` or `memory.search` arrives as a `session.tool` notifi
 
 ## Keywords
 
-tutorial, memories, memory, facts, remember, playbooks, kept, suggested, in the app, Memories page, Write a Memory, Save Memory, character count, Suggestions, Keep, Edit, Discard, Remove, double click, Open Memories, sidebar count, sidebar Library, keep a memory, discard a suggestion, forget a memory, memory id, newest first, Memories heading, notes not instructions, 500 characters, 4,000 characters, 50 suggestions, untrusted text, memory.search, memory.suggest, memory_search, memory_suggest, G0, G1, synevyr memory list, synevyr memory keep, synevyr memory write, synevyr memory remove, --suggested, --kept, --playbook, --text, synevyr ask --playbook, synevyr playbook save --tool, memory.list, memory.keep, memory.write, memory.remove, session.complete, session.tool, MEMORY_NOT_FOUND, PLAYBOOK_NOT_FOUND, INVALID_PARAMS, blank playbook, No playbooks yet, Open Playbooks, keyboard focus, next suggestion, new suggestion at the top, Memories count, protocol 1.5, project memories, platform memories, Project Memories, Platform Memories, Kept Memories, Make Platform Memory, promote a memory, synevyr memory promote, memory.promote, --workspace, --platform, WORKSPACE_NOT_FOUND, protocol 2.5
+tutorial, memories, memory, facts, remember, playbooks, kept, suggested, in the app, Memories page, Write a Memory, Save Memory, character count, Suggestions, Keep, Edit, Discard, Remove, double click, Open Memories, sidebar count, sidebar Library, keep a memory, discard a suggestion, forget a memory, memory id, newest first, Memories heading, notes not instructions, 500 characters, 4,000 characters, 50 suggestions, untrusted text, memory.search, memory.suggest, memory_search, memory_suggest, G0, G1, synevyr memory list, synevyr memory keep, synevyr memory write, synevyr memory remove, --suggested, --kept, --playbook, --text, synevyr ask --playbook, synevyr playbook save --tool, memory.list, memory.keep, memory.write, memory.remove, session.complete, session.tool, MEMORY_NOT_FOUND, PLAYBOOK_NOT_FOUND, INVALID_PARAMS, blank playbook, No playbooks yet, Open Playbooks, keyboard focus, next suggestion, new suggestion at the top, Memories count, protocol 1.5, workspace memories, platform memories, Workspace Memories, Platform Memories, Kept Memories, Make Platform Memory, promote a memory, synevyr memory promote, memory.promote, --workspace, --platform, WORKSPACE_NOT_FOUND, protocol 2.5

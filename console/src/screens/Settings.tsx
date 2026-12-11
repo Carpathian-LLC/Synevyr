@@ -87,15 +87,12 @@ function Logs() {
     <Card
       icon="logs"
       title="Logs"
-      detail="Two files on this computer, in the same folder. They never leave it."
+      detail="Saved on this computer only."
       actions={<Button onClick={() => void openFolder()}>Open Folder</Button>}
     >
       <RowList>
-        <SettingRow
-          name="Model log"
-          detail="What each model was sent and what it replied, in model-calls.jsonl."
-        />
-        <SettingRow name="Daemon log" detail="What went wrong inside Synevyr, in daemon.log." />
+        <SettingRow name="Model log" detail="What was sent to each model and what came back." />
+        <SettingRow name="Daemon log" detail="Errors from Synevyr." />
       </RowList>
       <Show when={failure()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
     </Card>

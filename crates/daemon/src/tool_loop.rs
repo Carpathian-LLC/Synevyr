@@ -22,6 +22,7 @@ mod blocked;
 mod briefing;
 mod budget;
 mod goal;
+mod helper;
 mod host;
 mod plain;
 mod role;
@@ -47,7 +48,7 @@ use role::Role;
 use route::{Route, route};
 
 pub(crate) use goal::verdict;
-pub use host::{Host, Place};
+pub use host::{Helped, Host, Place};
 pub use plain::ask_plain;
 pub(crate) use settle::finished;
 
@@ -168,7 +169,7 @@ pub async fn converse<H: Host>(
     let recorded = resumed.as_ref().map(|resumed| resumed.tools.as_slice()).unwrap_or_default();
     let mut role = Role::of(shared, ask.playbook, ask.workspace, recorded).await?;
     let goal = ask.max_turns.map(|turns| Goal { turns, met: None });
-    role.offer_reports(goal.is_some(), host.run().is_some());
+    role.offer_reports(goal.is_some(), host.run().is_some(), host.helps());
     // A step picked back up goes on with the model that began it, the one model that takes
     // back what it sent.
     let began = resumed.as_ref().and_then(|resumed| resumed.rounds.last());

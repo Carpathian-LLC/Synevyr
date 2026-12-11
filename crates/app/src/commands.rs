@@ -243,7 +243,7 @@ pub async fn remove_skill(backend: State<'_, Backend>, name: String) -> Result<(
     backend.remove_skill(&name).await
 }
 
-/// The project memories of `workspace`, the platform memories when `platform` is true, or
+/// The workspace memories of `workspace`, the platform memories when `platform` is true, or
 /// both, suggested, kept or both, newest first. Each filter left out lists more.
 #[tauri::command]
 pub async fn memories(
@@ -267,7 +267,7 @@ pub async fn keep_memory(
     backend.keep_memory(&KeepMemoryParams { id, text }).await
 }
 
-/// Saves `text` as a kept project memory of `workspace`, or a platform memory when it's left
+/// Saves `text` as a kept workspace memory of `workspace`, or a platform memory when it's left
 /// out.
 #[tauri::command]
 pub async fn write_memory(
@@ -344,6 +344,8 @@ commands![
     runs::approve_run,
     runs::steer_run,
     runs::cancel_run,
+    runs::delete_run,
+    runs::clear_runs,
     workspaces::create_workspace,
     workspaces::workspaces,
     workspaces::rename_workspace,

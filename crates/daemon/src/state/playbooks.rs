@@ -60,6 +60,18 @@ pub(super) const MIGRATION: &str = "
     ('Researcher', 2, 'math.calculate', 0);
 ";
 
+/// Offers `command.run` to every playbook saved before it existed, after its other tools. It
+/// still asks before each call until the person lets it run on its own.
+pub(super) const COMMAND_MIGRATION: &str = "
+    INSERT INTO playbook_tools (playbook, position, tool, preauthorized)
+        SELECT name,
+               (SELECT IFNULL(MAX(position) + 1, 0) FROM playbook_tools
+                    WHERE playbook = playbooks.name),
+               'command.run', 0
+        FROM playbooks
+        WHERE name NOT IN (SELECT playbook FROM playbook_tools WHERE tool = 'command.run');
+";
+
 /// What saving a playbook did. A refused save changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlaybookSave {

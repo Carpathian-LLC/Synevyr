@@ -1,5 +1,5 @@
 //! The tools built into the daemon: what each is called, what it takes, the grade it starts
-//! at, and how it runs. Each one's result is JSON or plain text the model reads. The first ten
+//! at, and how it runs. Each one's result is JSON or plain text the model reads. The first eleven
 //! are listed here; later ones come in families, each in its own module.
 
 mod described;
@@ -37,6 +37,8 @@ pub enum Builtin {
     Text(TextTool),
     /// `code.run`.
     CodeRun,
+    /// `command.run`.
+    CommandRun,
     /// `math.calculate`.
     MathCalculate,
     /// `memory.search`.
@@ -58,9 +60,10 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    /// The first ten tools, which no family holds.
-    const FIRST: [Self; 10] = [
+    /// The first eleven tools, which no family holds.
+    const FIRST: [Self; 11] = [
         Self::CodeRun,
+        Self::CommandRun,
         Self::MathCalculate,
         Self::MemorySearch,
         Self::MemorySuggest,
@@ -89,6 +92,7 @@ impl Builtin {
             Self::Skill(tool) => tool.name(),
             Self::Text(tool) => tool.name(),
             Self::CodeRun => "code.run",
+            Self::CommandRun => "command.run",
             Self::MathCalculate => "math.calculate",
             Self::MemorySearch => "memory.search",
             Self::MemorySuggest => "memory.suggest",
@@ -103,8 +107,8 @@ impl Builtin {
 
     /// The grade it starts at, the lowest it can be set to. A suggestion, a write to the
     /// workspace and a run of code are G1 because each changes only files on this machine,
-    /// which a person discards in one step, and code runs with no network. A fetch is G2
-    /// because the site sees it, as `action-classification.md` section 1.1 grades anything
+    /// which a person discards in one step, and code runs with no network. A fetch and a
+    /// command are G2 because a site sees them, as `action-classification.md` section 1.1 grades anything
     /// seen outside this machine.
     pub const fn floor(self) -> Grade {
         match self {
@@ -118,7 +122,7 @@ impl Builtin {
             | Self::WorkspaceList
             | Self::WorkspaceRead => Grade::G0,
             Self::CodeRun | Self::MemorySuggest | Self::WorkspaceWrite => Grade::G1,
-            Self::WebFetch => Grade::G2,
+            Self::CommandRun | Self::WebFetch => Grade::G2,
         }
     }
 
@@ -129,6 +133,7 @@ impl Builtin {
             Self::Skill(tool) => tool.description(),
             Self::Text(tool) => tool.description(),
             Self::CodeRun => described::CODE_RUN,
+            Self::CommandRun => described::COMMAND_RUN,
             Self::MathCalculate => described::MATH_CALCULATE,
             Self::MemorySearch => described::MEMORY_SEARCH,
             Self::MemorySuggest => described::MEMORY_SUGGEST,
@@ -148,6 +153,7 @@ impl Builtin {
             | Self::Skill(_)
             | Self::Text(_)
             | Self::CodeRun
+            | Self::CommandRun
             | Self::MathCalculate
             | Self::MemorySearch
             | Self::MemorySuggest

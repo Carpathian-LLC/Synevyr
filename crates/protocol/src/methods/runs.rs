@@ -12,6 +12,10 @@ use crate::ErrorCode;
 /// Sends a running run's model an instruction, which it reads before its next turn (protocol
 /// 1.6).
 pub const RUN_STEER: &str = "run.steer";
+/// Deletes one finished run and everything it recorded (protocol 2.6).
+pub const RUN_DELETE: &str = "run.delete";
+/// Deletes every finished run in one workspace (protocol 2.6).
+pub const RUN_CLEAR: &str = "run.clear";
 
 /// The tool a model step that works toward a goal calls to report the goal met (protocol 1.6).
 /// Its call shows in the step's calls like any other, with the model's summary in its
@@ -22,6 +26,12 @@ pub const GOAL_TOOL: &str = "run.goal_met";
 /// The call ends the step: it shows in the step's calls with what the model tried and what
 /// blocked it in its arguments, and the step fails with the same report as its error.
 pub const BLOCKED_TOOL: &str = "run.blocked";
+
+/// The tool a run's model step calls to hand a task to a helper (protocol 2.6): a run of its
+/// own, with one model step in the same playbook and workspace, that starts from the task
+/// alone. The call shows in the step's calls with the task in its arguments and the helper's
+/// answer as its result, and the helper's run shows in the runs like any other.
+pub const HELPER_TOOL: &str = "run.start_helper";
 
 /// The most turns a `playbook.run` can let each model step take. It leaves room for several
 /// rounds of tool calls and answers, while a model that never reports its goal met still
@@ -200,6 +210,16 @@ pub struct ListRunsParams {
     /// Only this playbook's runs (protocol 2.0). Every run when absent.
     #[serde(default)]
     pub playbook: Option<String>,
+    /// Only runs that worked in this workspace (protocol 2.6). Every run when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<u64>,
+}
+
+/// Parameters of `run.clear`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClearRunsParams {
+    /// The workspace whose finished runs go.
+    pub workspace: u64,
 }
 
 /// Result of `run.list`.
@@ -209,7 +229,7 @@ pub struct RunsResult {
     pub runs: Vec<RunSummary>,
 }
 
-/// Parameters of `run.get`, `run.watch` and `run.cancel`.
+/// Parameters of `run.get`, `run.watch`, `run.cancel` and `run.delete`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunParams {
     /// The run's number.
@@ -267,4 +287,24 @@ pub(super) const STEER: MethodSpec = MethodSpec {
         ErrorCode::RUN_FINISHED,
         ErrorCode::CANCELLED,
     ],
+};
+
+pub(super) const DELETE: MethodSpec = MethodSpec {
+    name: RUN_DELETE,
+    direction: Direction::Request,
+    summary: "Deletes one finished run and everything it recorded. A run still going or \
+              waiting for an approval stays.",
+    params: "RunParams",
+    result: "none",
+    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::RUN_NOT_FOUND, ErrorCode::RUN_STILL_GOING],
+};
+
+pub(super) const CLEAR: MethodSpec = MethodSpec {
+    name: RUN_CLEAR,
+    direction: Direction::Request,
+    summary: "Deletes every finished run in one workspace. Runs still going or waiting for an \
+              approval stay.",
+    params: "ClearRunsParams",
+    result: "none",
+    errors: &[ErrorCode::NOT_NEGOTIATED],
 };

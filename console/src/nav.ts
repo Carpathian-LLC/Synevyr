@@ -11,6 +11,7 @@ export type Section =
   | "integrations"
   | "access"
   | "settings"
+  | "tutorial"
   | "playbooks"
   | "library"
   | "toolkit"

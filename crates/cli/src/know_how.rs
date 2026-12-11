@@ -84,7 +84,7 @@ pub enum MemoryCommand {
         text: Option<String>,
     },
     /// Write a fact. It's kept as soon as it's saved, as a platform memory every answer reads,
-    /// or with --workspace as a project memory.
+    /// or with --workspace as a workspace memory.
     Write {
         /// The workspace it belongs to, by its id from `synevyr workspace list`. Leave it out
         /// for a platform memory.
@@ -94,7 +94,7 @@ pub enum MemoryCommand {
         #[arg(long)]
         text: String,
     },
-    /// Make a project memory a platform memory, so answers in every workspace read it.
+    /// Make a workspace memory a platform memory, so answers in every workspace read it.
     Promote {
         /// The memory's id, from `synevyr memory list`.
         id: u64,
@@ -110,7 +110,7 @@ pub enum MemoryCommand {
 #[derive(Args)]
 #[command(group(ArgGroup::new("state").args(["suggested", "kept"])))]
 pub struct ListMemories {
-    /// Only this workspace's project memories, by its id from `synevyr workspace list`. Add
+    /// Only this workspace's workspace memories, by its id from `synevyr workspace list`. Add
     /// --platform for the platform memories as well.
     #[arg(long)]
     workspace: Option<u64>,

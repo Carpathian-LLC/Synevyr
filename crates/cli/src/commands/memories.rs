@@ -1,4 +1,4 @@
-//! `synevyr memory`: facts later answers read. A project memory belongs to one workspace, and a
+//! `synevyr memory`: facts later answers read. A workspace memory belongs to one workspace, and a
 //! platform memory reaches every answer. A model can only suggest one, and it reaches no model
 //! until you keep it.
 
@@ -44,7 +44,7 @@ pub async fn write_memory(home: &Home, params: &WriteMemoryParams) -> anyhow::Re
     Ok(())
 }
 
-/// `synevyr memory promote`: a project memory becomes a platform memory.
+/// `synevyr memory promote`: a workspace memory becomes a platform memory.
 pub async fn promote_memory(home: &Home, id: u64) -> anyhow::Result<()> {
     let promoted = connect(home).await?.promote_memory(id).await?;
     output::line(&format!("Memory {} is now a platform memory.", promoted.id));

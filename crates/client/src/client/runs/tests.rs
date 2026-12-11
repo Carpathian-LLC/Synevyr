@@ -116,3 +116,37 @@ async fn decide_run_sends_standing_and_approve_run_leaves_it_out() {
     script.write(&Response::ok(request.id, summary())).await;
     assert_eq!(call.await.unwrap().unwrap().id, 7);
 }
+
+#[tokio::test]
+async fn runs_sends_the_workspace_and_leaves_it_out_when_absent() {
+    let (client, mut script) = connected().await;
+    let mut client = client.await.unwrap();
+    let call = tokio::spawn(async move {
+        let scoped = client.runs(None, Some(4)).await;
+        (scoped, client.runs(None, None).await)
+    });
+    for expected in [Some(json!(4)), None] {
+        let request = script.request().await;
+        assert_eq!(request.method, "run.list");
+        assert_eq!(request.params.get("workspace").cloned(), expected);
+        script.write(&Response::ok(request.id, json!({"runs": []}))).await;
+    }
+    let (scoped, every) = call.await.unwrap();
+    assert!(scoped.unwrap().runs.is_empty() && every.unwrap().runs.is_empty());
+}
+
+#[tokio::test]
+async fn delete_run_and_clear_runs_send_the_run_and_the_workspace() {
+    let (client, mut script) = connected().await;
+    let mut client = client.await.unwrap();
+    let call =
+        tokio::spawn(async move { (client.delete_run(3).await, client.clear_runs(5).await) });
+    let request = script.request().await;
+    assert_eq!((request.method.as_str(), &request.params), ("run.delete", &json!({"run": 3})));
+    script.write(&Response::ok(request.id, Value::Null)).await;
+    let request = script.request().await;
+    assert_eq!((request.method.as_str(), &request.params), ("run.clear", &json!({"workspace": 5})));
+    script.write(&Response::ok(request.id, Value::Null)).await;
+    let (deleted, cleared) = call.await.unwrap();
+    assert!(deleted.is_ok() && cleared.is_ok());
+}

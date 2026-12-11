@@ -1,5 +1,5 @@
 //! `memory.list`, `memory.keep`, `memory.write`, `memory.promote` and `memory.remove`: how a
-//! person reads, keeps, writes, promotes and forgets memories. A project memory belongs to one
+//! person reads, keeps, writes, promotes and forgets memories. A workspace memory belongs to one
 //! workspace and a platform memory to every answer.
 
 #[cfg(test)]
@@ -15,7 +15,7 @@ use synevyr_protocol::{ErrorCode, RpcError};
 use crate::context::{Call, result};
 use crate::workspace_admin::known;
 
-/// The project memories of one workspace, the platform memories, both, or every memory,
+/// The workspace memories of one workspace, the platform memories, both, or every memory,
 /// suggested, kept or both, newest first.
 ///
 /// # Errors
@@ -61,7 +61,7 @@ pub async fn write(call: &Call, params: WriteMemoryParams) -> Result<Value, RpcE
     result(methods::MEMORY_WRITE, &written)
 }
 
-/// Makes a project memory a platform memory, so every answer reads it once it's kept. A
+/// Makes a workspace memory a platform memory, so every answer reads it once it's kept. A
 /// platform memory stays as it is.
 ///
 /// # Errors

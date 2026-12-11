@@ -130,7 +130,9 @@ export function CallCard(props: CallCardProps) {
         </Match>
         <Match when={props.call.status === "done"}>
           <Show when={suggests()}>
-            <div class="step-meta">Suggested a memory. Keep or discard it in Project Memories.</div>
+            <div class="step-meta">
+              Suggested a memory. Keep or discard it in Workspace Memories.
+            </div>
           </Show>
           <div class="row">
             <Button kind="quiet" onClick={() => setOpen(!open())}>
@@ -138,7 +140,7 @@ export function CallCard(props: CallCardProps) {
             </Button>
             <Show when={suggests()}>
               <Button kind="quiet" onClick={() => go({ to: "memories" })}>
-                Open Project Memories
+                Open Workspace Memories
               </Button>
             </Show>
           </div>

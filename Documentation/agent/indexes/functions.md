@@ -28,12 +28,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/app/src/backend/runs.rs`
 
 - `Backend::start_playbook_run`: Starts a run of a playbook's Plays, or of one, as `params` asks, with this app as its controller.
-- `Backend::runs`: The most recent runs of `playbook`, or of every playbook, newest first.
+- `Backend::runs`: The most recent runs of `playbook`, or of every playbook, in workspace `workspace`, or in every workspace, newest first.
 - `Backend::run`: Run `run` with every step.
 - `Backend::watch_run`: Passes run `run` to `on_change` now and on every change until it finishes or waits, or until [`Self::cancel`] is called with the same `request`.
 - `Backend::decide_run`: Decides what the run waits on as `params` asks, with `standing` letting the run's later G2 calls of the waiting call's tool run without asking.
 - `Backend::steer_run`: Sends run `run`'s model `instruction`. `on_queued` gets the run once the daemon has queued it, and the call answers once the model reads it. [`Self::cancel`] with the same `request` takes the instruction back, unless the model already has it.
 - `Backend::cancel_run`: Stops run `run`. A finished run is left as it is.
+- `Backend::delete_run`: Deletes finished run `run` and its steps.
+- `Backend::clear_runs`: Deletes every finished run in workspace `workspace`. Runs still going stay.
 
 ## `crates/app/src/backend/suggestions.rs`
 
@@ -139,12 +141,14 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/app/src/commands/runs.rs`
 
 - `run_playbook`: Starts a run of a playbook's Plays in order, or of the one Play `run.play` names, in the workspace `run.workspace` names. With `run.max_turns`, from 1 to 64, each model Play works toward its goal for up to that many turns; without it, each answers once.
-- `runs`: The most recent runs of `playbook`, or of every playbook, newest first.
+- `runs`: The most recent runs of `playbook`, or of every playbook, in workspace `workspace`, or in every workspace, newest first.
 - `run`: Run `run` with every step.
 - `watch_run`: Sends run `run` to `on_change` now and on every change until it finishes or waits, or until the window cancels `request`.
 - `approve_run`: Decides what run `run` waits on. `standing`, which the window may leave out, also lets the run's later G2 calls of the waiting call's tool run without asking.
 - `steer_run`: Sends run `run`'s model `instruction`, which it reads as its next turn starts. The run goes to `on_queued` once the daemon has queued the instruction, and the command answers once the model reads it. Cancelling `request` takes the instruction back, unless the model has it.
 - `cancel_run`: Stops run `run`. A finished run is left as it is.
+- `delete_run`: Deletes finished run `run` and its steps. A run still going or waiting stays.
+- `clear_runs`: Deletes every finished run in workspace `workspace`. Runs still going stay.
 
 ## `crates/app/src/commands/workflows.rs`
 
@@ -192,9 +196,9 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `skills`: Every skill, for the Skills screen and the skill picker in the playbook editor.
 - `save_skill`: Saves the skill the editor holds, sent as `spec` with `replaces` naming the saved skill it edits. A rename carries over to every playbook that includes the skill.
 - `remove_skill`: Deletes a skill. A skill a playbook includes stays, and the error names the playbooks.
-- `memories`: The project memories of `workspace`, the platform memories when `platform` is true, or both, suggested, kept or both, newest first. Each filter left out lists more.
+- `memories`: The workspace memories of `workspace`, the platform memories when `platform` is true, or both, suggested, kept or both, newest first. Each filter left out lists more.
 - `keep_memory`: Keeps memory `id`, as written or with `text` in its place. Keeping a kept memory with new text edits it.
-- `write_memory`: Saves `text` as a kept project memory of `workspace`, or a platform memory when it's left out.
+- `write_memory`: Saves `text` as a kept workspace memory of `workspace`, or a platform memory when it's left out.
 - `promote_memory`: Makes memory `id` a platform memory, which answers in every workspace read.
 - `remove_memory`: Discards a suggested memory or forgets a kept one.
 - `cancel`: Stops the answer, watch, instruction or integration stream the window started as `request`.
@@ -254,7 +258,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `memories`: `synevyr memory list`: newest first, each memory's text on one line.
 - `keep_memory`: `synevyr memory keep`: keeps a suggested memory, or edits a kept one's text.
 - `write_memory`: `synevyr memory write`: a memory you write is kept as soon as it's saved.
-- `promote_memory`: `synevyr memory promote`: a project memory becomes a platform memory.
+- `promote_memory`: `synevyr memory promote`: a workspace memory becomes a platform memory.
 - `remove_memory`: `synevyr memory remove`.
 
 ## `crates/cli/src/commands/playbooks.rs`
@@ -379,7 +383,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/client/src/client/memories.rs`
 
-- `Client::memories`: The memories `params` picks: one workspace's project memories, the platform memories, both, or every memory, suggested, kept or both, newest first.
+- `Client::memories`: The memories `params` picks: one workspace's workspace memories, the platform memories, both, or every memory, suggested, kept or both, newest first.
 - `Client::keep_memory`: Keeps a memory, as it's written or with `params.text` in its place. Keeping a kept memory with new text edits it.
 - `Client::write_memory`: Saves a kept memory for a workspace, or for the whole platform without one.
 - `Client::promote_memory`: Makes memory `id` a platform memory, so every answer reads it once it's kept.
@@ -396,13 +400,15 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/client/src/client/runs.rs`
 
-- `Client::runs`: The most recent runs, newest first, of `playbook` or of every playbook, with every older run of theirs still waiting for approval.
+- `Client::runs`: The most recent runs, newest first, of `playbook` or of every playbook, in `workspace` or in any, with every older run of theirs still waiting for approval.
 - `Client::run`: One run with every step.
 - `Client::watch_run`: Follows run `run`: `on_change` gets the run now and after every change, until it finishes or waits for approval, which is what the call returns. When `cancel` resolves first, the watch stops with `CANCELLED` and the run carries on.
 - `Client::approve_run`: Approves, or with `approve` false rejects, the step run `run` is waiting on. When a model step's tool call is what waits, `true` runs the call and `false` declines it.
 - `Client::decide_run`: Decides what the run waits on as `params` asks. With `params.standing`, the waiting tool call runs and the run's later G2 calls of the same tool run without asking.
 - `Client::steer_run`: Sends run `run`'s model `instruction`, which it reads as its next turn starts. `on_queued` gets the run once the daemon has queued the instruction, and the call answers once the model has it. When `cancel` resolves first, the daemon takes the instruction back unless the model already has it.
 - `Client::cancel_run`: Stops run `run`. A finished run is left as it is.
+- `Client::delete_run`: Deletes run `run` and everything it recorded, once it has finished.
+- `Client::clear_runs`: Deletes every finished run in workspace `workspace`.
 
 ## `crates/client/src/client/skills.rs`
 
@@ -772,10 +778,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/memories.rs`
 
-- `list`: The project memories of one workspace, the platform memories, both, or every memory, suggested, kept or both, newest first.
+- `list`: The workspace memories of one workspace, the platform memories, both, or every memory, suggested, kept or both, newest first.
 - `keep`: Keeps a memory, as it's written or with the text given, so later answers where it applies carry it. Keeping a kept memory with new text edits it.
 - `write`: Saves a kept memory a person wrote, for a workspace or for the whole platform.
-- `promote`: Makes a project memory a platform memory, so every answer reads it once it's kept. A platform memory stays as it is.
+- `promote`: Makes a workspace memory a platform memory, so every answer reads it once it's kept. A platform memory stays as it is.
 - `remove`: Discards a suggested memory or forgets a kept one.
 
 ## `crates/daemon/src/model_log.rs`
@@ -879,6 +885,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `watch`: Sends the run as `run.changed` now and on every change, and answers with it once it finishes or waits for approval.
 - `approve`: Approves or rejects the step run `run` is waiting on, and answers once the run has moved on: past that step after an approval, finished after a rejection. A workflow's run asking whether to take a path moves past the step either way, since a path not taken ends nothing. A later approval step the run reaches doesn't hold the answer back. A model step waiting on a tool call has the call approved or declined, as `tool.decide` would, and answers once the call is running or declined. With `standing`, the run's later G2 calls of the same tool run without asking.
 - `cancel`: Stops run `run`, and answers once it has recorded how it ended. A finished run is left as it is.
+- `delete`: Deletes run `run` and everything it recorded, once it has finished.
+- `clear`: Deletes every finished run in one workspace. Runs still going or waiting stay.
 - `load`: Run `id` with every step, including what its running step has streamed so far.
 
 ## `crates/daemon/src/secrets.rs`
@@ -958,7 +966,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/state/memories.rs`
 
-- `Store::memories`: The memories `filter` names, newest first: the project memories of its workspace, the platform memories when it asks for them, or every memory when it names neither, in its state or in either.
+- `Store::memories`: The memories `filter` names, newest first: the workspace memories of its workspace, the platform memories when it asks for them, or every memory when it names neither, in its state or in either.
 - `Store::suggest_memory`: Saves `text` as a suggested memory of `workspace`, or of the platform when it's `None`, unless that one already has `most` suggestions waiting.
 - `Store::write_memory`: Saves `text` as a kept memory of `workspace`, or of the platform when it's `None`. Returns `None`, having saved nothing, when no workspace has that id.
 - `Store::keep_memory`: Keeps memory `id`, with `text` in place of its own when it's given. Returns `None` when no memory has that id.
@@ -976,6 +984,16 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `Store::start_playbook_run`: Records a run of the playbook `params` names, or of its one Play `params` names, with every step pending. A step runs automatically when its Play is saved that way or `params` names it. Reads the Plays in the same transaction, so an edit since the caller last read them can't start a run of Plays no playbook holds. `setup` says how its model steps work.
 
+## `crates/daemon/src/state/runs/forget.rs`
+
+- `Store::delete_run`: Deletes run `id` and everything it recorded, when it has finished.
+- `Store::clear_runs`: Deletes every finished run in workspace `workspace`, with everything each recorded.
+
+## `crates/daemon/src/state/runs/helpers.rs`
+
+- `Store::start_helper_run`: Records `helper` as a run of its step alone, under the playbook of the run that starts it, and returns its summary, or `None` when that run is gone.
+- `Store::is_helper`: Whether run `id` is a helper another run's step started.
+
 ## `crates/daemon/src/state/runs.rs`
 
 - `Store::begin_step`: Marks step `position` of run `id` as started, `Running` or `Waiting`, and the run with it: waiting while any of its steps waits, which a workflow's run going down two paths at once can do, and running otherwise.
@@ -983,7 +1001,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::end_step`: Records how step `position` of run `id` ended. A step that finished sets a waiting run back to running, once none of its steps waits; a failed one leaves the run for [`Self::finish_run`] to end.
 - `Store::finish_run`: Ends run `id` with `status`, and skips every step it never reached.
 - `Store::run_info`: One run with every step, or `None` when there is no run with that number.
-- `Store::runs`: The most recent runs, newest first, of `playbook` or of every playbook, with every older run of theirs still waiting for approval.
+- `Store::runs`: The most recent runs, newest first, of `playbook` or of every playbook, in `workspace` or in any, with every older run of theirs still waiting for approval.
 - `Store::waiting_runs`: Every run waiting for approval, oldest first, for the engine to pick back up when the daemon starts. Each starts at its waiting step, whose input is the text it waits on: what the step before it produced, or the run's input when the approval comes first.
 
 ## `crates/daemon/src/state/skills.rs`
@@ -1043,7 +1061,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::workspace`: The workspace with id `id`, if there is one.
 - `Store::workspaces`: Every workspace by name, with the highest id given so far.
 - `Store::rename_workspace`: Gives the workspace with id `id` the name `name`.
-- `Store::remove_workspace`: Deletes the workspace with id `id`, with its playbooks, workflows and project memories, leaving its runs with no workspace. One of its playbooks that another workspace's workflow runs moves to the Playbook Library instead, so that workflow keeps working. Returns whether there was one.
+- `Store::remove_workspace`: Deletes the workspace with id `id`, with its playbooks, workflows, workspace memories and finished runs, leaving a run still going with no workspace until the store next opens. `workspace.remove` stops them first, so none is left. One of its playbooks that another workspace's workflow runs moves to the Playbook Library instead, so that workflow keeps working. Returns whether there was one.
 
 ## `crates/daemon/src/state.rs`
 
@@ -1088,7 +1106,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `Builtin::all`: Every tool, by name.
 - `Builtin::name`: The name clients and the protocol use.
-- `Builtin::floor`: The grade it starts at, the lowest it can be set to. A suggestion, a write to the workspace and a run of code are G1 because each changes only files on this machine, which a person discards in one step, and code runs with no network. A fetch is G2 because the site sees it, as `action-classification.md` section 1.1 grades anything seen outside this machine.
+- `Builtin::floor`: The grade it starts at, the lowest it can be set to. A suggestion, a write to the workspace and a run of code are G1 because each changes only files on this machine, which a person discards in one step, and code runs with no network. A fetch and a command are G2 because a site sees them, as `action-classification.md` section 1.1 grades anything seen outside this machine.
 - `Builtin::description`: What it does, in the words a model reads to decide when to call it.
 - `Builtin::category`: The category whose level a person needs to use it, or `None` when anyone may.
 - `Builtin::model_name`: The name a model calls it by: [`Self::name`] with `_` for `.`, since OpenAI and Anthropic take only letters, digits, `_` and `-` in a tool's name.
@@ -1170,7 +1188,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `create`: Makes a workspace and its folder.
 - `list`: Every workspace by name, with its folder and how much it holds. Deletes the folder of each workspace removed whose folder outlived it.
 - `rename`: Gives a workspace a new name.
-- `remove`: Removes a workspace and deletes its folder.
+- `remove`: Stops the workspace's runs still going or waiting, then removes it with its run history and deletes its folder.
 - `files`: The files and folders in one workspace, each sorted by path.
 - `save`: Saves text to one file, making it and the folders above it when they aren't there yet.
 - `make`: Makes one empty file or folder.
@@ -1473,7 +1491,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `wait_play`: A Play called `name` that waits for a person's OK.
 - `playbook_of`: A save of a new playbook called `name`, told "You work on `name`.", that offers `tools`, such as `web.fetch`, and holds `plays` in order.
 - `workflow_of`: A workflow called `name` with a box running each of `playbooks`, given ids from 0 in order and placed at the canvas's corner, and no arrows.
-- `run_of`: A run of every Play of `playbook` on `input`, with no turn limit and no workspace.
+- `run_of`: A run of every Play of `playbook` on `input`, with no turn limit, in the workspace [`WORKSPACE`] that [`crate::make_workspace`] makes.
 
 ## Keywords
 

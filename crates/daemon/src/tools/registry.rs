@@ -13,6 +13,7 @@ use tokio::sync::OnceCell;
 
 use super::builtin::{Builtin, math_calculate, runs_read_output, time_now, web_fetch};
 use super::code::code_run;
+use super::command::command_run;
 use super::integrated::{self, Integrated, IntegratedTool};
 use super::web_fetch::{FetchLimits, NetworkGuard, WebClient};
 use super::workspace::workspace_of;
@@ -170,21 +171,50 @@ impl Registry {
         arguments: &Value,
     ) -> Result<String, String> {
         let store = at.store;
-        let folder = || workspace_of(&self.workspaces, store, at.workspace);
         match tool {
             Builtin::Skill(skill) => skill::run(skill, at, arguments).await,
             Builtin::Clock(clock) => clock.run(arguments),
             Builtin::Text(text) => text.run(arguments),
-            Builtin::CodeRun => code_run(&self.workspaces, &folder().await?, arguments).await,
-            Builtin::WorkspaceList => workspace::list(&folder().await?, arguments).await,
-            Builtin::WorkspaceRead => workspace::read(&folder().await?, arguments).await,
-            Builtin::WorkspaceWrite => workspace::write(&folder().await?, arguments).await,
+            Builtin::CodeRun
+            | Builtin::CommandRun
+            | Builtin::WorkspaceList
+            | Builtin::WorkspaceRead
+            | Builtin::WorkspaceWrite => self.run_in_folder(at, tool, arguments).await,
             Builtin::MathCalculate => math_calculate(arguments),
             Builtin::MemorySearch => memory::search(store, at.workspace, arguments).await,
             Builtin::MemorySuggest => memory::suggest(store, at.workspace, arguments).await,
             Builtin::RunsReadOutput => runs_read_output(store, arguments).await,
             Builtin::TimeNow => time_now(arguments),
             Builtin::WebFetch => self.run_web_fetch(arguments).await,
+        }
+    }
+
+    /// Runs a call of the built-in `tool` that works in the workspace's folder, for
+    /// [`Self::run_builtin`].
+    async fn run_in_folder(
+        &self,
+        at: &Calling<'_>,
+        tool: Builtin,
+        arguments: &Value,
+    ) -> Result<String, String> {
+        let folder = workspace_of(&self.workspaces, at.store, at.workspace).await?;
+        match tool {
+            Builtin::CodeRun => code_run(&self.workspaces, &folder, arguments).await,
+            Builtin::CommandRun => command_run(&folder, arguments).await,
+            Builtin::WorkspaceList => workspace::list(&folder, arguments).await,
+            Builtin::WorkspaceRead => workspace::read(&folder, arguments).await,
+            Builtin::WorkspaceWrite => workspace::write(&folder, arguments).await,
+            Builtin::Skill(_)
+            | Builtin::Clock(_)
+            | Builtin::Text(_)
+            | Builtin::MathCalculate
+            | Builtin::MemorySearch
+            | Builtin::MemorySuggest
+            | Builtin::RunsReadOutput
+            | Builtin::TimeNow
+            | Builtin::WebFetch => {
+                Err(format!("`{}` doesn't work in a workspace folder.", tool.name()))
+            }
         }
     }
 

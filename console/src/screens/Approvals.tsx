@@ -9,9 +9,10 @@ import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds } from "../text";
+import { createWorkspaceRuns, useWorkspaces } from "../workspace";
 
 export function Approvals() {
-  const [runs, { refetch }] = createResource(() => api.runs());
+  const [runs, { refetch }] = createWorkspaceRuns(useWorkspaces());
   every(LIVE_MS, () => void refetch());
   const waitingRuns = () => (api.loaded(runs) ?? []).filter((run) => run.status === "waiting");
   const waiting = () => waitingRuns().map((run) => run.id);

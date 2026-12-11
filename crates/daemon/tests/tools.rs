@@ -41,6 +41,7 @@ async fn tool_list_names_every_built_in_tool_at_its_floor() {
         listed,
         [
             ("code.run", Grade::G1, Grade::G1),
+            ("command.run", Grade::G2, Grade::G2),
             ("math.calculate", Grade::G0, Grade::G0),
             ("memory.search", Grade::G0, Grade::G0),
             ("memory.suggest", Grade::G1, Grade::G1),
@@ -116,6 +117,7 @@ async fn session_complete_offers_the_tools_and_runs_a_g0_call_without_asking() {
     let offered = tools_offered(&bodies[0]);
     let every = [
         "code_run",
+        "command_run",
         "math_calculate",
         "memory_search",
         "memory_suggest",

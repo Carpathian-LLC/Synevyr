@@ -1,5 +1,5 @@
 //! Memories: facts carried into later answers, such as which log source a team trusts. A
-//! project memory belongs to one workspace and reaches its chats and runs. A platform memory
+//! workspace memory belongs to one workspace and reaches its chats and runs. A platform memory
 //! reaches every answer. A model can only suggest one, and nothing reaches a model until a
 //! person keeps it.
 
@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use super::{Direction, MethodSpec};
 use crate::ErrorCode;
 
-/// Lists memories, newest first: project memories of one workspace, platform memories, or both.
+/// Lists memories, newest first: workspace memories of one workspace, platform memories, or both.
 pub const MEMORY_LIST: &str = "memory.list";
 /// Keeps a suggested memory, or edits a kept one's text.
 pub const MEMORY_KEEP: &str = "memory.keep";
 /// Writes a kept memory for a workspace or for the whole platform.
 pub const MEMORY_WRITE: &str = "memory.write";
-/// Makes a project memory a platform memory, so every answer reads it.
+/// Makes a workspace memory a platform memory, so every answer reads it.
 pub const MEMORY_PROMOTE: &str = "memory.promote";
 /// Discards a suggested memory or forgets a kept one.
 pub const MEMORY_REMOVE: &str = "memory.remove";
@@ -40,7 +40,7 @@ pub enum MemoryState {
 pub struct MemoryInfo {
     /// Its id, which never names another memory.
     pub id: u64,
-    /// The workspace it's a project memory of, or `None` for a platform memory.
+    /// The workspace it belongs to, or `None` for a platform memory.
     #[serde(default)]
     pub workspace: Option<u64>,
     /// The fact, as written.
@@ -55,7 +55,7 @@ pub struct MemoryInfo {
 /// which are the memories a model working in that workspace reads. Left out, every memory.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListMemoriesParams {
-    /// The project memories of this workspace.
+    /// The workspace memories of this workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<u64>,
     /// The platform memories.
@@ -86,7 +86,7 @@ pub struct KeepMemoryParams {
 /// Parameters of `memory.write`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteMemoryParams {
-    /// The workspace it's a project memory of, or `None` for a platform memory.
+    /// The workspace it belongs to, or `None` for a platform memory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<u64>,
     /// The fact.
@@ -96,7 +96,7 @@ pub struct WriteMemoryParams {
 /// Parameters of `memory.promote`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromoteMemoryParams {
-    /// The project memory to make a platform memory.
+    /// The workspace memory to make a platform memory.
     pub id: u64,
 }
 
@@ -110,7 +110,7 @@ pub struct RemoveMemoryParams {
 pub(super) const LIST: MethodSpec = MethodSpec {
     name: MEMORY_LIST,
     direction: Direction::Request,
-    summary: "Lists memories, newest first: one workspace's project memories, the platform \
+    summary: "Lists memories, newest first: one workspace's workspace memories, the platform \
               memories, or both, suggested, kept or either.",
     params: "ListMemoriesParams",
     result: "MemoriesResult",
@@ -130,7 +130,7 @@ pub(super) const KEEP: MethodSpec = MethodSpec {
 pub(super) const WRITE: MethodSpec = MethodSpec {
     name: MEMORY_WRITE,
     direction: Direction::Request,
-    summary: "Writes a kept memory: a project memory of a workspace, or a platform memory.",
+    summary: "Writes a kept memory: a workspace memory, or a platform memory.",
     params: "WriteMemoryParams",
     result: "MemoryInfo",
     errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::WORKSPACE_NOT_FOUND],
@@ -139,7 +139,7 @@ pub(super) const WRITE: MethodSpec = MethodSpec {
 pub(super) const PROMOTE: MethodSpec = MethodSpec {
     name: MEMORY_PROMOTE,
     direction: Direction::Request,
-    summary: "Makes a project memory a platform memory, so every answer reads it once kept.",
+    summary: "Makes a workspace memory a platform memory, so every answer reads it once kept.",
     params: "PromoteMemoryParams",
     result: "MemoryInfo",
     errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::MEMORY_NOT_FOUND],

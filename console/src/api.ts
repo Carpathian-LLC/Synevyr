@@ -640,12 +640,14 @@ export const saveWorkflow = (save: SaveWorkflow) => invoke<Workflow>("save_workf
 export const removeWorkflow = (workspace: number, name: string) =>
   invoke<null>("remove_workflow", { workspace, name });
 export const runWorkflow = (run: RunWorkflow) => invoke<RunSummary>("run_workflow", { run });
-export const runs = (playbook?: string) =>
-  invoke<RunSummary[]>("runs", { playbook: playbook ?? null });
+export const runs = (playbook?: string, workspace?: number) =>
+  invoke<RunSummary[]>("runs", { playbook: playbook ?? null, workspace: workspace ?? null });
 export const run = (id: number) => invoke<Run>("run", { run: id });
 export const approveRun = (id: number, approve: boolean, standing = false) =>
   invoke<RunSummary>("approve_run", { run: id, approve, standing });
 export const cancelRun = (id: number) => invoke<RunSummary>("cancel_run", { run: id });
+export const deleteRun = (id: number) => invoke<null>("delete_run", { run: id });
+export const clearRuns = (workspace: number) => invoke<null>("clear_runs", { workspace });
 export const steerRun = (request: string, id: number, instruction: string) =>
   invoke<RunSummary>("steer_run", { request, run: id, instruction, onQueued: new Channel<Run>() });
 

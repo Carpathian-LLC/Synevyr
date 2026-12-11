@@ -33,16 +33,7 @@ export function Workflows() {
         </Show>
       }
     >
-      <Show
-        when={current()}
-        fallback={
-          <Card
-            icon="workspaces"
-            title="No workspaces yet"
-            detail="Make one with the switcher at the top of the sidebar."
-          />
-        }
-      >
+      <Show when={current()}>
         <Show when={api.loaded(workflows)}>
           {(list) => (
             <Show

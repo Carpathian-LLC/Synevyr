@@ -1,5 +1,7 @@
 //! The record of every run: where it stands, and what each step did with which model.
 
+mod forget;
+pub(super) mod helpers;
 mod rows;
 #[cfg(test)]
 mod tests;
@@ -12,6 +14,9 @@ use synevyr_protocol::methods::{
 use super::columns::{key, now, position_of, run_text, step_text, unsigned};
 use super::tools::{calls_of_run, stop_calls};
 use super::{StateError, Store};
+pub use forget::Deleted;
+pub(super) use forget::{forget_runs, forget_runs_without_workspace};
+pub use helpers::HelperRun;
 pub(super) use rows::{RunOf, SUMMARY, insert_run, insert_step, summary_of, summary_row};
 use rows::{spec_row, step_of};
 
@@ -225,22 +230,30 @@ impl Store {
         .await
     }
 
-    /// The most recent runs, newest first, of `playbook` or of every playbook, with every
-    /// older run of theirs still waiting for approval.
+    /// The most recent runs, newest first, of `playbook` or of every playbook, in `workspace`
+    /// or in any, with every older run of theirs still waiting for approval.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be read.
-    pub async fn runs(&self, playbook: Option<String>) -> Result<Vec<RunSummary>, StateError> {
+    pub async fn runs(
+        &self,
+        playbook: Option<String>,
+        workspace: Option<u64>,
+    ) -> Result<Vec<RunSummary>, StateError> {
+        let workspace = workspace.map(key);
         self.run(move |connection| {
+            let chosen = "(?1 IS NULL OR playbook = ?1) AND (?2 IS NULL OR workspace = ?2)";
             let sql = format!(
-                "{SUMMARY} WHERE (?1 IS NULL OR playbook = ?1)
-                 AND (status = 'waiting' OR id IN (SELECT id FROM runs
-                  WHERE ?1 IS NULL OR playbook = ?1
+                "{SUMMARY} WHERE {chosen}
+                 AND (status = 'waiting' OR id IN (SELECT id FROM runs WHERE {chosen}
                   ORDER BY id DESC LIMIT {RUN_LIST_LIMIT}))
                  ORDER BY id DESC"
             );
-            connection.prepare(&sql)?.query_map([playbook], summary_row)?.collect()
+            connection
+                .prepare(&sql)?
+                .query_map(params![playbook, workspace], summary_row)?
+                .collect()
         })
         .await
     }
@@ -280,19 +293,33 @@ impl Store {
     }
 }
 
-/// Marks every run a stopped daemon left in the middle of a step as failed, since a reply
-/// can't be picked back up. A run waiting for approval stays waiting for the engine to pick
-/// back up, unless nothing in it waits any more, since its approval was rejected as the daemon
-/// stopped, or it belongs to a workflow: a workflow's run, or a run one of its boxes started.
+/// Tidies the runs as the store opens: ends those a stopped daemon interrupted, then deletes
+/// those with no workspace.
 ///
 /// # Errors
 ///
 /// Fails when the store can't be written.
-pub(super) fn end_interrupted_runs(connection: &Connection) -> Result<(), rusqlite::Error> {
+pub(super) fn tidy_runs(connection: &mut Connection) -> Result<(), rusqlite::Error> {
+    end_interrupted_runs(connection)?;
+    forget_runs_without_workspace(connection)
+}
+
+/// Marks every run a stopped daemon left in the middle of a step as failed, since a reply
+/// can't be picked back up. A run waiting for approval stays waiting for the engine to pick
+/// back up, unless one of these holds, and then it fails too:
+/// - nothing in it waits any more, since its approval was rejected as the daemon stopped;
+/// - it has no workspace, so no list shows it;
+/// - it belongs to a workflow: a workflow's run, or a run one of its boxes started;
+/// - it's a helper, since its parent was mid-step and failed, so no one reads its answer.
+///
+/// # Errors
+///
+/// Fails when the store can't be written.
+fn end_interrupted_runs(connection: &Connection) -> Result<(), rusqlite::Error> {
     let ids: Vec<i64> = connection
         .prepare(
             "SELECT id FROM runs WHERE status = 'running' OR (status = 'waiting' AND (
-             workflow IS NOT NULL
+             workspace IS NULL OR workflow IS NOT NULL OR helper_of IS NOT NULL
              OR id IN (SELECT started_run FROM run_steps WHERE started_run IS NOT NULL)
              OR NOT EXISTS (SELECT 1 FROM run_steps s WHERE s.run = runs.id
              AND s.status = 'waiting')))",

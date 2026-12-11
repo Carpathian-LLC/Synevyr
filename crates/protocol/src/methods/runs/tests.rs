@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::{
-    ApproveRunParams, BLOCKED_TOOL, GOAL_TOOL, ListRunsParams, RUN_STEER, RunStatus, RunSummary,
-    SteerRunParams,
+    ApproveRunParams, BLOCKED_TOOL, ClearRunsParams, GOAL_TOOL, HELPER_TOOL, ListRunsParams,
+    RUN_CLEAR, RUN_DELETE, RUN_STEER, RunStatus, RunSummary, SteerRunParams,
 };
 use crate::ErrorCode;
 use crate::message::decode;
@@ -45,6 +45,30 @@ fn run_steer_is_in_the_catalog_with_each_error_it_answers_with() {
     }
 }
 
+/// A client from before workspaces scoped runs lists every run, as it always did.
+#[test]
+fn list_runs_params_workspace_is_optional_and_left_off_the_wire_when_absent() {
+    let params: ListRunsParams = decode(RUN_LIST, json!({})).unwrap();
+    assert_eq!(params.workspace, None);
+    assert!(serde_json::to_value(&params).unwrap().get("workspace").is_none());
+    let scoped = ListRunsParams { workspace: Some(7), ..params };
+    assert_eq!(serde_json::to_value(scoped).unwrap()["workspace"], json!(7));
+}
+
+#[test]
+fn clear_runs_params_carry_the_workspace() {
+    let params: ClearRunsParams = decode(RUN_CLEAR, json!({"workspace": 3})).unwrap();
+    assert_eq!(params.workspace, 3);
+    assert_eq!(serde_json::to_value(params).unwrap(), json!({"workspace": 3}));
+}
+
+#[test]
+fn run_delete_and_run_clear_are_in_the_catalog_with_each_error_they_answer_with() {
+    assert!(errors(RUN_DELETE).contains(&ErrorCode::RUN_NOT_FOUND));
+    assert!(errors(RUN_DELETE).contains(&ErrorCode::RUN_STILL_GOING));
+    assert!(errors(RUN_CLEAR).contains(&ErrorCode::NOT_NEGOTIATED));
+}
+
 #[test]
 fn run_approve_lists_invalid_params_for_its_standing_field() {
     assert!(errors(RUN_APPROVE).contains(&ErrorCode::INVALID_PARAMS));
@@ -83,6 +107,12 @@ fn list_runs_params_filter_by_playbook() {
 #[test]
 fn goal_tool_keeps_its_wire_name() {
     assert_eq!(GOAL_TOOL, "run.goal_met");
+}
+
+/// Clients find a step's helper calls by this name, so it can't drift.
+#[test]
+fn helper_tool_keeps_its_wire_name() {
+    assert_eq!(HELPER_TOOL, "run.start_helper");
 }
 
 /// Clients find the model's problem report in a step's calls by this name, so it can't drift.

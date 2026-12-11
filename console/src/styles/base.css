@@ -159,6 +159,23 @@ a {
   flex: 1;
 }
 
+.sidebar-group-off {
+  opacity: var(--disabled-opacity);
+}
+
+.sidebar-group-off .sidebar-item,
+.sidebar-group-off .sidebar-item:hover,
+.sidebar-group-off .sidebar-item[aria-current="page"] {
+  cursor: default;
+  background: none;
+  color: var(--text-muted);
+  font-weight: inherit;
+}
+
+.sidebar-group-off .sidebar-item[aria-current="page"] .icon {
+  color: inherit;
+}
+
 .sidebar-count {
   min-width: var(--icon-size);
   padding: 0 var(--space-2);
@@ -311,6 +328,23 @@ a {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.card-marked > :not(.card-header) {
+  margin-left: calc(var(--icon-size) + var(--space-2));
+}
+
+.card-logo-marked > :not(.card-header) {
+  margin-left: calc(var(--card-logo-size) + var(--space-2));
 }
 
 .card-heading > .icon {
@@ -599,8 +633,9 @@ a {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   border: var(--border-width) solid var(--border-strong);
   color: var(--text);

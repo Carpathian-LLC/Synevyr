@@ -20,7 +20,7 @@ import { SkillPicker } from "../components/SkillPicker";
 import { Tabs } from "../components/Stat";
 import { createFormFailure } from "../failure";
 import { type Route, useNav } from "../nav";
-import { gradeLabel, plainLine } from "../tools";
+import { NEW_PLAYBOOK_TOOLS, gradeLabel, plainLine } from "../tools";
 import { useWorkspaces } from "../workspace";
 import { Suggestions } from "./Suggestions";
 
@@ -31,6 +31,14 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 const ANY_MODEL = { value: "", label: "Any model" };
+const STARTING_SKILLS = [
+  "Task breakdown",
+  "Source checking",
+  "Plain language",
+  "Summary writing",
+  "Proofreading",
+  "Handing off tasks",
+];
 const FIELDS = ["/name", "/description", "/category", "/instructions"];
 const GONE = "Synevyr has no tool by this name now. Turn it off to take it off this playbook.";
 const ALLOWED = `While this playbook works, this tool's calls run without asking you, even at G2, up to ${api.MAX_PREAUTHORIZED_CALLS} in one answer. A call past that waits for you.`;
@@ -98,9 +106,12 @@ function Editor(props: EditorProps) {
   const [category, setCategory] = createSignal(original?.category ?? "");
   const [instructions, setInstructions] = createSignal(original?.instructions ?? "");
   const [model, setModel] = createSignal(original?.model ?? ANY_MODEL.value);
-  const [offered, setOffered] = createSignal(original?.tools ?? []);
+  const [offered, setOffered] = createSignal(original?.tools ?? NEW_PLAYBOOK_TOOLS);
   const [allowed, setAllowed] = createSignal(original?.preauthorized ?? []);
-  const [included, setIncluded] = createSignal(original?.skills ?? []);
+  const [included, setIncluded] = createSignal(original?.skills);
+  const skillsOn = () =>
+    included() ??
+    STARTING_SKILLS.filter((name) => api.loaded(skills)?.some((skill) => skill.name === name));
   const [draft, setDraft] = createStore<PlayDraft>({
     plays: original?.plays.map((play) => ({ ...play })) ?? [],
   });
@@ -177,7 +188,7 @@ function Editor(props: EditorProps) {
     description: description(),
     category: category(),
     instructions: instructions(),
-    skills: included(),
+    skills: skillsOn(),
     tools: offered(),
     preauthorized: allowed().filter((kept) => {
       const choice = shows(kept);
@@ -333,7 +344,7 @@ function Editor(props: EditorProps) {
               <SkillPicker
                 skills={listed()}
                 saved={original?.skills ?? []}
-                chosen={included()}
+                chosen={skillsOn()}
                 errorFor={(name) => errorFor("skills", name)}
                 onChange={include}
               />

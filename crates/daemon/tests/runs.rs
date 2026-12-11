@@ -16,8 +16,8 @@ use synevyr_daemon::{Daemon, DaemonError, MemoryStore};
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{PlaySpec, RunInfo, RunStatus, StepStatus};
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, at, code, connected_daemon, model_play, playbook_of, refusal,
-    run_of, wait_play, watched,
+    FakeProvider, Reply, TestDaemon, at, code, connected_daemon, make_workspace, model_play,
+    playbook_of, refusal, run_of, wait_play, watched,
 };
 
 /// Far longer than an approval takes to land; reached only when `run.approve` never answers.
@@ -175,9 +175,9 @@ async fn run_list_of_a_playbook_lists_its_runs_and_leaves_out_the_rest() {
         connected_daemon(&["m1"], Reply::Text(vec!["a".into()])).await;
     let run = started(&mut client, vec![model_play("Draft", "Write it.")], "x").await;
     watched(&mut client, run).await;
-    let listed = client.runs(Some("review")).await.unwrap().runs;
+    let listed = client.runs(Some("review"), None).await.unwrap().runs;
     assert_eq!(listed.iter().map(|run| run.id).collect::<Vec<_>>(), [run]);
-    assert_eq!(client.runs(Some("other")).await.unwrap().runs, []);
+    assert_eq!(client.runs(Some("other"), None).await.unwrap().runs, []);
 }
 
 #[tokio::test]
@@ -195,13 +195,14 @@ async fn playbook_run_with_blank_input_points_at_the_input_and_starts_nothing() 
     client.save_playbook(&playbook_of("review", &[], vec![wait_play("Approve")])).await.unwrap();
     let started = client.run_playbook(&run_of("review", " \n ")).await;
     assert_eq!(refusal(started), at(ErrorCode::INVALID_PARAMS, "/input"));
-    assert_eq!(client.runs(None).await.unwrap().runs, []);
+    assert_eq!(client.runs(None, None).await.unwrap().runs, []);
 }
 
 #[tokio::test]
 async fn run_approve_with_another_approval_next_answers_once_its_own_step_is_done() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    make_workspace(&mut client).await;
     let run = started(&mut client, vec![wait_play("First"), wait_play("Second")], "x").await;
     watched(&mut client, run).await;
     let approved = tokio::time::timeout(ANSWER_LIMIT, client.approve_run(run, true)).await;
@@ -213,6 +214,7 @@ async fn run_approve_with_another_approval_next_answers_once_its_own_step_is_don
 async fn bind_second_daemon_on_a_served_home_leaves_its_runs_going() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    make_workspace(&mut client).await;
     let run = started(&mut client, vec![wait_play("Check")], "x").await;
     watched(&mut client, run).await;
     let second = Daemon::bind(daemon.home(), Arc::new(MemoryStore::default())).await;

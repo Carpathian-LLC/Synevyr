@@ -117,7 +117,9 @@ def _read_at(path, reads, diffs, untracked):
 
 
 def refresh(transcript_path, state):
-    """Stamp each changed file a finished reviewer read after its last change."""
+    """Stamp each changed file a finished reviewer read after its last change. A transcript is
+    read again whenever its size changes, so a reviewer resumed for a second pass gets its reads
+    counted."""
     if not transcript_path:
         return
     for meta_path in pathlib.Path(transcript_path).parent.glob("*/subagents/agent-*.meta.json"):
@@ -127,10 +129,13 @@ def refresh(transcript_path, state):
             continue
         if not meta.get("finished"):
             continue
-        key = meta_path.name
-        if key in state["processed"]:
-            continue
         log = meta_path.with_name(meta_path.name.replace(".meta.json", ".jsonl"))
+        try:
+            size = log.stat().st_size
+        except OSError:
+            size = 0
+        if state["processed"].get(meta_path.name) == size:
+            continue
         reads, diffs = evidence(transcript_rows(str(log)))
         untracked = set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))
         for path in changed_paths():
@@ -143,7 +148,7 @@ def refresh(transcript_path, state):
             read_at = _read_at(path, reads, diffs, untracked)
             if read_at and touched <= read_at + SLACK_SECONDS:
                 state["stamps"][path] = file_digest(path)
-        state["processed"][key] = True
+        state["processed"][meta_path.name] = size
 
 
 def session_edits(transcript_path):

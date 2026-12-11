@@ -180,6 +180,26 @@ Sends a running run's model an instruction. Sends run.changed once it's queued, 
 - Errors: `NOT_NEGOTIATED` (1001), `INVALID_PARAMS` (-32602), `RUN_NOT_FOUND` (1201), `RUN_FINISHED` (1204), `CANCELLED` (1002)
 - Taught in: [runs.md](../../user/tutorials/runs.md)
 
+## `run.delete`
+
+Deletes one finished run and everything it recorded. A run still going or waiting for an approval stays.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `RunParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `RUN_NOT_FOUND` (1201), `RUN_STILL_GOING` (1205)
+- Taught in: [runs.md](../../user/tutorials/runs.md)
+
+## `run.clear`
+
+Deletes every finished run in one workspace. Runs still going or waiting for an approval stay.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ClearRunsParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001)
+- Taught in: [runs.md](../../user/tutorials/runs.md)
+
 ## `tool.list`
 
 Lists every tool models can call, with the grade each runs at.
@@ -401,7 +421,7 @@ Deletes a skill no playbook includes.
 
 ## `memory.list`
 
-Lists memories, newest first: one workspace's project memories, the platform memories, or both, suggested, kept or either.
+Lists memories, newest first: one workspace's workspace memories, the platform memories, or both, suggested, kept or either.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `ListMemoriesParams`
@@ -421,7 +441,7 @@ Keeps a suggested memory, or edits a kept one's text, so models where it applies
 
 ## `memory.write`
 
-Writes a kept memory: a project memory of a workspace, or a platform memory.
+Writes a kept memory: a workspace memory, or a platform memory.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `WriteMemoryParams`
@@ -431,7 +451,7 @@ Writes a kept memory: a project memory of a workspace, or a platform memory.
 
 ## `memory.promote`
 
-Makes a project memory a platform memory, so every answer reads it once kept.
+Makes a workspace memory a platform memory, so every answer reads it once kept.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `PromoteMemoryParams`

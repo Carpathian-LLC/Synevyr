@@ -5,6 +5,7 @@ use synevyr_protocol::methods::MAX_MEMORY_CHARS;
 
 use super::Builtin;
 use crate::tools::code::MAX_SECONDS;
+use crate::tools::command;
 
 /// `tool`'s schema: a closed object with its properties and the ones it requires.
 pub(super) fn input_schema(tool: Builtin) -> Value {
@@ -13,6 +14,7 @@ pub(super) fn input_schema(tool: Builtin) -> Value {
         Builtin::Skill(skill) => skill.schema(),
         Builtin::Text(text) => text.schema(),
         Builtin::CodeRun => code_run_properties(),
+        Builtin::CommandRun => command_run_properties(),
         Builtin::MathCalculate => (
             json!({ "expression": {
                 "type": "string",
@@ -88,6 +90,28 @@ fn code_run_properties() -> (Value, Value) {
         }
     });
     (properties, json!([]))
+}
+
+/// `command.run`'s properties, of which only `program` is required.
+fn command_run_properties() -> (Value, Value) {
+    let properties = json!({
+        "program": {
+            "type": "string",
+            "description": "The program to run, by name or path, such as nmap."
+        },
+        "args": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Its arguments, one per item, such as [\"-sV\", \"scanme.nmap.org\"]."
+        },
+        "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": command::MAX_SECONDS,
+            "description": "Stop it after this many seconds. 60 unless given."
+        }
+    });
+    (properties, json!(["program"]))
 }
 
 /// `workspace.write`'s properties, both required.

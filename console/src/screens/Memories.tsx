@@ -20,14 +20,14 @@ const EDGE_SPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 const PAGES = {
   project: {
-    title: "Project Memories",
+    title: "Workspace Memories",
     lead: "Facts this workspace's chats and runs remember.",
     empty: "Write one, or keep one a model suggests in Chat or a run.",
   },
   platform: {
     title: "Platform Memories",
     lead: "Facts every chat and run remembers, in every workspace.",
-    empty: "Write one, or make a project memory a platform memory.",
+    empty: "Write one, or make a workspace memory a platform memory.",
   },
 };
 
@@ -57,8 +57,6 @@ export function Memories(props: MemoriesProps) {
   const suggested = () => (all() ?? []).filter((memory) => memory.state === "suggested");
   const kept = () => (all() ?? []).filter((memory) => memory.state === "kept");
   const empty = () => all()?.length === 0 && draft() !== "write";
-  const homeless = () =>
-    scope === "project" && choice !== undefined && api.loaded(choice.listed)?.length === 0;
 
   const open = (next: Draft) => {
     setProblem();
@@ -99,13 +97,6 @@ export function Memories(props: MemoriesProps) {
       }
     >
       <Show when={problem()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      <Show when={homeless()}>
-        <Card
-          icon="workspaces"
-          title="No workspaces yet"
-          detail="Make one with the switcher at the top of the sidebar."
-        />
-      </Show>
       <Show when={draft() === "write" && owner() !== undefined}>
         <Card
           title="Write a Memory"

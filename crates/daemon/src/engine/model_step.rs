@@ -6,11 +6,12 @@ use std::time::Instant;
 
 use synevyr_protocol::methods::{GoalCheck, StepStatus, ToolCallInfo};
 
+use super::helper::Helping;
 use super::{Driver, End, PARTIAL_EVERY, Step, conversation, failed_step, stopped};
 use crate::context::Shared;
 use crate::model_log::{Caller, RunStep};
-use crate::state::{CallAt, INTERRUPTED, StateError, StepResult, StepSpec, StoredRound};
-use crate::tool_loop::{self, Ask, Halt, Host, Place, Resumed};
+use crate::state::{CallAt, INTERRUPTED, RunSetup, StateError, StepResult, StepSpec, StoredRound};
+use crate::tool_loop::{self, Ask, Halt, Helped, Host, Place, Resumed};
 
 impl Driver<'_> {
     /// Asks step `position`'s model with `input` and records the answer as the step's output.
@@ -41,8 +42,9 @@ impl Driver<'_> {
             max_turns,
             workspace,
         };
-        let automatic = step.automatic;
-        let mut host = RunHost { shared, run: id, position, last: None, automatic };
+        let helping = self.helping(step, playbook.as_deref()).await?;
+        let mut host =
+            RunHost { shared, run: id, position, last: None, automatic: step.automatic, helping };
         let (result, next) = match tool_loop::converse(shared, ask, &mut host, resumed).await {
             Ok(answer) => {
                 let done = StepResult {
@@ -73,6 +75,30 @@ impl Driver<'_> {
         shared.engine.announce(id);
         Ok(next)
     }
+
+    /// How `step`, working with `playbook`, hands tasks to helpers, or `None` when this run is
+    /// a helper's own, which starts none.
+    async fn helping<'a>(
+        &'a self,
+        step: &'a StepSpec,
+        playbook: Option<&'a str>,
+    ) -> Result<Option<Helping<'a>>, StateError> {
+        if self.shared.store.is_helper(self.id).await? {
+            return Ok(None);
+        }
+        // The limit started as a u32, so it fits back in one.
+        let max_turns = self.max_turns.map(|turns| u32::try_from(turns).unwrap_or(u32::MAX));
+        Ok(Some(Helping {
+            shared: self.shared,
+            parent: self.id,
+            controller: self.controller,
+            model: step.model.as_deref(),
+            playbook,
+            automatic: step.automatic,
+            setup: RunSetup { max_turns, workspace: self.workspace },
+            cancel: self.cancel,
+        }))
+    }
 }
 
 /// Model step `position` of run `run`, as the tool loop reports to it.
@@ -84,6 +110,8 @@ struct RunHost<'a> {
     last: Option<Instant>,
     /// Whether every call runs without asking, as the step's Play was set to.
     automatic: bool,
+    /// How the step hands tasks to helpers, or `None` when it's a helper's own.
+    helping: Option<Helping<'a>>,
 }
 
 impl RunHost<'_> {
@@ -161,5 +189,16 @@ impl Host for RunHost<'_> {
 
     fn automatic(&self) -> bool {
         self.automatic
+    }
+
+    fn helps(&self) -> bool {
+        self.helping.is_some()
+    }
+
+    async fn helper(&mut self, task: &str) -> Result<Helped, StateError> {
+        match &self.helping {
+            Some(helping) => helping.help(task).await,
+            None => Ok(Helped::Failed("A helper can't start another helper.".to_owned())),
+        }
     }
 }

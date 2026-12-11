@@ -58,9 +58,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const memoriesButton = () => screen.getByRole("button", { name: /^Project Memories/ });
+const memoriesButton = () => screen.getByRole("button", { name: /^Workspace Memories/ });
 
-const openMemories = async (saved: api.Memory[], page = "Project Memories") => {
+const openMemories = async (saved: api.Memory[], page = "Workspace Memories") => {
   stored = saved;
   render(() => <App />);
   await settle();
@@ -243,10 +243,10 @@ describe("Memories", () => {
     expect(sent).toEqual([{ workspace: null, text: FACT }]);
   });
 
-  it("project_memories_with_no_workspace_say_to_make_one_and_offer_no_write", async () => {
+  it("workspace_memories_with_no_workspace_show_the_make_a_workspace_page", async () => {
     answer("workspaces", () => []);
     await openMemories([]);
-    expect(cardOf("No workspaces yet").queryByText(/switcher/)).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "Make a Workspace" })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Write a Memory" })).toBeNull();
   });
 
@@ -433,7 +433,7 @@ describe("Sidebar", () => {
     ];
     render(() => <App />);
     await settle();
-    expect(screen.queryByRole("button", { name: "Project Memories, 2 waiting" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Workspace Memories, 2 waiting" })).not.toBeNull();
   });
 
   it("sidebar_platform_memories_counts_the_platform_suggestions_waiting", async () => {
@@ -482,7 +482,7 @@ describe("Sidebar", () => {
       throw { code: 0, message: "Synevyr is not running." };
     });
     await vi.advanceTimersByTimeAsync(LIVE_MS);
-    expect(screen.queryByRole("button", { name: "Project Memories, 1 waiting" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Workspace Memories, 1 waiting" })).not.toBeNull();
   });
 });
 
@@ -503,15 +503,15 @@ describe("CallCard", () => {
       </Nav.Provider>
     ));
     expect(
-      screen.queryByText("Suggested a memory. Keep or discard it in Project Memories."),
+      screen.queryByText("Suggested a memory. Keep or discard it in Workspace Memories."),
     ).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Project Memories" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Workspace Memories" }));
     expect(routes).toEqual([{ to: "memories" }]);
   });
 
   it("call_card_other_tools_have_no_memories_pointer", () => {
     render(() => <CallCard call={toolCall({ status: "done", result: "{}" })} />);
-    expect(screen.queryByRole("button", { name: "Open Project Memories" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Workspace Memories" })).toBeNull();
   });
 
   it("call_card_waiting_marks_each_hidden_character_in_its_arguments_in_place", () => {

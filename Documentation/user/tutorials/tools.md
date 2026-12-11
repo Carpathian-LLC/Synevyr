@@ -32,6 +32,7 @@ You need:
 Select **Toolkit**, under **Library** in the sidebar. Synevyr has these tools built in, and each has a card with its name, a line saying what it does, and its grade:
 
 - `code.run` runs Python code the model wrote, or a `.py` file in its workspace, and gives the model what it printed. The code sees only the workspace and Python's standard library: no network, no other folder on your machine, and no way to install packages. A run stops after 30 seconds unless the model asks for up to 120.
+- `command.run` runs a program installed on your computer, such as `nmap`, `dig` or `curl`, in the workspace folder, and gives the model how it ended, its exit code and what it printed. It can reach the network, so it starts at G2 and asks before each call until you set it to Auto. The model gives the program and its arguments as a list, with no shell, so pipes and wildcards don't work. A run stops after 60 seconds unless the model asks for up to 600. Every playbook starts with it turned on, and you can turn it off in the playbook's editor.
 - `math.calculate` works out arithmetic, such as `(2 + 3) * 4` or `sqrt(2)`.
 - `memory.search` searches the facts you kept for the playbook in use.
 - `memory.suggest` suggests a fact for the playbook to remember. It waits for you to keep it.
@@ -305,6 +306,16 @@ What blocked it: The file has no rows after the header. This month's sales would
 
 Fix what blocked it, then run the playbook again. Chat doesn't offer this tool, since you read every reply there.
 
+## When a run's model hands off a side task
+
+A model in a playbook run can hand a side task to a helper, such as a long search it doesn't need to watch. It calls `run.start_helper` with the task, and Synevyr starts a helper: another run in the same playbook and workspace, on the same model, that starts from the task alone. The helper works with the same tools, and its calls ask you the same way any run's do. When it finishes, its answer goes back to the model that asked, as that call's result.
+
+1. Open **Runs** while the run works. The helper shows as its own run, with **Helper** as its Play.
+2. Open the helper's run to watch its calls, or stop it. Stopping the run that started it stops the helper too.
+3. Open the first run's step. The `run.start_helper` call holds the task, and its result is the helper's answer.
+
+A helper can't start helpers of its own. The starter skill **Handing off tasks** tells a model when a helper is worth it and how to write the task, and a new playbook starts with it on.
+
 ## What to try next
 
 - Ask a question that needs two tools, such as "How many days until the first of next month?", and watch the model read the clock and then work out the sum.
@@ -312,4 +323,4 @@ Fix what blocked it, then run the playbook again. Chat doesn't offer this tool, 
 
 ## Keywords
 
-tutorial, tools, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, turns left, time worked, run.blocked, stuck model, problem report, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings
+tutorial, tools, command.run, run a program, nmap, helpers, run.start_helper, side tasks, Handing off tasks, sub-agents, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, turns left, time worked, run.blocked, stuck model, problem report, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings

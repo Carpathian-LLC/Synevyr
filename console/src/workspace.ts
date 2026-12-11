@@ -42,3 +42,16 @@ export const WorkspaceChoice = createContext<WorkspaceChoice>();
 export function useWorkspaces(): WorkspaceChoice | undefined {
   return useContext(WorkspaceChoice);
 }
+
+export function createWorkspaceRuns(choice: WorkspaceChoice | undefined) {
+  const scope = (): { workspace: number | undefined } | undefined => {
+    if (!choice) return { workspace: undefined };
+    const current = choice.current();
+    return current ? { workspace: current.id } : undefined;
+  };
+  return createResource<api.RunSummary[], { workspace: number | undefined }>(
+    scope,
+    ({ workspace }) => api.runs(undefined, workspace),
+    { storage: api.reconcileBy<api.RunSummary[]>("id") },
+  );
+}

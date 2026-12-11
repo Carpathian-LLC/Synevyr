@@ -5,7 +5,7 @@ use synevyr_protocol::methods::{CallStatus, Grade, ToolCallInfo};
 
 use super::role::unknown;
 use super::settle::{finished, outcome};
-use super::{Host, Place, SEPARATOR, blocked, goal, pass_on};
+use super::{Host, Place, SEPARATOR, blocked, goal, helper, pass_on};
 use crate::fixtures::boosters;
 use crate::state::{StateError, StoredCall, StoredRound};
 use crate::tools::Registry;
@@ -100,7 +100,7 @@ fn unknown_names_the_called_tool_and_every_tool_offered_by_its_model_name() {
 #[test]
 fn every_tool_a_model_is_offered_reads_without_shouting_or_scripted_rituals() {
     let mut specs = Registry::default().specs();
-    specs.extend([goal::spec(), blocked::spec()]);
+    specs.extend([goal::spec(), blocked::spec(), helper::spec()]);
     for spec in specs {
         let text = format!("{} {}", spec.description, spec.input_schema);
         assert_eq!(boosters(&text), Vec::<&str>::new(), "{}", spec.name);

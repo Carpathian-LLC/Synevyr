@@ -27,7 +27,7 @@ covers:
 
 A workspace is where everything for one of your projects lives. You make it, name it, and say what it's for. Synevyr gives it a folder laid out like a small code repository, and models save files and run the code they write there. Ask "What are the first ten square numbers? Work it out in Python." and the model can write a script, run it, read what it printed and answer from that, rather than doing the sums in its head. The script stays in the workspace, so a later answer can run it again or change it.
 
-Every chat happens in a workspace, so you make one before your first chat. A model sees only the workspace you're chatting in: never your other folders, never another workspace's files. A workspace also keeps its own playbook copies, workflows and project memories. The Playbook Library, your skills and platform memories work in every workspace.
+Every chat happens in a workspace, so you make one before your first chat. Until you have one, everything under **This Workspace** in the sidebar is grayed out, and the app shows a **Make a Workspace** page with a **New Workspace** button. The other pages still open. A model sees only the workspace you're chatting in: never your other folders, never another workspace's files. A workspace also keeps its own playbook copies, workflows and workspace memories. The Playbook Library, your skills and platform memories work in every workspace.
 
 A new workspace holds three things:
 
@@ -92,7 +92,7 @@ Above the tree:
 
 With a file or folder selected, **Rename** gives it a new name or moves it to another folder, such as `files/squares.py`, and **Delete** removes it. Delete asks first, and **Delete squares.py** confirms. A name already in use is refused, so nothing is overwritten.
 
-**Overview** under **This Workspace** shows the workspace's description, with **Rename**, **Open Folder**, which shows the folder in your file manager, and **Remove**. Remove deletes the workspace, its folder, its playbook copies, workflows and project memories. It asks first, and **Remove and Delete Files** confirms. What any of these deletes can't be brought back.
+**Overview** under **This Workspace** shows the workspace's description, with **Rename**, **Open Folder**, which shows the folder in your file manager, and **Delete**. Delete removes the workspace, its folder, its playbook copies, workflows, workspace memories and runs. A run still going or waiting on you stops first. It asks first, and **Delete Workspace and Files** confirms. You can also delete the workspace you're in from the switcher at the top of the sidebar: open it and choose **Delete Workspace**. What any of these deletes can't be brought back.
 
 ## In a terminal
 
@@ -216,7 +216,7 @@ Remove workspace 1 and delete every file in it? [y/N] y
 Removed workspace 1 and deleted its folder.
 ```
 
-This asks first, then calls `workspace.remove`, which deletes the workspace and its folder. What it deletes can't be brought back. Add `--yes` to remove it without asking. A chat or run still working in it can't use its folder after that.
+This asks first, then calls `workspace.remove`, which deletes the workspace, its folder and its finished runs. What it deletes can't be brought back. Add `--yes` to remove it without asking. A run still going keeps going, but it can't use the folder after that, and neither can a chat.
 
 ## For programs connected to Synevyr
 

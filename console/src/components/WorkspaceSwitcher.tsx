@@ -61,11 +61,55 @@ export function NewWorkspace(props: NewWorkspaceProps) {
   );
 }
 
+export interface DeleteWorkspaceProps {
+  workspace: api.Workspace;
+  onClose: () => void;
+}
+
+export function DeleteWorkspace(props: DeleteWorkspaceProps) {
+  const choice = useWorkspaces();
+  const [busy, setBusy] = createSignal(false);
+  const [problem, setProblem] = createSignal<string>();
+
+  const remove = async () => {
+    if (busy()) return;
+    setBusy(true);
+    setProblem();
+    try {
+      await api.removeWorkspace(props.workspace.id);
+      await choice?.reload();
+      props.onClose();
+    } catch (error) {
+      setProblem(`Couldn't delete the workspace. ${api.failureOf(error).message}`);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog title={`Delete ${props.workspace.name}?`} onClose={props.onClose}>
+      <div class="form">
+        <p>
+          This deletes the workspace's folder and every file in it, with its playbooks, workflows,
+          workspace memories and finished runs. You can't get them back.
+        </p>
+        <Show when={problem()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
+        <div class="row">
+          <Button kind="danger" disabled={busy()} onClick={() => void remove()}>
+            Delete Workspace and Files
+          </Button>
+          <Button onClick={props.onClose}>Cancel</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export function WorkspaceSwitcher() {
   const choice = useWorkspaces();
   const menuId = createUniqueId();
   const [open, setOpen] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
+  const [deleting, setDeleting] = createSignal<api.Workspace>();
   let opener: HTMLButtonElement | undefined;
 
   const listed = () => (choice ? api.loaded(choice.listed) : undefined) ?? [];
@@ -84,6 +128,14 @@ export function WorkspaceSwitcher() {
   };
   const doneNew = () => {
     setCreating(false);
+    opener?.focus();
+  };
+  const startDelete = (workspace: api.Workspace) => {
+    setOpen(false);
+    setDeleting(workspace);
+  };
+  const doneDelete = () => {
+    setDeleting();
     opener?.focus();
   };
 
@@ -128,10 +180,21 @@ export function WorkspaceSwitcher() {
             <Icon name="plus" />
             <span class="sidebar-item-label">New Workspace</span>
           </button>
+          <Show when={choice?.current()}>
+            {(current) => (
+              <button type="button" class="sidebar-item" onClick={() => startDelete(current())}>
+                <Icon name="trash" />
+                <span class="sidebar-item-label">Delete Workspace</span>
+              </button>
+            )}
+          </Show>
         </div>
       </Show>
       <Show when={creating()}>
         <NewWorkspace onClose={doneNew} />
+      </Show>
+      <Show when={deleting()}>
+        {(workspace) => <DeleteWorkspace workspace={workspace()} onClose={doneDelete} />}
       </Show>
     </div>
   );

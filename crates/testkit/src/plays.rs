@@ -6,6 +6,8 @@ use synevyr_protocol::methods::{
     WorkflowSpec,
 };
 
+use crate::WORKSPACE;
+
 /// A Play of model work called `name`, told `instructions`.
 #[must_use]
 pub fn model_play(name: &str, instructions: &str) -> PlaySpec {
@@ -62,7 +64,8 @@ pub fn workflow_of(name: &str, playbooks: &[&str]) -> WorkflowSpec {
     WorkflowSpec { name: name.into(), description: String::new(), boxes, arrows: vec![] }
 }
 
-/// A run of every Play of `playbook` on `input`, with no turn limit and no workspace.
+/// A run of every Play of `playbook` on `input`, with no turn limit, in the workspace
+/// [`WORKSPACE`] that [`crate::make_workspace`] makes.
 #[must_use]
 pub fn run_of(playbook: &str, input: &str) -> RunPlaybookParams {
     RunPlaybookParams {
@@ -70,7 +73,7 @@ pub fn run_of(playbook: &str, input: &str) -> RunPlaybookParams {
         play: None,
         input: input.into(),
         max_turns: None,
-        workspace: None,
+        workspace: Some(WORKSPACE),
         automatic: vec![],
     }
 }

@@ -1,16 +1,18 @@
-//! `run.list`, `run.get`, `run.watch`, `run.approve`, `run.cancel` and `run.steer`.
+//! `run.list`, `run.get`, `run.watch`, `run.approve`, `run.cancel`, `run.steer`, `run.delete`
+//! and `run.clear`.
 
 mod steer;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, ApproveRunParams, ListRunsParams, RunChangedParams, RunInfo, RunParams, RunsResult,
-    StepStatus,
+    self, ApproveRunParams, ClearRunsParams, ListRunsParams, RunChangedParams, RunInfo, RunParams,
+    RunsResult, StepStatus,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::context::{Call, cancelled, internal, result, send_notification};
+use crate::state::Deleted;
 use crate::tool_admin;
 
 pub use steer::{stand_call, steer};
@@ -21,7 +23,7 @@ pub use steer::{stand_call, steer};
 ///
 /// Fails when the store can't be read.
 pub async fn list(call: &Call, params: ListRunsParams) -> Result<Value, RpcError> {
-    let runs = call.shared.store.runs(params.playbook).await?;
+    let runs = call.shared.store.runs(params.playbook, params.workspace).await?;
     result(methods::RUN_LIST, &RunsResult { runs })
 }
 
@@ -110,17 +112,56 @@ fn not_waiting(run: u64) -> RpcError {
 ///
 /// Fails with `RUN_NOT_FOUND` when there's no run with that number.
 pub async fn cancel(call: &Call, params: RunParams) -> Result<Value, RpcError> {
+    stop(call, params.run).await?;
+    result(methods::RUN_CANCEL, &load(call, params.run).await?.summary)
+}
+
+/// Stops run `id` and waits until it has finished. A run already finished is left as it is.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number, or when the store can't be
+/// read.
+pub(crate) async fn stop(call: &Call, id: u64) -> Result<(), RpcError> {
     let mut updates = call.shared.engine.subscribe();
-    let run = load(call, params.run).await?;
+    let run = load(call, id).await?;
     if run.summary.status.is_resting() && run.summary.finished_at.is_some() {
-        return result(methods::RUN_CANCEL, &run.summary);
+        return Ok(());
     }
-    if call.shared.engine.cancel(params.run) {
-        while load(call, params.run).await?.summary.finished_at.is_none() {
-            next_change(call, &mut updates, params.run).await?;
+    if call.shared.engine.cancel(id) {
+        while load(call, id).await?.summary.finished_at.is_none() {
+            next_change(call, &mut updates, id).await?;
         }
     }
-    result(methods::RUN_CANCEL, &load(call, params.run).await?.summary)
+    Ok(())
+}
+
+/// Deletes run `run` and everything it recorded, once it has finished.
+///
+/// # Errors
+///
+/// Fails with `RUN_NOT_FOUND` when there's no run with that number, or `RUN_STILL_GOING` when
+/// it's going or waiting for an approval.
+pub async fn delete(call: &Call, params: RunParams) -> Result<Value, RpcError> {
+    let run = params.run;
+    match call.shared.store.delete_run(run).await? {
+        Deleted::Gone => result(methods::RUN_DELETE, &Value::Null),
+        Deleted::NotFound => Err(not_found(run)),
+        Deleted::StillGoing => Err(RpcError::new(
+            ErrorCode::RUN_STILL_GOING,
+            format!("Run {run} is still going. Stop it or wait for it to finish, then delete it."),
+        )),
+    }
+}
+
+/// Deletes every finished run in one workspace. Runs still going or waiting stay.
+///
+/// # Errors
+///
+/// Fails when the store can't be written.
+pub async fn clear(call: &Call, params: ClearRunsParams) -> Result<Value, RpcError> {
+    call.shared.store.clear_runs(params.workspace).await?;
+    result(methods::RUN_CLEAR, &Value::Null)
 }
 
 /// Run `id` with every step, including what its running step has streamed so far.
@@ -130,11 +171,12 @@ pub async fn cancel(call: &Call, params: RunParams) -> Result<Value, RpcError> {
 /// Fails with `RUN_NOT_FOUND` when there's no run with that number.
 pub async fn load(call: &Call, id: u64) -> Result<RunInfo, RpcError> {
     let shared = &call.shared;
-    shared
-        .engine
-        .load_run(&shared.store, id)
-        .await?
-        .ok_or_else(|| RpcError::new(ErrorCode::RUN_NOT_FOUND, format!("There's no run {id}.")))
+    shared.engine.load_run(&shared.store, id).await?.ok_or_else(|| not_found(id))
+}
+
+/// `RUN_NOT_FOUND` for run `id`.
+fn not_found(id: u64) -> RpcError {
+    RpcError::new(ErrorCode::RUN_NOT_FOUND, format!("There's no run {id}."))
 }
 
 /// Waits until run `id` changes. A watcher that fell behind takes that as a change, since it

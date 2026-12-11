@@ -15,9 +15,14 @@ impl Backend {
         Ok(self.client().await?.run_playbook(params).await?)
     }
 
-    /// The most recent runs of `playbook`, or of every playbook, newest first.
-    pub async fn runs(&self, playbook: Option<&str>) -> Result<Vec<RunSummary>, CommandError> {
-        Ok(self.client().await?.runs(playbook).await?.runs)
+    /// The most recent runs of `playbook`, or of every playbook, in workspace `workspace`, or in
+    /// every workspace, newest first.
+    pub async fn runs(
+        &self,
+        playbook: Option<&str>,
+        workspace: Option<u64>,
+    ) -> Result<Vec<RunSummary>, CommandError> {
+        Ok(self.client().await?.runs(playbook, workspace).await?.runs)
     }
 
     /// Run `run` with every step.
@@ -64,5 +69,15 @@ impl Backend {
     /// Stops run `run`. A finished run is left as it is.
     pub async fn cancel_run(&self, run: u64) -> Result<RunSummary, CommandError> {
         Ok(self.client().await?.cancel_run(run).await?)
+    }
+
+    /// Deletes finished run `run` and its steps.
+    pub async fn delete_run(&self, run: u64) -> Result<(), CommandError> {
+        Ok(self.client().await?.delete_run(run).await?)
+    }
+
+    /// Deletes every finished run in workspace `workspace`. Runs still going stay.
+    pub async fn clear_runs(&self, workspace: u64) -> Result<(), CommandError> {
+        Ok(self.client().await?.clear_runs(workspace).await?)
     }
 }

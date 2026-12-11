@@ -3,9 +3,10 @@
 
 use std::future::Future;
 
+use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, ApproveRunParams, ListRunsParams, RunChangedParams, RunInfo, RunParams, RunSummary,
-    RunsResult, SteerRunParams,
+    self, ApproveRunParams, ClearRunsParams, ListRunsParams, RunChangedParams, RunInfo, RunParams,
+    RunSummary, RunsResult, SteerRunParams,
 };
 
 use super::Client;
@@ -15,14 +16,18 @@ use crate::ClientError;
 mod tests;
 
 impl Client {
-    /// The most recent runs, newest first, of `playbook` or of every playbook, with every older
-    /// run of theirs still waiting for approval.
+    /// The most recent runs, newest first, of `playbook` or of every playbook, in `workspace`
+    /// or in any, with every older run of theirs still waiting for approval.
     ///
     /// # Errors
     ///
     /// Fails when the connection breaks.
-    pub async fn runs(&mut self, playbook: Option<&str>) -> Result<RunsResult, ClientError> {
-        let params = ListRunsParams { playbook: playbook.map(str::to_owned) };
+    pub async fn runs(
+        &mut self,
+        playbook: Option<&str>,
+        workspace: Option<u64>,
+    ) -> Result<RunsResult, ClientError> {
+        let params = ListRunsParams { playbook: playbook.map(str::to_owned), workspace };
         self.call(methods::RUN_LIST, &params).await
     }
 
@@ -109,5 +114,23 @@ impl Client {
     /// Fails when there's no such run.
     pub async fn cancel_run(&mut self, run: u64) -> Result<RunSummary, ClientError> {
         self.call(methods::RUN_CANCEL, &RunParams { run }).await
+    }
+
+    /// Deletes run `run` and everything it recorded, once it has finished.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there's no such run, or it's still going or waiting for an approval.
+    pub async fn delete_run(&mut self, run: u64) -> Result<(), ClientError> {
+        self.call::<_, Value>(methods::RUN_DELETE, &RunParams { run }).await.map(drop)
+    }
+
+    /// Deletes every finished run in workspace `workspace`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection breaks.
+    pub async fn clear_runs(&mut self, workspace: u64) -> Result<(), ClientError> {
+        self.call::<_, Value>(methods::RUN_CLEAR, &ClearRunsParams { workspace }).await.map(drop)
     }
 }

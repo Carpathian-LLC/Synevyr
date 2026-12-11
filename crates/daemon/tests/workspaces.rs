@@ -304,7 +304,7 @@ async fn playbook_run_in_an_unknown_workspace_is_refused_at_the_workspace_and_st
     let params = RunPlaybookParams { workspace: Some(UNKNOWN), ..run_of("w", "x") };
     let refused = refusal(client.run_playbook(&params).await);
     assert_eq!(refused, at(ErrorCode::WORKSPACE_NOT_FOUND, "/workspace"));
-    assert_eq!(client.runs(None).await.unwrap().runs, []);
+    assert_eq!(client.runs(None, None).await.unwrap().runs, []);
 }
 
 /// What a tool result sent back to the model says, as JSON.

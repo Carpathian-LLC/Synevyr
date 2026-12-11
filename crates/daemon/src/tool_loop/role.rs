@@ -9,13 +9,13 @@ use synevyr_protocol::methods::{ChatMessage, MemoryInfo, Role as Speaker, SkillI
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use super::briefing::briefing;
-use super::{Halt, blocked, goal};
+use super::{Halt, blocked, goal, helper};
 use crate::context::Shared;
 use crate::providers::ToolSpec;
 use crate::tools::{Builtin, Preauthorized, Registry, Tool};
 
 /// The loop's own reports, by the names the model calls them by: tools no playbook lists.
-const OWN: [&str; 2] = [goal::CALLED, blocked::CALLED];
+const OWN: [&str; 3] = [goal::CALLED, blocked::CALLED, helper::CALLED];
 
 /// The role an answer is given in.
 pub(super) struct Role {
@@ -97,11 +97,11 @@ impl Role {
         named.map(|tool| tool.name().to_owned()).collect()
     }
 
-    /// Offers the model the loop's own reports as well, each in place of any tool of the same
-    /// name: the goal report when it works toward a `goal`, and the problem report in a `run`'s
-    /// step.
-    pub(super) fn offer_reports(&mut self, goal: bool, run: bool) {
-        let reports = [goal.then(goal::spec), run.then(blocked::spec)];
+    /// Offers the model the loop's own tools as well, each in place of any tool of the same
+    /// name: the goal report when it works toward a `goal`, the problem report in a `run`'s
+    /// step, and the helper tool when it `helps`.
+    pub(super) fn offer_reports(&mut self, goal: bool, run: bool, helps: bool) {
+        let reports = [goal.then(goal::spec), run.then(blocked::spec), helps.then(helper::spec)];
         for spec in reports.into_iter().flatten() {
             self.tools.retain(|offered| offered.name != spec.name);
             self.tools.push(spec);

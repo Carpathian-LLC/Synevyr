@@ -37,7 +37,7 @@ struct Draft {
     text: String,
 }
 
-/// `memory.search`, over the platform memories a person kept and the project memories they
+/// `memory.search`, over the platform memories a person kept and the workspace memories they
 /// kept for the answer's `workspace`.
 pub(super) async fn search(
     store: &Store,
@@ -60,7 +60,7 @@ pub(crate) const fn kept_for(workspace: Option<u64>) -> ListMemoriesParams {
     ListMemoriesParams { workspace, platform: true, state: Some(MemoryState::Kept) }
 }
 
-/// `memory.suggest`, as a project memory of the answer's `workspace`, or a platform memory
+/// `memory.suggest`, as a workspace memory of the answer's `workspace`, or a platform memory
 /// without one. The text is saved as written, never trimmed or cut, or refused whole.
 pub(super) async fn suggest(
     store: &Store,

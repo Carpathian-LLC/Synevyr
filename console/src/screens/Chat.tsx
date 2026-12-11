@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createResource, onCleanup } from "solid-js";
 
 import * as api from "../api";
 import type { ChatSession, Exchange } from "../chat";
@@ -11,7 +11,6 @@ import { Notice, Unreachable } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
 import { PlaybookField } from "../components/PlaybookField";
-import { NewWorkspace } from "../components/WorkspaceSwitcher";
 import { useNav } from "../nav";
 import { useWorkspaces } from "../workspace";
 
@@ -35,11 +34,6 @@ export function Chat(props: ChatProps) {
   const chat = () => props.session;
   const workspaces = useWorkspaces();
   const workspace = () => workspaces?.current();
-  const noWorkspace = () => {
-    const all = workspaces ? api.loaded(workspaces.listed) : undefined;
-    return all?.length === 0;
-  };
-  const [creating, setCreating] = createSignal(false);
 
   const choices = () => (api.loaded(listed)?.models ?? []).map(api.modelName);
   const chosen = () => {
@@ -87,18 +81,6 @@ export function Chat(props: ChatProps) {
                 actions={
                   <Button kind="primary" onClick={() => go({ to: "connections" })}>
                     Open Connections
-                  </Button>
-                }
-              />
-            </Show>
-            <Show when={found().models.length > 0 && noWorkspace()}>
-              <Card
-                icon="workspaces"
-                title="No workspaces yet"
-                detail="Make one for your project first. Chats keep their files in it."
-                actions={
-                  <Button kind="primary" icon="plus" onClick={() => setCreating(true)}>
-                    New Workspace
                   </Button>
                 }
               />
@@ -190,9 +172,6 @@ export function Chat(props: ChatProps) {
             Couldn't load the workspaces. {api.failureOf(error()).message}
           </Notice>
         )}
-      </Show>
-      <Show when={creating()}>
-        <NewWorkspace onClose={() => setCreating(false)} />
       </Show>
     </Page>
   );

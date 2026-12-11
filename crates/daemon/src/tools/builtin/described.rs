@@ -8,6 +8,12 @@ pub(super) const CODE_RUN: &str = "Runs Python 3.15 in the workspace, a folder o
     network and no way to install packages. A run stops after `timeout_seconds`, 30 unless \
     given and at most 120, and can't grow past 512 MiB of memory.";
 
+pub(super) const COMMAND_RUN: &str = "Runs a program installed on this computer, such as \
+    nmap, dig or curl, in the workspace folder, and returns how it ended, its exit code and what \
+    it printed. It can reach the network. Give `program` and its `args` as a list. No shell \
+    runs it, so pipes, redirects and wildcards don't work. It stops after `timeout_seconds`, \
+    60 unless given and at most 600.";
+
 pub(super) const MATH_CALCULATE: &str = "Works out an arithmetic expression and returns the \
     number. Use it rather than working sums out yourself. Supports + - * / % ^ and parentheses, \
     the functions sqrt, abs, round, floor, ceil, ln, log10, exp, sin, cos and tan (in radians), \

@@ -13,6 +13,7 @@
 //! person hasn't edited, and includes some of the new ones in the starter playbooks.
 //! `unattended` rewrites the starters that told a model to stop and ask the person, so each
 //! works on with no one there to answer, again only where a person hasn't edited it.
+//! `helpers` seeds a skill on handing side tasks to helpers.
 
 #[cfg(test)]
 mod tests;
@@ -100,6 +101,7 @@ macro_rules! seeding {
 
 pub(super) mod everyday;
 pub(super) mod general;
+pub(super) mod helpers;
 pub(super) mod plays;
 pub(super) mod recon;
 pub(super) mod retired;

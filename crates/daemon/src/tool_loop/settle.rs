@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use synevyr_protocol::methods::{
-    BLOCKED_TOOL, CallGrant, CallStatus, GOAL_TOOL, Grade, ToolCallInfo,
+    BLOCKED_TOOL, CallGrant, CallStatus, GOAL_TOOL, Grade, HELPER_TOOL, ToolCallInfo,
 };
 
 use super::budget::note_message;
@@ -26,7 +26,8 @@ enum Clearance {
 
 impl<H: Host> Conversation<'_, H> {
     /// Round `round`'s calls as the store keeps them, each pending, at the grade its tool runs
-    /// at now. A goal or problem report is G0, since it only ends the model's own work.
+    /// at now. A goal or problem report is G0, since it only ends the model's own work, and so
+    /// is a helper call, since the helper's own calls are graded.
     pub(super) async fn stored(
         &self,
         round: usize,
@@ -72,6 +73,8 @@ impl<H: Host> Conversation<'_, H> {
             Some(GOAL_TOOL)
         } else if self.is_blocked_call(called) {
             Some(BLOCKED_TOOL)
+        } else if self.is_helper_call(called) {
+            Some(HELPER_TOOL)
         } else {
             None
         }
@@ -124,6 +127,9 @@ impl<H: Host> Conversation<'_, H> {
         }
         if self.is_blocked_call(&call.called) {
             return self.blocked(place, &mut call.info).await;
+        }
+        if self.is_helper_call(&call.called) {
+            return self.help(place, &mut call.info).await;
         }
         let Some(tool) = self.role.offered(&self.shared.tools, &call.called) else {
             let why = unknown(&call.called, &self.role.tools);

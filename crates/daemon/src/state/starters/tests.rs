@@ -13,9 +13,9 @@ use crate::tools::Builtin;
 
 /// How many playbooks and skills a new store holds: the first two of each, and the ones filed
 /// by category after them, less the Defense and Security Testing ones migration 25 retired, the
-/// 25 everyday skills migration 31 adds, and the 53 `wider` adds.
+/// 25 everyday skills migration 31 adds, the 53 `wider` adds, and the one `helpers` adds.
 const STARTER_PLAYBOOKS: usize = 12;
-const STARTER_SKILLS: usize = 92;
+const STARTER_SKILLS: usize = 93;
 
 /// The fewest starter playbooks a category holds, so each category offers a choice.
 const MIN_PLAYBOOKS_PER_CATEGORY: usize = 2;
@@ -257,7 +257,7 @@ async fn migration_keeps_a_persons_own_playbook_and_skill_holding_a_starters_nam
     );
     let recon = store.playbook("Passive recon").await.unwrap().unwrap().playbook;
     assert_eq!(recon.instructions, "My own.");
-    assert!(recon.tools.is_empty() && recon.skills.is_empty(), "{recon:?}");
+    assert!(recon.tools == ["command.run"] && recon.skills.is_empty(), "{recon:?}");
     assert_eq!(recon.category, "");
     let skills = store.skills().await.unwrap();
     let scope = skills.iter().find(|info| info.skill.name == "Scope check").unwrap();
@@ -419,7 +419,9 @@ fn asking(text: &str) -> Vec<String> {
         .map(str::trim_start)
         .filter(|sentence| sentence.starts_with("Ask "))
         .map(str::to_owned);
-    let phrases = ASKING.into_iter().filter(|phrase| lower.contains(phrase)).map(str::to_owned);
+    let starts_word = |at: usize| !lower[..at].ends_with(char::is_alphabetic);
+    let said = |phrase: &&str| lower.match_indices(*phrase).any(|(at, _)| starts_word(at));
+    let phrases = ASKING.into_iter().filter(said).map(str::to_owned);
     opened.chain(phrases).collect()
 }
 

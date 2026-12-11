@@ -1,8 +1,9 @@
 use synevyr_protocol::methods::{BoxWork, PlaybookInfo, PlaybookSpec, StepKind, StepStatus};
 use synevyr_testkit::workflow_of as workflow;
 
-use super::{Placement, PlaybookSave, Removal};
+use super::{COMMAND_MIGRATION, Placement, PlaybookSave, Removal};
 use crate::fixtures::{playbook, spec};
+use crate::state::tests::migrated_before;
 use crate::state::{StateError, Store, WorkflowSave};
 
 impl Store {
@@ -73,10 +74,34 @@ async fn playbook_starters_offer_the_tools_their_roles_need() {
         }
     };
     let (writer, writer_preauthorized) = tools("Writer").await;
-    assert!(writer.is_empty() && writer_preauthorized.is_empty());
+    assert!(writer == ["command.run"] && writer_preauthorized.is_empty());
     let researcher = tools("Researcher").await;
-    assert_eq!(researcher.0, ["web.fetch", "time.now", "math.calculate"]);
+    assert_eq!(researcher.0, ["web.fetch", "time.now", "math.calculate", "command.run"]);
     assert_eq!(researcher.1, ["web.fetch"]);
+}
+
+/// Every playbook saved before `command.run` existed offers it after its own tools, still
+/// asking first, and one that already offers it keeps the one it has.
+#[tokio::test]
+async fn command_migration_offers_command_run_last_to_every_playbook_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("state.sqlite3");
+    let old = migrated_before(&path, COMMAND_MIGRATION);
+    old.execute_batch(
+        "INSERT INTO playbooks (name, description, instructions, model, updated_at)
+         VALUES ('Mine', '', '', NULL, 1), ('Scans', '', '', NULL, 1);
+         INSERT INTO playbook_tools (playbook, position, tool, preauthorized)
+         VALUES ('Mine', 0, 'time.now', 0), ('Scans', 0, 'command.run', 1);",
+    )
+    .unwrap();
+    drop(old);
+    let store = Store::open(&path).unwrap();
+    let mine = store.playbook("Mine").await.unwrap().unwrap().playbook;
+    let offered = vec!["time.now".to_owned(), "command.run".into()];
+    assert_eq!((mine.tools, mine.preauthorized), (offered, vec![]));
+    let scans = store.playbook("Scans").await.unwrap().unwrap().playbook;
+    let kept = vec!["command.run".to_owned()];
+    assert_eq!((scans.tools, scans.preauthorized), (kept.clone(), kept));
 }
 
 #[tokio::test]

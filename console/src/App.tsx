@@ -27,6 +27,7 @@ import { IntegrationEditor } from "./screens/IntegrationEditor";
 import { Integrations } from "./screens/Integrations";
 import { LevelPage } from "./screens/Level";
 import { Memories } from "./screens/Memories";
+import { NoWorkspace } from "./screens/NoWorkspace";
 import { PlaybookEditor } from "./screens/PlaybookEditor";
 import { Playbooks } from "./screens/Playbooks";
 import { RunView } from "./screens/RunView";
@@ -35,9 +36,10 @@ import { Settings } from "./screens/Settings";
 import { SkillEditor } from "./screens/SkillEditor";
 import { Skills } from "./screens/Skills";
 import { Toolkit } from "./screens/Toolkit";
+import { Tutorial } from "./screens/Tutorial";
 import { WorkflowEditor } from "./screens/WorkflowEditor";
 import { Workflows } from "./screens/Workflows";
-import { WorkspaceChoice, createWorkspaceChoice } from "./workspace";
+import { WorkspaceChoice, createWorkspaceChoice, createWorkspaceRuns } from "./workspace";
 
 interface Counts {
   waiting: Accessor<number>;
@@ -45,10 +47,18 @@ interface Counts {
   platform: Accessor<number>;
 }
 
-function createSidebarGroups(counts: Counts): SidebarGroup<Section>[] {
+const THIS_WORKSPACE = "This Workspace";
+
+function createSidebarGroups(
+  counts: Counts,
+  noWorkspace: Accessor<boolean>,
+): SidebarGroup<Section>[] {
   return [
     {
-      label: "This Workspace",
+      label: THIS_WORKSPACE,
+      get off() {
+        return noWorkspace();
+      },
       items: [
         { key: "home", label: "Overview", icon: "home" },
         { key: "chat", label: "Chat", icon: "chat" },
@@ -66,7 +76,7 @@ function createSidebarGroups(counts: Counts): SidebarGroup<Section>[] {
         { key: "files", label: "Files", icon: "folder" },
         {
           key: "memories",
-          label: "Project Memories",
+          label: "Workspace Memories",
           icon: "memories",
           get count() {
             return counts.project();
@@ -98,6 +108,7 @@ function createSidebarGroups(counts: Counts): SidebarGroup<Section>[] {
         { key: "connections", label: "Connections", icon: "connections" },
         { key: "access", label: "Access", icon: "lock" },
         { key: "settings", label: "Settings", icon: "settings" },
+        { key: "tutorial", label: "Tutorial", icon: "help" },
       ],
     },
   ];
@@ -124,7 +135,7 @@ export function App() {
   const [route, setRoute] = createSignal<Route>({ to: "home" });
   const chat = createChat();
   const workspaces = createWorkspaceChoice();
-  const [runs, { refetch }] = createResource(() => api.runs());
+  const [runs, { refetch }] = createWorkspaceRuns(workspaces);
   const [suggestions, { refetch: refetchSuggestions }] = createResource(() =>
     api.memories({ state: "suggested" }),
   );
@@ -143,11 +154,23 @@ export function App() {
       suggestions,
       (listed) => listed.filter((memory) => memory.workspace === workspace()).length,
     );
-  const sections = createSidebarGroups({
-    waiting: createCount(runs, (listed) => listed.filter((run) => run.status === "waiting").length),
-    project: suggestedIn(() => workspaces.current()?.id),
-    platform: suggestedIn(() => null),
-  });
+  const noWorkspace = () => api.loaded(workspaces.listed)?.length === 0;
+  const sections = createSidebarGroups(
+    {
+      waiting: createCount(
+        runs,
+        (listed) => listed.filter((run) => run.status === "waiting").length,
+      ),
+      project: suggestedIn(() => workspaces.current()?.id),
+      platform: suggestedIn(() => null),
+    },
+    noWorkspace,
+  );
+  const needsWorkspace = () =>
+    noWorkspace() &&
+    sections
+      .find((group) => group.label === THIS_WORKSPACE)
+      ?.items.some((item) => item.key === sectionOf(route())) === true;
 
   const at = <K extends Route["to"]>(to: K) => {
     const current = route();
@@ -167,6 +190,9 @@ export function App() {
               onSelect={(to) => setRoute({ to } as Route)}
             />
             <Switch>
+              <Match when={needsWorkspace()}>
+                <NoWorkspace />
+              </Match>
               <Match when={at("home")}>
                 <Home />
               </Match>
@@ -209,6 +235,9 @@ export function App() {
               <Match when={at("level")}>{(current) => <LevelPage id={current().id} />}</Match>
               <Match when={at("settings")}>
                 <Settings />
+              </Match>
+              <Match when={at("tutorial")}>
+                <Tutorial />
               </Match>
               <Match when={at("playbooks")}>
                 <Playbooks scope="workspace" />

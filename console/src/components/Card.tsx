@@ -14,7 +14,14 @@ export interface CardProps extends ParentProps {
 
 export function Card(props: CardProps) {
   return (
-    <section class="card" classList={{ "step-approval": props.approval === true }}>
+    <section
+      class="card"
+      classList={{
+        "step-approval": props.approval === true,
+        "card-marked": props.icon !== undefined || props.logo !== undefined,
+        "card-logo-marked": props.logo !== undefined,
+      }}
+    >
       <Show when={props.title !== undefined || props.actions !== undefined}>
         <div class="card-header">
           <div class="card-heading">
@@ -29,7 +36,9 @@ export function Card(props: CardProps) {
               </Show>
             </div>
           </div>
-          {props.actions}
+          <Show when={props.actions}>
+            <div class="card-actions">{props.actions}</div>
+          </Show>
         </div>
       </Show>
       {props.children}

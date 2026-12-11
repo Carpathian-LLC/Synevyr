@@ -3,6 +3,8 @@ import * as api from "./api";
 const PLAIN: Record<string, string> = {
   "code.run":
     "Runs Python the model writes inside its workspace, with no network and a time limit.",
+  "command.run":
+    "Runs a program on this computer, such as nmap or curl, in the workspace. It can reach the network.",
   "workspace.list": "Lists the files in the model's workspace.",
   "workspace.read": "Reads a file in the model's workspace.",
   "workspace.write":
@@ -32,6 +34,8 @@ const GRADE_WORDS: Record<api.Grade, string> = {
 export const gradeLabel = (grade: api.Grade) => `${grade} · ${GRADE_WORDS[grade]}`;
 
 export const gradesFrom = (floor: api.Grade) => api.GRADES.slice(api.GRADES.indexOf(floor));
+
+export const NEW_PLAYBOOK_TOOLS = ["command.run"];
 
 export const AUTO = "auto";
 export const AUTO_LABEL = "Auto · Never asks";

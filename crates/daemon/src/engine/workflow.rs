@@ -12,13 +12,11 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use synevyr_protocol::methods::{
-    BoxWork, MAX_BOXES, RunInfo, RunPlaybookParams, RunStatus, StepKind, StepStatus, WorkflowBox,
-    WorkflowSpec,
+    BoxWork, MAX_BOXES, RunPlaybookParams, StepKind, StepStatus, WorkflowBox, WorkflowSpec,
 };
-use tokio::sync::broadcast::Receiver;
-use tokio::sync::broadcast::error::RecvError;
 
-use super::{Driver, End, Step, driven, end_driving, stopped};
+use super::helper::{Outcome, ended};
+use super::{Driver, End, Step, driven, end_driving};
 use crate::context::{Shared, lock};
 use crate::state::{PlayStart, RunPlan, RunSetup, StateError, StepResult, StepSpec};
 
@@ -40,16 +38,6 @@ pub struct WorkflowPlan {
     pub setup: RunSetup,
     /// Whether every box goes without stopping.
     pub automatic: bool,
-}
-
-/// How a box's run ended, for the workflow's run.
-enum Outcome {
-    /// It succeeded, and its last step answered this.
-    Answered(String),
-    /// It couldn't start, or didn't succeed, for this reason.
-    Failed(String),
-    /// The workflow's run was stopped first.
-    Stopped(End),
 }
 
 /// Where the run goes after a box: each box an arrow it took leads to, with the box's answer,
@@ -197,7 +185,8 @@ impl<'a> Walk<'a> {
         lock(&self.started).push(run);
         shared.store.record_started_run(id, position, run).await?;
         shared.engine.announce(id);
-        self.box_run_end(run, changes).await
+        // When this run is stopped first, the box's run stops too.
+        ended(shared, run, changes, self.driver.cancel).await
     }
 
     /// Records and starts a run of `playbook` on `input`, every Play automatic when this run
@@ -238,41 +227,6 @@ impl<'a> Walk<'a> {
         Ok(Ok(run.id))
     }
 
-    /// Waits for run `run`, a box's, to end, watching `changes`, and says how it ended. When
-    /// this run is stopped first, it stops that run too.
-    async fn box_run_end(
-        &self,
-        run: u64,
-        mut changes: Receiver<u64>,
-    ) -> Result<Outcome, StateError> {
-        let shared = self.driver.shared;
-        loop {
-            let Some(info) = shared.store.run_info(run).await? else {
-                return Ok(Outcome::Failed(format!("Run {run} is gone.")));
-            };
-            if info.summary.finished_at.is_some() {
-                return Ok(outcome(info));
-            }
-            loop {
-                let news = tokio::select! {
-                    biased;
-                    () = self.driver.cancel.cancelled() => {
-                        shared.engine.cancel(run);
-                        return Ok(Outcome::Stopped(stopped(shared, End::LeftWaiting)));
-                    }
-                    news = changes.recv() => news,
-                };
-                match news {
-                    Ok(other) if other != run => {}
-                    Ok(_) | Err(RecvError::Lagged(_)) => break,
-                    Err(RecvError::Closed) => {
-                        return Ok(Outcome::Stopped(stopped(shared, End::LeftWaiting)));
-                    }
-                }
-            }
-        }
-    }
-
     /// Waits for a person's OK, recorded as a step of this run, and passes `input` on. A
     /// rejection fails the run.
     async fn wait_box(&self, input: &str) -> Result<Step, StateError> {
@@ -297,18 +251,4 @@ fn starts(workflow: &WorkflowSpec) -> Vec<&WorkflowBox> {
     let free: Vec<&WorkflowBox> =
         boxes.iter().filter(|at| !workflow.arrows.iter().any(|arrow| arrow.to == at.id)).collect();
     if free.is_empty() { boxes.iter().min_by_key(|at| at.id).into_iter().collect() } else { free }
-}
-
-/// How a box's finished run `info` ended: its last finished step's answer when it succeeded.
-fn outcome(info: RunInfo) -> Outcome {
-    match info.summary.status {
-        RunStatus::Succeeded => {
-            let last = info.steps.into_iter().rev().find(|step| step.status == StepStatus::Done);
-            Outcome::Answered(last.map(|step| step.output).unwrap_or_default())
-        }
-        RunStatus::Cancelled => Outcome::Failed("Its run was stopped.".to_owned()),
-        RunStatus::Failed | RunStatus::Running | RunStatus::Waiting => {
-            Outcome::Failed(info.summary.error.unwrap_or_else(|| "Its run failed.".to_owned()))
-        }
-    }
 }

@@ -58,9 +58,10 @@ pub use providers::{
     ProviderInfo, ProvidersResult, RemoveProviderParams, Wire,
 };
 pub use runs::{
-    ApproveRunParams, BLOCKED_TOOL, GOAL_TOOL, GoalCheck, GoalVerdict, ListRunsParams, MAX_TURNS,
-    RUN_STEER, RunChangedParams, RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary,
-    RunsResult, SteerRunParams, StepKind, StepStatus,
+    ApproveRunParams, BLOCKED_TOOL, ClearRunsParams, GOAL_TOOL, GoalCheck, GoalVerdict,
+    HELPER_TOOL, ListRunsParams, MAX_TURNS, RUN_CLEAR, RUN_DELETE, RUN_STEER, RunChangedParams,
+    RunInfo, RunParams, RunStatus, RunStepInfo, RunSummary, RunsResult, SteerRunParams, StepKind,
+    StepStatus,
 };
 pub use sessions::{CancelParams, ChatMessage, CompleteParams, CompleteResult, DeltaParams, Role};
 pub use skills::{
@@ -307,6 +308,8 @@ pub const CATALOG: &[MethodSpec] = &[
         errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::RUN_NOT_FOUND, ErrorCode::CANCELLED],
     },
     runs::STEER,
+    runs::DELETE,
+    runs::CLEAR,
     tools::LIST,
     tools::GRADE,
     tools::DECIDE,

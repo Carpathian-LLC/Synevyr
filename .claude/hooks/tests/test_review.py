@@ -5,7 +5,7 @@ import time
 import unittest
 
 import support
-from review import launch_refusal, unreviewed
+from review import STAMPS, launch_refusal, unreviewed
 
 
 class LaunchTest(unittest.TestCase):
@@ -107,6 +107,31 @@ class ReviewStampTest(support.RepoCase):
         transcript = self.transcript.save()
         self.reviewer("one", support.iso(0), "crates/a/src/lib.rs")
         self.assertEqual(unreviewed(transcript), ["crates/a/src/lib.rs"])
+
+    def test_a_resumed_reviewer_counts_its_later_reads(self):
+        first = self.write("crates/a/src/lib.rs", "fn f() {}\n")
+        second = self.write("crates/b/src/lib.rs", "fn g() {}\n")
+        future = time.time() + 120
+        os.utime(second, (future, future))
+        self.transcript.call("Write", file_path=first, content="fn f() {}\n")
+        self.transcript.call("Write", file_path=second, content="fn g() {}\n")
+        transcript = self.transcript.save()
+        log = self.reviewer_log("one")
+        log.call("Read", when=support.iso(30), file_path=first).save()
+        self.assertEqual(unreviewed(transcript), ["crates/b/src/lib.rs"])
+        log.call("Read", when=support.iso(240), file_path=second).save()
+        self.assertEqual(unreviewed(transcript), [])
+
+    def test_a_reviewer_log_that_keeps_growing_keeps_one_entry_in_the_review_state(self):
+        path = self.write("crates/a/src/lib.rs", "fn f() {}\n")
+        self.transcript.call("Write", file_path=path, content="fn f() {}\n")
+        transcript = self.transcript.save()
+        log = self.reviewer_log("one")
+        for seconds in (30, 60, 90):
+            log.call("Read", when=support.iso(seconds), file_path=path).save()
+            unreviewed(transcript)
+        state = json.loads((self.state / STAMPS).read_text())
+        self.assertEqual(len(state["processed"]), 1)
 
     def shell_reviewer(self, name, *commands):
         log = self.reviewer_log(name)

@@ -1,4 +1,4 @@
-//! Memories: facts carried into later answers. A project memory belongs to one workspace and
+//! Memories: facts carried into later answers. A workspace memory belongs to one workspace and
 //! reaches its chats and runs; a platform memory reaches every answer. A memory is suggested by
 //! a model or kept by a person, and only a kept one reaches a model. Its text is stored as
 //! written and is only ever read back as text.
@@ -28,7 +28,7 @@ pub(super) const MIGRATION: &str = "
 /// Makes memories belong to a workspace, or to the whole platform when `workspace` is NULL,
 /// in place of a playbook. Every memory saved before stays, under its id, as a platform memory,
 /// and the highest id given so far carries over, so no id is given twice. Removing a workspace
-/// forgets its project memories, since they mean nothing without it.
+/// forgets its workspace memories, since they mean nothing without it.
 pub(super) const PROJECT_MIGRATION: &str = "
     CREATE TABLE memories_kept (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +63,7 @@ pub enum Suggestion {
 }
 
 impl Store {
-    /// The memories `filter` names, newest first: the project memories of its workspace, the
+    /// The memories `filter` names, newest first: the workspace memories of its workspace, the
     /// platform memories when it asks for them, or every memory when it names neither, in its
     /// state or in either.
     ///

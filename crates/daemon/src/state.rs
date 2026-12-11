@@ -1,7 +1,6 @@
 //! The daemon's state store: one SQLite file in the home folder, migrated on startup.
 //!
-//! Every table is in Boyce-Codd normal form. A provider's wire format is not stored, since the
-//! catalog entry determines it. Keys are never stored here; they live in the OS keychain.
+//! Tables are in Boyce-Codd normal form. Keys live in the OS keychain, wire formats in the catalog.
 
 mod auto;
 mod carpathian;
@@ -32,7 +31,7 @@ pub use integrations::{IntegrationRow, ServerRow, ToolRow};
 pub use memories::Suggestion;
 pub use playbooks::{Placement, PlaybookSave, Removal};
 pub use plays::{MAX_PLAYS, PlayStart};
-pub use runs::{INTERRUPTED, RunPlan, RunSetup, StepResult, StepSpec};
+pub use runs::{Deleted, HelperRun, INTERRUPTED, RunPlan, RunSetup, StepResult, StepSpec};
 pub use suggestions::{Keep, SuggestionDraft, editable_text};
 pub use tools::{CallAt, StoredCall, StoredRound};
 pub use workflows::WorkflowSave;
@@ -188,6 +187,9 @@ const MIGRATIONS: &[&str] = &[
     memories::PROJECT_MIGRATION,
     library::MIGRATION,
     starters::unattended::MIGRATION,
+    runs::helpers::MIGRATION,
+    starters::helpers::MIGRATION,
+    playbooks::COMMAND_MIGRATION,
 ];
 
 /// The state store failed.
@@ -233,8 +235,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Fails when the file can't be opened, a migration fails, or the file is from a newer
-    /// Synevyr.
+    /// Fails when the file can't be opened, a migration fails, or a newer Synevyr wrote it.
     pub fn open(path: &Path) -> Result<Self, StateError> {
         Self::migrated(Connection::open(path)?)
     }
@@ -263,7 +264,7 @@ impl Store {
             transaction.pragma_update(None, "user_version", version)?;
             transaction.commit()?;
         }
-        runs::end_interrupted_runs(&connection)?;
+        runs::tidy_runs(&mut connection)?;
         Ok(Self { connection: Arc::new(Mutex::new(connection)) })
     }
 

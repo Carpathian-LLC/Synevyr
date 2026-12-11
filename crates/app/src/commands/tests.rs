@@ -717,7 +717,7 @@ fn memories(window: &WebviewWindow<MockRuntime>, filter: Value) -> Vec<MemoryInf
     serde_json::from_value(invoke(window, "memories", filter).unwrap()).unwrap()
 }
 
-/// The console's write of `text` as a project memory of `workspace`, or a platform memory when
+/// The console's write of `text` as a workspace memory of `workspace`, or a platform memory when
 /// it's `None`.
 fn write_memory(
     window: &WebviewWindow<MockRuntime>,

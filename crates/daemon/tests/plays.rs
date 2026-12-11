@@ -198,7 +198,7 @@ async fn playbook_run_with_an_automatic_play_it_lacks_is_invalid_params_at_that_
     let params = automatic_run("Port Testing", &["Read ports", "Scan"]);
     let started = client.run_playbook(&params).await;
     assert_eq!(refusal(started), at(ErrorCode::INVALID_PARAMS, "/automatic/1"));
-    assert!(client.runs(None).await.unwrap().runs.is_empty(), "a refused run was recorded");
+    assert!(client.runs(None, None).await.unwrap().runs.is_empty(), "a refused run was recorded");
 }
 
 /// An automatic model Play runs a G3 call without asking, granted as automatic.

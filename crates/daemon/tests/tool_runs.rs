@@ -220,7 +220,7 @@ async fn a_run_resumed_after_its_playbook_dropped_the_tool_runs_the_call_with_th
     let call = &calls(&done)[0];
     assert_eq!((call.status, call.result.as_deref()), (CallStatus::Done, Some("42")));
     let offered = tools_offered(&fake.completions().pop().unwrap());
-    assert_eq!(offered, ["math_calculate", "run_blocked"]);
+    assert_eq!(offered, ["math_calculate", "run_blocked", "run_start_helper"]);
 }
 
 #[tokio::test]

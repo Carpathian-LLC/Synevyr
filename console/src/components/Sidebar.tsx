@@ -15,6 +15,7 @@ export interface SidebarItem<K extends string> {
 export interface SidebarGroup<K extends string> {
   label: string;
   items: SidebarItem<K>[];
+  off?: boolean;
 }
 
 export interface SidebarProps<K extends string> {
@@ -45,13 +46,14 @@ export function Sidebar<K extends string>(props: SidebarProps<K>) {
       {props.top}
       <For each={props.groups}>
         {(group) => (
-          <div class="sidebar-group">
+          <div class="sidebar-group" classList={{ "sidebar-group-off": group.off === true }}>
             <div class="sidebar-group-label">{group.label}</div>
             <For each={group.items}>
               {(item) => (
                 <button
                   type="button"
                   class="sidebar-item"
+                  disabled={group.off === true}
                   aria-current={props.current === item.key ? "page" : undefined}
                   aria-label={item.count ? `${item.label}, ${item.count} waiting` : undefined}
                   onClick={() => props.onSelect(item.key)}

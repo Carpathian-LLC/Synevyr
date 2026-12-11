@@ -155,5 +155,5 @@ async fn start_workflow_run_of_a_workflow_the_workspace_lacks_records_nothing() 
     let setup = RunSetup { max_turns: None, workspace: Some(workspace) };
     let started = store.start_workflow_run("Ghost", "console", "Go", setup).await.unwrap();
     assert_eq!(started, None);
-    assert_eq!(store.runs(None).await.unwrap(), vec![]);
+    assert_eq!(store.runs(None, None).await.unwrap(), vec![]);
 }

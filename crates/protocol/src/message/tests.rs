@@ -159,6 +159,12 @@ fn error_code_run_finished_is_named_and_sits_with_the_run_codes() {
 }
 
 #[test]
+fn error_code_run_still_going_is_named_and_sits_with_the_run_codes() {
+    assert_eq!(ErrorCode::RUN_STILL_GOING.name(), "RUN_STILL_GOING");
+    assert!((1_200..1_300).contains(&ErrorCode::RUN_STILL_GOING.0));
+}
+
+#[test]
 fn error_code_memory_codes_are_named_and_sit_in_the_1700_range() {
     assert_eq!(ErrorCode::MEMORY_NOT_FOUND.name(), "MEMORY_NOT_FOUND");
     assert!((1_700..1_800).contains(&ErrorCode::MEMORY_NOT_FOUND.0));

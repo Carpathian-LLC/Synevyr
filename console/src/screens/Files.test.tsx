@@ -310,11 +310,11 @@ describe("Overview", () => {
     expect(sentTo("open_workspace_folder")).toEqual([{ workspace: 1 }]);
   });
 
-  it("overview_remove_asks_first_then_moves_to_the_next_workspace", async () => {
+  it("overview_delete_asks_first_then_moves_to_the_next_workspace", async () => {
     await openApp();
-    await press("Remove");
+    await press("Delete");
     expect(sentTo("remove_workspace")).toEqual([]);
-    await press("Remove and Delete Files");
+    await press("Delete Workspace and Files");
     expect(sentTo("remove_workspace")).toEqual([{ workspace: 1 }]);
     expect(switcher().textContent).toBe("Atlas");
   });
@@ -359,6 +359,30 @@ describe("WorkspaceSwitcher", () => {
     expect(localStorage.getItem(CHOSEN_WORKSPACE)).toBe("2");
   });
 
+  it("switcher_delete_workspace_asks_first_then_moves_to_the_next_workspace", async () => {
+    await openApp();
+    fireEvent.click(switcher());
+    await settle();
+    await press("Delete Workspace");
+    expect(dialog().getByText(/every file in it/)).toBeTruthy();
+    expect(dialog().getByText(/finished runs/)).toBeTruthy();
+    expect(sentTo("remove_workspace")).toEqual([]);
+    await inDialog("Delete Workspace and Files");
+    expect(sentTo("remove_workspace")).toEqual([{ workspace: 1 }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(switcher().textContent).toBe("Atlas");
+  });
+
+  it("switcher_delete_workspace_cancel_keeps_it", async () => {
+    await openApp();
+    fireEvent.click(switcher());
+    await settle();
+    await press("Delete Workspace");
+    await inDialog("Cancel");
+    expect(sentTo("remove_workspace")).toEqual([]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("switcher_new_workspace_makes_it_and_switches_to_it", async () => {
     await openApp();
     fireEvent.click(switcher());
@@ -394,15 +418,16 @@ describe("Chat without a workspace", () => {
     expect(screen.queryByLabelText("Message")).toBeNull();
   });
 
-  it("chat_new_workspace_from_the_empty_state_opens_the_chat", async () => {
+  it("app_new_workspace_from_the_make_a_workspace_page_opens_it", async () => {
     listed = [];
     await openApp();
-    await press("Chat");
+    expect(screen.queryByRole("heading", { name: "Make a Workspace" })).not.toBeNull();
     await press("New Workspace");
     type("Name", "Apollo");
     await press("Create Workspace");
     expect(sentTo("create_workspace")).toEqual([{ name: "Apollo", description: "" }]);
-    expect(screen.getByLabelText("Message")).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "Make a Workspace" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Chat" }).hasAttribute("disabled")).toBe(false);
     expect(switcher().textContent).toBe("Apollo");
   });
 });

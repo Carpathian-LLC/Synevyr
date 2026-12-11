@@ -51,9 +51,9 @@ export function WorkspaceCard(props: WorkspaceCardProps) {
               Open Folder
             </Button>
             <Confirm
-              label="Remove"
-              confirm="Remove and Delete Files"
-              onConfirm={() => void act("remove the workspace", (id) => api.removeWorkspace(id))}
+              label="Delete"
+              confirm="Delete Workspace and Files"
+              onConfirm={() => void act("delete the workspace", (id) => api.removeWorkspace(id))}
             />
           </div>
         }

@@ -1,4 +1,4 @@
-//! Memories: facts carried into later answers. A project memory belongs to one workspace and a
+//! Memories: facts carried into later answers. A workspace memory belongs to one workspace and a
 //! platform memory to every answer. A model suggests them; only the ones a person keeps reach a
 //! model.
 
@@ -12,7 +12,7 @@ use super::Client;
 use crate::ClientError;
 
 impl Client {
-    /// The memories `params` picks: one workspace's project memories, the platform memories,
+    /// The memories `params` picks: one workspace's workspace memories, the platform memories,
     /// both, or every memory, suggested, kept or both, newest first.
     ///
     /// # Errors

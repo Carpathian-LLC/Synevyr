@@ -23,6 +23,7 @@ vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
 const PLAIN = "Plain language";
 const SOURCES = "Source checking";
+const HANDOFF = "Handing off tasks";
 const CATEGORY = "Category (optional)";
 const IN_USE = "Categories in use";
 const MANY = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf"];
@@ -73,7 +74,29 @@ describe("PlaybookEditor skills", () => {
   it("playbook_editor_lists_each_skill_with_what_it_is_for", async () => {
     await openEditor(null);
     expect(noteOf(include(PLAIN))).toBe("Writes so a busy reader gets the point.");
+  });
+
+  it("playbook_editor_new_playbook_starts_with_the_basic_skills_on", async () => {
+    answer("skills", () => [
+      skill({ name: PLAIN }),
+      skill({ name: SOURCES }),
+      skill({ name: HANDOFF, description: "Hands side tasks to helpers in a run." }),
+    ]);
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor(null);
+    expect(include(PLAIN).checked).toBe(true);
+    expect(include(SOURCES).checked).toBe(true);
+    expect(include(HANDOFF).checked).toBe(true);
+    await type("Name", "Helper");
+    await type("Instructions", "Help out.");
+    await save();
+    expect(sent).toEqual([expect.objectContaining({ skills: [SOURCES, PLAIN, HANDOFF] })]);
+  });
+
+  it("playbook_editor_saved_playbook_keeps_its_own_skills_off", async () => {
+    await openEditor(playbook({}));
     expect(include(PLAIN).checked).toBe(false);
+    expect(include(SOURCES).checked).toBe(false);
   });
 
   it("playbook_editor_turning_skills_on_sends_them_in_the_order_chosen", async () => {
@@ -126,13 +149,13 @@ describe("PlaybookEditor skills", () => {
 
   it("playbook_editor_many_skills_folds_the_ones_not_chosen", async () => {
     answer("skills", () => MANY.map((name) => skill({ name })));
-    await openEditor(playbook({ skills: [MANY[0] ?? ""] }));
-    expect(screen.queryByRole("switch", { name: MANY[1] })).toBeNull();
-    expect(include(MANY[0] ?? "").checked).toBe(true);
+    await openEditor(playbook({ skills: ["Alpha"] }));
+    expect(screen.queryByRole("switch", { name: "Bravo" })).toBeNull();
+    expect(include("Alpha").checked).toBe(true);
     await press(`Show ${MANY.length - 1} More Skills`);
-    expect(include(MANY[1] ?? "").checked).toBe(false);
+    expect(include("Bravo").checked).toBe(false);
     await press("Show Fewer Skills");
-    expect(screen.queryByRole("switch", { name: MANY[1] })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Bravo" })).toBeNull();
   });
 
   it("playbook_editor_skill_search_shows_only_the_matching_skills", async () => {
@@ -143,7 +166,7 @@ describe("PlaybookEditor skills", () => {
     await openEditor(playbook({}));
     await type("Search skills", "ports answer");
     expect(include("Port reading").checked).toBe(false);
-    expect(screen.queryByRole("switch", { name: MANY[0] })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Alpha" })).toBeNull();
     await type("Search skills", "nothing like this");
     expect(screen.getByText("No skills match nothing like this.")).toBeTruthy();
   });
@@ -311,6 +334,40 @@ describe("PlaybookEditor category", () => {
     await save();
     fireEvent.click(groupOf(IN_USE).getByRole("button", { name: "Research" }));
     expect(screen.getByLabelText(CATEGORY).getAttribute("aria-invalid")).toBeNull();
+  });
+});
+
+describe("PlaybookEditor tools", () => {
+  const COMMAND_RUN = "command.run";
+  const offer = (name: string) => groupOf(name).getByRole<HTMLInputElement>("switch", { name });
+  const withCommandRun = () =>
+    answer("tools", () => [
+      {
+        name: "memory.suggest",
+        description: "Suggests one short fact.",
+        grade: "G1",
+        floor: "G1",
+        input_schema: {},
+      },
+      {
+        name: COMMAND_RUN,
+        description: "Runs a program.",
+        grade: "G2",
+        floor: "G2",
+        input_schema: {},
+      },
+    ]);
+
+  it("playbook_editor_new_playbook_starts_with_command_run_on", async () => {
+    withCommandRun();
+    await openEditor(null);
+    expect([offer(COMMAND_RUN).checked, offer("memory.suggest").checked]).toEqual([true, false]);
+  });
+
+  it("playbook_editor_saved_playbook_without_command_run_keeps_it_off", async () => {
+    withCommandRun();
+    await openEditor(playbook({ tools: ["memory.suggest"] }));
+    expect([offer(COMMAND_RUN).checked, offer("memory.suggest").checked]).toEqual([false, true]);
   });
 });
 

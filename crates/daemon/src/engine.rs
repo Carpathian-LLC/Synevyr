@@ -6,6 +6,7 @@
 //! it back up. `workflow` drives a workflow's run, which follows arrows from box to box.
 
 mod approval;
+mod helper;
 mod model_step;
 mod steering;
 #[cfg(test)]

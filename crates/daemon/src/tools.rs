@@ -12,6 +12,7 @@
 mod builtin;
 mod clock;
 mod code;
+mod command;
 mod gate;
 mod integrated;
 mod math;

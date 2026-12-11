@@ -38,7 +38,8 @@ impl Store {
         }
     }
 
-    /// Starts a run of every Play of `playbook`, which the test saved, and returns it.
+    /// Starts a run of every Play of `playbook`, which the test saved, in the workspace
+    /// [`Store::test_workspace`] gives, and returns it.
     pub(crate) async fn start_run(
         &self,
         playbook: &PlaybookInfo,
@@ -46,7 +47,18 @@ impl Store {
         input: &str,
     ) -> Result<RunSummary, StateError> {
         let name = &playbook.playbook.name;
-        Ok(self.start_with(name, controller, input, RunSetup::default()).await?.0)
+        let setup = RunSetup { workspace: Some(self.test_workspace().await?), max_turns: None };
+        Ok(self.start_with(name, controller, input, setup).await?.0)
+    }
+
+    /// The id of the workspace named "Tests", made the first time it's asked for, since a run
+    /// with no workspace is deleted when the store opens.
+    pub(crate) async fn test_workspace(&self) -> Result<u64, StateError> {
+        if let Some(made) = self.create_workspace("Tests", "").await? {
+            return Ok(made.id);
+        }
+        let all = self.workspaces().await?.workspaces;
+        Ok(all.into_iter().find(|row| row.name == "Tests").map(|row| row.id).unwrap())
     }
 
     /// Records a run of `playbook` with no steps, like one a workflow saved without steps
@@ -162,9 +174,9 @@ async fn runs_lists_newest_first_and_filters_by_playbook() {
     let other = store.save_playbook(spec("other", &[("s", StepKind::Model)]), None).await.unwrap();
     let a = store.start_run(&first, "app", "1").await.unwrap();
     let b = store.start_run(&other, "app", "2").await.unwrap();
-    let ids: Vec<u64> = store.runs(None).await.unwrap().iter().map(|r| r.id).collect();
+    let ids: Vec<u64> = store.runs(None, None).await.unwrap().iter().map(|r| r.id).collect();
     assert_eq!(ids, [b.id, a.id]);
-    assert_eq!(store.runs(Some("w".into())).await.unwrap(), [a]);
+    assert_eq!(store.runs(Some("w".into()), None).await.unwrap(), [a]);
 }
 
 #[tokio::test]
@@ -237,7 +249,7 @@ async fn waiting_runs_carry_each_steps_instruction_and_the_text_the_approval_wai
         steps,
         from: 1,
         input: "draft".into(),
-        setup: RunSetup::default(),
+        setup: RunSetup { workspace: Some(store.test_workspace().await.unwrap()), max_turns: None },
     };
     assert_eq!(store.waiting_runs().await.unwrap(), [plan]);
 }
@@ -290,7 +302,7 @@ async fn runs_keeps_a_waiting_run_older_than_the_newest_it_lists() {
     for _ in 0..RUN_LIST_LIMIT {
         store.start_run(&playbook, "app", "newer").await.unwrap();
     }
-    let listed = store.runs(None).await.unwrap();
+    let listed = store.runs(None, None).await.unwrap();
     assert_eq!(listed.len(), usize::try_from(RUN_LIST_LIMIT).unwrap() + 1);
     assert_eq!(listed.last().map(|run| run.id), Some(old));
 }
@@ -301,5 +313,5 @@ async fn runs_of_one_playbook_leave_out_another_playbooks_waiting_run() {
     waiting_at_check(&store, &saved(&store).await).await;
     let other = store.save_playbook(spec("other", &[("s", StepKind::Model)]), None).await.unwrap();
     let mine = store.start_run(&other, "app", "x").await.unwrap();
-    assert_eq!(store.runs(Some("other".into())).await.unwrap(), [mine]);
+    assert_eq!(store.runs(Some("other".into()), None).await.unwrap(), [mine]);
 }

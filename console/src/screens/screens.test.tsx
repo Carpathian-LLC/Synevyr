@@ -46,6 +46,7 @@ import { RunView } from "./RunView";
 import { Runs } from "./Runs";
 import { Settings } from "./Settings";
 import { Skills } from "./Skills";
+import { WorkspaceChoice, createWorkspaceChoice } from "../workspace";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
@@ -290,11 +291,67 @@ describe("Sidebar", () => {
         "Runs",
         "Approvals",
         "Files",
-        "Project Memories",
+        "Workspace Memories",
       ],
       ["Playbook Library", "Toolkit", "Skills", "Platform Memories", "Integrations"],
-      ["Agents", "Connections", "Access", "Settings"],
+      ["Agents", "Connections", "Access", "Settings", "Tutorial"],
     ]);
+  });
+
+  it("sidebar_with_no_workspace_turns_off_the_workspace_items", async () => {
+    appDaemon();
+    answer("workspaces", () => []);
+    render(() => <App />);
+    await settle();
+    const sections = within(screen.getByRole("navigation", { name: "Sections" }));
+    const group = sections.getByText("This Workspace").parentElement;
+    if (!group) throw new Error("No This Workspace group");
+    const items = within(group).getAllByRole("button");
+    expect(items.every((item) => item.hasAttribute("disabled"))).toBe(true);
+    expect(group.classList.contains("sidebar-group-off")).toBe(true);
+    expect(sections.getByRole("button", { name: "Skills" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("app_with_no_workspace_shows_the_make_a_workspace_page", async () => {
+    appDaemon();
+    answer("workspaces", () => []);
+    render(() => <App />);
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Make a Workspace" })).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New Workspace" }));
+    await settle();
+    expect(screen.queryByRole("dialog", { name: "New Workspace" })).not.toBeNull();
+  });
+
+  it("app_with_no_workspace_still_opens_shared_pages", async () => {
+    appDaemon();
+    answer("workspaces", () => []);
+    answer("skills", () => []);
+    render(() => <App />);
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Make a Workspace" })).toBeNull();
+  });
+
+  it("tutorial_page_explains_each_part_of_synevyr", async () => {
+    await showApp(() => []);
+    fireEvent.click(screen.getByRole("button", { name: "Tutorial" }));
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Tutorial" })).not.toBeNull();
+    for (const part of ["Workspaces", "Playbooks", "Plays", "Workflows", "Skills", "Runs"]) {
+      expect(screen.queryByRole("heading", { name: part })).not.toBeNull();
+    }
+  });
+
+  it("tutorial_open_on_a_part_goes_to_that_page", async () => {
+    await showApp(() => []);
+    fireEvent.click(screen.getByRole("button", { name: "Tutorial" }));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Open Toolkit" }));
+    await settle();
+    expect(screen.queryByRole("heading", { level: 1, name: "Toolkit" })).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tutorial" })).toBeNull();
   });
 
   it("sidebar_groups_run_this_workspace_then_shared_then_platform_at_the_bottom", async () => {
@@ -1367,7 +1424,7 @@ describe("Playbooks", () => {
         category: "Data",
         instructions: "Show your working.",
         skills: [],
-        tools: ["time.now", "web.fetch"],
+        tools: ["command.run", "time.now", "web.fetch"],
         preauthorized: ["web.fetch"],
         model: "local/m",
         plays: [],
@@ -2388,6 +2445,78 @@ describe("Runs", () => {
     if (!first) throw new Error("No Stop Run button");
     await pressFocused(first);
     expect(document.activeElement).toBe(second);
+  });
+
+  const finishedRun = () => [fullRun({ id: 3, status: "succeeded", finished_at: 5 })];
+
+  const inWorkspace = (id: number) => {
+    answer("workspaces", () => [workspace({ id })]);
+    render(() => (
+      <WorkspaceChoice.Provider value={createWorkspaceChoice()}>
+        <Runs />
+      </WorkspaceChoice.Provider>
+    ));
+  };
+
+  it("runs_in_a_workspace_lists_only_that_workspaces_runs", async () => {
+    const asked: unknown[] = [];
+    answer("runs", (args) => {
+      asked.push(args["workspace"]);
+      return [];
+    });
+    inWorkspace(4);
+    await settle();
+    expect(new Set(asked)).toEqual(new Set([4]));
+  });
+
+  it("runs_delete_on_a_finished_run_deletes_that_run_and_reloads_the_list", async () => {
+    const deleted: unknown[] = [];
+    answer("runs", finishedRun);
+    answer("delete_run", (args) => {
+      deleted.push(args["run"]);
+      return null;
+    });
+    render(() => <Runs />);
+    await settle();
+    const listed = callsTo("runs");
+    await press("Delete");
+    await press("Delete Run");
+    expect([deleted, callsTo("runs")]).toEqual([[3], listed + 1]);
+  });
+
+  it("runs_delete_failing_names_the_run_and_says_why", async () => {
+    answer("runs", finishedRun);
+    answer("delete_run", () => {
+      throw { code: 0, message: "Run 3 is still going." };
+    });
+    render(() => <Runs />);
+    await settle();
+    await press("Delete");
+    await press("Delete Run");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Couldn't delete run 3. Run 3 is still going.",
+    );
+  });
+
+  it("runs_clear_history_deletes_the_workspaces_finished_runs", async () => {
+    const cleared: unknown[] = [];
+    answer("runs", finishedRun);
+    answer("clear_runs", (args) => {
+      cleared.push(args["workspace"]);
+      return null;
+    });
+    inWorkspace(4);
+    await settle();
+    await press("Clear History");
+    await press("Delete Finished Runs");
+    expect(cleared).toEqual([4]);
+  });
+
+  it("runs_with_no_finished_run_offer_no_clear_history", async () => {
+    answer("runs", () => [fullRun({})]);
+    inWorkspace(4);
+    await settle();
+    expect(screen.queryByRole("button", { name: "Clear History" })).toBeNull();
   });
 
   it("runs_listing_fails_shows_the_daemons_message", async () => {

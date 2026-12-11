@@ -4,9 +4,9 @@ use std::thread::{self, JoinHandle};
 use serde_json::{Value, json};
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    CallGrant, GOAL_TOOL, MAX_TURNS, RunInfo, RunStatus, RunSummary, ToolCallInfo,
+    CallGrant, GOAL_TOOL, MAX_TURNS, RunInfo, RunStatus, RunSummary, ToolCallInfo, WorkspaceInfo,
 };
-use synevyr_testkit::{FakeProvider, TestDaemon};
+use synevyr_testkit::{FakeProvider, TestDaemon, WORKSPACE};
 use tauri::WebviewWindow;
 use tauri::async_runtime::block_on;
 use tauri::test::MockRuntime;
@@ -42,6 +42,7 @@ const STEER: &str = "Give the time in UTC.";
 
 /// A console connected to a model that reads the clock `times` times in one reply, each read
 /// waiting for a person, with the playbook `clock` saved, whose one model Play may read it.
+/// Connecting makes the workspace [`WORKSPACE`].
 fn clock_console(
     daemon: &TestDaemon,
     times: usize,
@@ -54,10 +55,15 @@ fn clock_console(
     (window, received, fake)
 }
 
-/// Starts `clock` the way the Playbooks screen does, letting each model Play take
-/// `max_turns`, which `null` leaves out.
+/// Starts `clock` in [`WORKSPACE`] the way the Playbooks screen does, letting each model Play
+/// take `max_turns`, which `null` leaves out.
 fn start(window: &WebviewWindow<MockRuntime>, max_turns: &Value) -> Result<Value, Value> {
-    let run = json!({ "playbook": "clock", "input": "What time is it?", "max_turns": max_turns });
+    let run = json!({
+        "playbook": "clock",
+        "input": "What time is it?",
+        "max_turns": max_turns,
+        "workspace": WORKSPACE,
+    });
     invoke(window, "run_playbook", json!({ "run": run }))
 }
 
@@ -124,7 +130,8 @@ fn run_playbook_of_a_playbook_without_plays_fails_on_the_playbook_field() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let (window, _received, _fake) = clock_console(&daemon, 1);
     save_playbook(&window, analyst("Notes", &[], &[]), None).unwrap();
-    let args = json!({ "run": { "playbook": "Notes", "input": "Tighten this." } });
+    let run = json!({ "playbook": "Notes", "input": "Tighten this.", "workspace": WORKSPACE });
+    let args = json!({ "run": run });
     let refused = invoke(&window, "run_playbook", args);
     assert_eq!(failure(refused), (ErrorCode::INVALID_PARAMS.0, Some("/playbook".to_owned())));
 }
@@ -192,4 +199,51 @@ fn steer_run_on_a_finished_run_fails_with_run_finished() {
     invoke(&window, "cancel_run", json!({ "run": run })).unwrap();
     let refused = steering(&window, run, STEER).join().unwrap();
     assert_eq!(failure(refused).0, ErrorCode::RUN_FINISHED.0);
+}
+
+/// The runs the Runs screen lists for `workspace`, which `null` leaves out.
+fn listed(window: &WebviewWindow<MockRuntime>, workspace: &Value) -> Vec<u64> {
+    let runs = invoke(window, "runs", json!({ "workspace": workspace })).unwrap();
+    let runs: Vec<RunSummary> = serde_json::from_value(runs).unwrap();
+    runs.iter().map(|run| run.id).collect()
+}
+
+/// Starts `clock` in workspace `workspace`, waits for it to rest, and stops it.
+fn stopped_in(window: &WebviewWindow<MockRuntime>, workspace: u64) -> u64 {
+    let run = json!({ "playbook": "clock", "input": "What time is it?", "workspace": workspace });
+    let run: RunSummary =
+        serde_json::from_value(invoke(window, "run_playbook", json!({ "run": run })).unwrap())
+            .unwrap();
+    rested(window, run.id);
+    invoke(window, "cancel_run", json!({ "run": run.id })).unwrap();
+    run.id
+}
+
+#[test]
+fn delete_run_refuses_a_waiting_run_and_deletes_it_once_stopped() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let (window, _received, _fake) = clock_console(&daemon, 1);
+    let run = started(&window);
+    rested(&window, run);
+    let refused = invoke(&window, "delete_run", json!({ "run": run }));
+    assert_eq!(failure(refused).0, ErrorCode::RUN_STILL_GOING.0);
+    invoke(&window, "cancel_run", json!({ "run": run })).unwrap();
+    invoke(&window, "delete_run", json!({ "run": run })).unwrap();
+    assert_eq!(listed(&window, &Value::Null), Vec::<u64>::new());
+}
+
+#[test]
+fn clear_runs_deletes_the_workspaces_finished_runs_and_keeps_the_others() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let (window, _received, _fake) = clock_console(&daemon, 2);
+    let named = |name: &str| -> u64 {
+        let made = invoke(&window, "create_workspace", json!({ "name": name, "description": "" }));
+        serde_json::from_value::<WorkspaceInfo>(made.unwrap()).unwrap().id
+    };
+    let (atlas, other) = (named("Atlas"), named("Other"));
+    stopped_in(&window, atlas);
+    let kept = stopped_in(&window, other);
+    invoke(&window, "clear_runs", json!({ "workspace": atlas })).unwrap();
+    assert_eq!(listed(&window, &json!(atlas)), Vec::<u64>::new());
+    assert_eq!(listed(&window, &Value::Null), [kept]);
 }

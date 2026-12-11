@@ -1,4 +1,4 @@
-//! Conformance: the memories carried into later answers. A project memory belongs to one
+//! Conformance: the memories carried into later answers. A workspace memory belongs to one
 //! workspace and a platform memory to every answer. A model suggests them with
 //! `memory.suggest`; a person lists, keeps, writes, promotes and removes them; only kept ones
 //! reach a model, in the system message or through `memory.search`.

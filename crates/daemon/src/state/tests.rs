@@ -1,9 +1,7 @@
 use std::path::Path;
 
-use synevyr_protocol::methods::RunStatus;
-
 use super::starters::retired::register_digest;
-use super::{INTERRUPTED, MIGRATIONS, ProviderRow, StateError, Store};
+use super::{MIGRATIONS, ProviderRow, StateError, Store};
 
 /// How many migrations had run when run steps didn't yet keep their instruction.
 const BEFORE_INSTRUCTIONS: usize = 2;
@@ -94,9 +92,10 @@ fn open_file_from_a_newer_synevyr_is_refused() {
     assert!(matches!(error, StateError::TooNew { found, .. } if found == newer), "{error}");
 }
 
-/// Such a run's later steps have no instruction stored, so it can't go on as it was saved.
+/// Such a run's later steps have no instruction stored, so it can't go on as it was saved, and
+/// it predates workspaces, so no list would show it.
 #[tokio::test]
-async fn open_a_store_from_before_steps_kept_instructions_fails_its_waiting_runs() {
+async fn open_a_store_from_before_steps_kept_instructions_clears_its_waiting_runs() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("state.sqlite3");
     let old = rusqlite::Connection::open(&path).unwrap();
@@ -112,9 +111,5 @@ async fn open_a_store_from_before_steps_kept_instructions_fails_its_waiting_runs
     )
     .unwrap();
     drop(old);
-    let info = Store::open(&path).unwrap().run_info(1).await.unwrap().unwrap();
-    assert_eq!(
-        (info.summary.status, info.summary.error.as_deref()),
-        (RunStatus::Failed, Some(INTERRUPTED))
-    );
+    assert_eq!(Store::open(&path).unwrap().run_info(1).await.unwrap(), None);
 }

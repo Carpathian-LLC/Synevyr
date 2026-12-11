@@ -23,8 +23,9 @@ const PORTS: &str = "
            ('Ports', 2, 'Read ports', 'model', NULL, 'Again.', NULL);
     INSERT INTO hooks (workflow, event, action, starts, updated_at)
     VALUES ('Ports', 'finished', 'notify', NULL, 0);
-    INSERT INTO runs (id, workflow, controller, input, status, started_at, source)
-    VALUES (1, 'Ports', 'app', 'x', 'succeeded', 0, 'workflow');
+    INSERT INTO workspaces (id, name, description, created_at) VALUES (1, 'Acme', '', 0);
+    INSERT INTO runs (id, workflow, controller, input, status, started_at, source, workspace)
+    VALUES (1, 'Ports', 'app', 'x', 'succeeded', 0, 'workflow', 1);
 ";
 
 fn play(name: &str, kind: PlayKind, instructions: &str) -> PlaySpec {
@@ -47,10 +48,8 @@ async fn fold_makes_each_workflow_a_playbook_with_a_play_for_each_step() {
     assert_eq!(ports.description, "Port testing.");
     assert_eq!(ports.instructions, "Scan only owned hosts.");
     assert_eq!((ports.model.as_deref(), ports.category.as_str()), (Some("p/m"), "Testing"));
-    assert_eq!(
-        (ports.tools, ports.preauthorized),
-        (vec!["web.fetch".to_owned()], vec!["web.fetch".to_owned()])
-    );
+    let offered = vec!["web.fetch".to_owned(), "command.run".into()];
+    assert_eq!((ports.tools, ports.preauthorized), (offered, vec!["web.fetch".to_owned()]));
 }
 
 #[tokio::test]
@@ -59,7 +58,7 @@ async fn fold_keeps_each_run_under_its_new_playbook() {
     let path = folder.path().join("state.sqlite3");
     old_store(&path, PORTS);
     let store = Store::open(&path).unwrap();
-    let runs = store.runs(Some("Ports".into())).await.unwrap();
+    let runs = store.runs(Some("Ports".into()), None).await.unwrap();
     assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [1]);
 }
 
@@ -73,9 +72,10 @@ async fn fold_workflow_named_like_a_playbook_takes_a_numbered_name() {
         INSERT INTO workflows (name, description, updated_at) VALUES ('Draft', 'Steps.', 0);
         INSERT INTO workflow_steps (workflow, position, name, kind, model, instruction)
         VALUES ('Draft', 0, 'Write', 'model', NULL, 'Write it.');
-        INSERT INTO runs (id, workflow, controller, input, status, started_at, source)
-        VALUES (1, 'Draft', 'app', 'x', 'succeeded', 0, 'workflow'),
-               (2, 'Draft', 'app', 'x', 'succeeded', 0, 'playbook');
+        INSERT INTO workspaces (id, name, description, created_at) VALUES (1, 'Acme', '', 0);
+        INSERT INTO runs (id, workflow, controller, input, status, started_at, source, workspace)
+        VALUES (1, 'Draft', 'app', 'x', 'succeeded', 0, 'workflow', 1),
+               (2, 'Draft', 'app', 'x', 'succeeded', 0, 'playbook', 1);
     ";
     old_store(&path, rows);
     let store = Store::open(&path).unwrap();
@@ -83,7 +83,7 @@ async fn fold_workflow_named_like_a_playbook_takes_a_numbered_name() {
     assert_eq!((mine.description.as_str(), mine.plays.len()), ("Mine.", 0));
     let numbered = store.playbook("Draft (1)").await.unwrap().unwrap().playbook;
     assert_eq!(numbered.plays, [play("Write", PlayKind::Model, "Write it.")]);
-    let runs = store.runs(Some("Draft (1)".into())).await.unwrap();
+    let runs = store.runs(Some("Draft (1)".into()), None).await.unwrap();
     assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [1]);
 }
 

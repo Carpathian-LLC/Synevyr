@@ -59,9 +59,9 @@ async fn playbook_list_of_a_new_daemon_holds_the_first_starters_by_name_and_cate
         })
         .collect();
     let expected = [
-        ("Data analyst", "Data", 1, 0),
-        ("Researcher", "Research", 3, 1),
-        ("Writer", "Writing", 0, 0),
+        ("Data analyst", "Data", 2, 0),
+        ("Researcher", "Research", 4, 1),
+        ("Writer", "Writing", 1, 0),
     ];
     assert_eq!(listed, expected);
     assert!(playbooks.iter().all(|info| info.updated_at > 0), "{playbooks:?}");
@@ -122,7 +122,9 @@ async fn playbook_save_with_a_name_another_playbook_holds_is_playbook_exists_at_
     assert_eq!(refusal(saved), at(ErrorCode::PLAYBOOK_EXISTS, "/name"));
     let writer = client.playbooks().await.unwrap().playbooks;
     assert!(
-        writer.iter().any(|info| info.playbook.name == "Writer" && info.playbook.tools.is_empty())
+        writer
+            .iter()
+            .any(|info| info.playbook.name == "Writer" && info.playbook.tools == ["command.run"])
     );
 }
 

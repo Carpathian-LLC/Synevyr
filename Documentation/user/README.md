@@ -4,6 +4,8 @@ Synevyr runs on your machine and decides where each AI request goes: a local mod
 
 Already have an agent you like, such as OpenClaw or your own? Point it at the core's local socket, and it reaches the same providers and runs the same playbooks.
 
+New to Synevyr? Open **Tutorial** under **Platform** in the app's sidebar. It says in a line or two what each part is for: workspaces, playbooks, Plays, workflows, skills and the rest. Click **Open** on any part to go to it.
+
 This is the documentation for using Synevyr. Every feature gets a guided tutorial here. The tutorials aren't run against the product automatically yet, so if a step doesn't match what you see, the tutorial is wrong and worth reporting.
 
 ## What's here

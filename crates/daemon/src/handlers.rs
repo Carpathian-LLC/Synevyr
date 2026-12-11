@@ -84,6 +84,8 @@ async fn dispatch_runs(call: &Call, method: &str, value: Value) -> Result<Value,
         methods::RUN_APPROVE => runs::approve(call, params(method, value)?).await,
         methods::RUN_CANCEL => runs::cancel(call, params(method, value)?).await,
         methods::RUN_STEER => runs::steer(call, params(method, value)?).await,
+        methods::RUN_DELETE => runs::delete(call, params(method, value)?).await,
+        methods::RUN_CLEAR => runs::clear(call, params(method, value)?).await,
         _ => dispatch_know_how(call, method, value).await,
     }
 }

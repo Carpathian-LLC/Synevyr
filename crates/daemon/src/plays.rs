@@ -62,7 +62,8 @@ fn no_play(field: &str, name: &str, play: &str) -> RpcError {
 }
 
 /// The setup of a run with `input`, `max_turns` and `workspace`, or an error at `/input` when
-/// the input is blank, at `/max_turns` when the limit is 0 or above [`methods::MAX_TURNS`], or
+/// the input is blank, at `/max_turns` when the limit is 0 or above [`methods::MAX_TURNS`], at
+/// `/workspace` when it names none, since every run works in a workspace, or
 /// `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id.
 ///
 /// # Errors
@@ -82,10 +83,12 @@ pub(crate) async fn run_setup(
         let why = format!("A run takes 1 to {} turns a step.", methods::MAX_TURNS);
         return Err(RpcError::invalid_field("/max_turns", why));
     }
-    if let Some(workspace) = workspace {
-        crate::workspace_admin::known(&call.shared.store, workspace).await?;
-    }
-    Ok(RunSetup { max_turns, workspace })
+    let Some(workspace) = workspace else {
+        let why = "Pick a workspace for the run to work in.";
+        return Err(RpcError::invalid_field("/workspace", why));
+    };
+    crate::workspace_admin::known(&call.shared.store, workspace).await?;
+    Ok(RunSetup { max_turns, workspace: Some(workspace) })
 }
 
 /// `plays`, the Plays of the playbook `owner`, trimmed, or an error pointing at the first thing

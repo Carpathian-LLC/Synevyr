@@ -90,7 +90,7 @@ pub struct RunPlaybookParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_turns: Option<u32>,
     /// The workspace its model Plays work in, whose folder is the only one their file and code
-    /// tools reach. `None` leaves them no folder.
+    /// tools reach. Every run needs one: `None` is refused with `INVALID_PARAMS` at `/workspace`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<u64>,
     /// The Plays to run automatically this run, by name, on top of those saved as automatic

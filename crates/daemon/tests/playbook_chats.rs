@@ -80,7 +80,7 @@ async fn session_complete_with_a_playbook_sends_its_instructions_first_and_only_
     let writer = instructions_of(&mut client, "Writer").await;
     let question = ("user".to_owned(), "What is six sevens?".to_owned());
     assert_eq!(messages(&bodies[0]), [("system".to_owned(), writer), question.clone()]);
-    assert!(tools_offered(&bodies[0]).is_empty(), "{:?}", bodies[0]);
+    assert_eq!(tools_offered(&bodies[0]), ["command_run"]);
     let analyst = ("system".to_owned(), "Show your working.".to_owned());
     assert_eq!(messages(&bodies[1]), [analyst, question]);
     assert_eq!(tools_offered(&bodies[1]), ["math_calculate", "time_now"]);
@@ -199,8 +199,9 @@ async fn session_complete_model_without_tools_and_a_playbook_with_tools_is_playb
     assert_eq!(error.code, ErrorCode::PLAYBOOK_NEEDS_TOOLS);
     assert!(error.message.contains("can call tools"), "{error}");
     assert_eq!(fake.completions().len(), 1, "the model was asked again after it refused tools");
-    let writer = client.complete(&ask("Writer"), |_| {}, pending()).await.unwrap();
-    assert_eq!((writer.text.as_str(), writer.no_tools), ("Hi.", true));
+    client.save_playbook(&analyst(&[], &[])).await.unwrap();
+    let plain = client.complete(&ask("Analyst"), |_| {}, pending()).await.unwrap();
+    assert_eq!((plain.text.as_str(), plain.no_tools), ("Hi.", true));
 }
 
 #[tokio::test]

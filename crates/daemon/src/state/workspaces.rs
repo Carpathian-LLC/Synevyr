@@ -8,6 +8,7 @@ mod tests;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::columns::{key, now, unsigned};
+use super::runs::forget_runs;
 use super::{StateError, Store};
 
 /// The table that numbered each playbook's workspace (migration 17). Migration 27 drops it,
@@ -167,10 +168,11 @@ impl Store {
         .await
     }
 
-    /// Deletes the workspace with id `id`, with its playbooks, workflows and project memories,
-    /// leaving its runs with no workspace. One of its playbooks that another workspace's
-    /// workflow runs moves to the Playbook Library instead, so that workflow keeps working.
-    /// Returns whether there was one.
+    /// Deletes the workspace with id `id`, with its playbooks, workflows, workspace memories and
+    /// finished runs, leaving a run still going with no workspace until the store next opens.
+    /// `workspace.remove` stops them first, so none is left. One of its playbooks that
+    /// another workspace's workflow runs moves to the Playbook Library instead, so that workflow
+    /// keeps working. Returns whether there was one.
     ///
     /// # Errors
     ///
@@ -183,6 +185,7 @@ impl Store {
                  (SELECT playbook FROM workflow_boxes WHERE workspace <> ?1)",
                 [key(id)],
             )?;
+            forget_runs(&transaction, "workspace = ?1", key(id))?;
             let removed = transaction.execute("DELETE FROM workspaces WHERE id = ?1", [key(id)])?;
             transaction.commit()?;
             Ok(removed > 0)

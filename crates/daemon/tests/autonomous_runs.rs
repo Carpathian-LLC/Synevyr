@@ -21,7 +21,8 @@ use synevyr_protocol::methods::{
 };
 use synevyr_testkit::{
     FakeMcpHttp, FakeProvider, HttpEra, Reply, TestDaemon, at, call, code, connected_daemon,
-    model_play, playbook_of, refusal, results_sent, run_of, tools_offered, wait_play, watched,
+    make_workspace, model_play, playbook_of, refusal, results_sent, run_of, tools_offered,
+    wait_play, watched,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -187,7 +188,7 @@ async fn playbook_run_with_a_turn_limit_out_of_range_points_at_max_turns_and_sta
         let refused = refusal(client.run_playbook(&goal_run(Some(turns))).await);
         assert_eq!(refused, at(ErrorCode::INVALID_PARAMS, "/max_turns"), "{turns} turns");
     }
-    assert_eq!(client.runs(None).await.unwrap().runs, []);
+    assert_eq!(client.runs(None, None).await.unwrap().runs, []);
 }
 
 #[tokio::test]
@@ -327,6 +328,7 @@ async fn run_approve_standing_with_a_rejection_is_invalid_params() {
 async fn run_approve_standing_at_an_approval_step_is_invalid_params() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
+    make_workspace(&mut client).await;
     saved(&mut client, vec![approval_step()]).await;
     let id = started(&mut client, None).await;
     assert_eq!(watched(&mut client, id).await.summary.status, RunStatus::Waiting);

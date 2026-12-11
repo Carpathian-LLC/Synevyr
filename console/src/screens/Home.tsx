@@ -11,16 +11,14 @@ import { StopFailures, StopRun, createStopFailure, stoppable } from "../componen
 import { WorkspaceCard } from "../components/WorkspaceCard";
 import { LIVE_MS, every, useNav } from "../nav";
 import { ago, nowSeconds } from "../text";
-import { useWorkspaces } from "../workspace";
+import { createWorkspaceRuns, useWorkspaces } from "../workspace";
 
 const DAY = 24 * 60 * 60;
 
 export function Home() {
   const go = useNav();
   const choice = useWorkspaces();
-  const [runs, { refetch: refetchRuns }] = createResource(() => api.runs(), {
-    storage: api.reconcileBy<api.RunSummary[]>("id"),
-  });
+  const [runs, { refetch: refetchRuns }] = createWorkspaceRuns(choice);
   const [providers] = createResource(api.providers);
   every(LIVE_MS, () => {
     void refetchRuns();
@@ -49,13 +47,6 @@ export function Home() {
       <StopFailures of={stopFailure} />
       <Show when={choice?.current()}>
         {(workspace) => <WorkspaceCard workspace={workspace()} />}
-      </Show>
-      <Show when={choice && api.loaded(choice.listed)?.length === 0}>
-        <Card
-          icon="workspaces"
-          title="No workspaces yet"
-          detail="Make one with the switcher at the top of the sidebar."
-        />
       </Show>
       <Show when={api.loaded(providers)?.length === 0}>
         <Card

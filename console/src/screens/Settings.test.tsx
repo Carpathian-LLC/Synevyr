@@ -58,11 +58,9 @@ describe("Logs", () => {
   it("settings_logs_card_says_what_each_log_holds_and_its_file", () => {
     const logs = cardOf("Logs");
     expect(logs.queryByText("Model log")).not.toBeNull();
-    expect(
-      logs.queryByText("What each model was sent and what it replied, in model-calls.jsonl."),
-    ).not.toBeNull();
+    expect(logs.queryByText("What was sent to each model and what came back.")).not.toBeNull();
     expect(logs.queryByText("Daemon log")).not.toBeNull();
-    expect(logs.queryByText("What went wrong inside Synevyr, in daemon.log.")).not.toBeNull();
+    expect(logs.queryByText("Errors from Synevyr.")).not.toBeNull();
   });
 
   it("settings_logs_open_folder_asks_the_app_to_open_the_logs_folder", async () => {

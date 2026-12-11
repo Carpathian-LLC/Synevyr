@@ -103,4 +103,27 @@ pub trait Host: Send {
     fn automatic(&self) -> bool {
         false
     }
+
+    /// Whether the model may hand a task to a helper. Only a run's step that isn't a helper's
+    /// own can.
+    fn helps(&self) -> bool {
+        false
+    }
+
+    /// Starts a helper on `task`, waits for it to end, and says how it went.
+    fn helper(&mut self, task: &str) -> impl Future<Output = Result<Helped, StateError>> + Send {
+        let _ = task;
+        std::future::ready(Ok(Helped::Failed("Only a run's step can start a helper.".to_owned())))
+    }
+}
+
+/// How a helper the model started ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Helped {
+    /// It finished, and answered this.
+    Answered(String),
+    /// It couldn't start, or didn't finish, for this reason.
+    Failed(String),
+    /// The step that started it was stopped first, so the helper stopped too.
+    Stopped,
 }
