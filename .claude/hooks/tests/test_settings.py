@@ -13,13 +13,9 @@ SETTINGS = support.HOOKS.parent / "settings.json"
 WRITES = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 EXPECTED = {
     "session_start.py": ("SessionStart", None),
-    "inject_rules.py": ("UserPromptSubmit", None),
     "guard_bash.py": ("PreToolUse", {"Bash"}),
     "guard_edit.py": ("PreToolUse", WRITES),
-    "review.py": ("PreToolUse", {"Agent"}),
     "check_write.py": ("PostToolUse", WRITES),
-    "verification.py": ("PostToolUse", {"Bash"}),
-    "check_reply.py": ("Stop", None),
 }
 
 

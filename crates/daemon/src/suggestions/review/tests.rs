@@ -1,6 +1,6 @@
 use synevyr_protocol::methods::{
-    GoalCheck, GoalVerdict, PlaybookText, Role, RunInfo, RunStatus, RunStepInfo, RunSummary,
-    StepKind, StepStatus,
+    GoalCheck, GoalVerdict, PlayText, PlaybookText, Role, RunInfo, RunStatus, RunStepInfo,
+    RunSummary, StepKind, StepStatus,
 };
 
 use super::{MAX_RECORD_CHARS, Reviewed, review_request, suggestion};
@@ -10,6 +10,7 @@ fn was() -> PlaybookText {
         description: "Edits text.".into(),
         instructions: "Be an editor.".into(),
         skills: vec!["Plain language".into()],
+        plays: vec![PlayText { name: "Draft".into(), instructions: "Write a draft.".into() }],
     }
 }
 
@@ -47,6 +48,7 @@ fn step() -> RunStepInfo {
         goal_check: Some(GoalCheck { verdict: GoalVerdict::NotMet, reason: "It rambles.".into() }),
         automatic: false,
         run: None,
+        workflow_box: None,
     }
 }
 
@@ -80,6 +82,31 @@ fn suggestion_repeating_a_part_as_it_is_leaves_it_out() {
 }
 
 #[test]
+fn suggestion_of_new_play_instructions_keeps_each_changed_play_once() {
+    let reply = "{\"reason\": \"Shorter drafts.\", \"plays\": [\
+                 {\"name\": \"Draft\", \"instructions\": \"Write a draft.\"},\
+                 {\"name\": \"Draft\", \"instructions\": \" Write a short draft. \"}]}";
+    let (change, _) = suggestion(reply, &was()).unwrap();
+    let draft = PlayText { name: "Draft".into(), instructions: "Write a short draft.".into() };
+    assert_eq!(change.plays, vec![draft]);
+}
+
+#[test]
+fn suggestion_naming_a_play_the_playbook_lacks_is_refused() {
+    let reply = "{\"reason\": \"More.\", \
+                 \"plays\": [{\"name\": \"Polish\", \"instructions\": \"Polish.\"}]}";
+    let refused = suggestion(reply, &was()).unwrap_err();
+    assert!(refused.contains("Polish"), "{refused}");
+}
+
+#[test]
+fn suggestion_repeating_a_play_as_it_is_leaves_it_out() {
+    let reply = "{\"reason\": \"Same.\", \
+                 \"plays\": [{\"name\": \"Draft\", \"instructions\": \"Write a draft.\"}]}";
+    assert_eq!(suggestion(reply, &was()).unwrap().0.plays, Vec::new());
+}
+
+#[test]
 fn suggestion_without_a_reason_or_as_prose_is_refused() {
     assert!(suggestion("{\"reason\": \"  \", \"instructions\": \"Be brief.\"}", &was()).is_err());
     assert!(suggestion("I'd make it shorter.", &was()).is_err());
@@ -90,13 +117,19 @@ fn review_request_holds_the_playbook_and_the_runs_record_cut_to_size() {
     let text = was();
     let saved_skills = vec!["Plain language".to_owned(), "Source checking".to_owned()];
     let run = run_with(step());
-    let reviewed =
-        Reviewed { name: "Editor", text: &text, saved_skills: &saved_skills, run: Some(&run) };
+    let reviewed = Reviewed {
+        name: "Editor",
+        text: &text,
+        saved_skills: &saved_skills,
+        run: Some(&run),
+        focus: "",
+    };
     let request = review_request(&reviewed);
     let roles: Vec<Role> = request.iter().map(|said| said.role).collect();
     assert_eq!(roles, vec![Role::System, Role::User]);
     let asked = &request.last().unwrap().content;
-    for part in ["Be an editor.", "Source checking", "the input", "too long", "It rambles."] {
+    let parts = ["Be an editor.", "Source checking", "1. Draft:\nWrite a draft.", "the input"];
+    for part in parts.into_iter().chain(["too long", "It rambles."]) {
         assert!(asked.contains(part), "{part} missing from {asked}");
     }
     assert!(asked.contains("[cut]"), "a long output is cut");

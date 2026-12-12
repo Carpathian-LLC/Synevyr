@@ -9,14 +9,12 @@ import { CategoryField, categoriesIn } from "../components/Categories";
 import { ChoiceGroup, withSaved } from "../components/ChoiceGroup";
 import { DeleteCard } from "../components/DeleteCard";
 import { SwitchField, TextField } from "../components/Field";
-import { Launcher } from "../components/Launcher";
 import { ModelField } from "../components/ModelField";
 import { Notice } from "../components/Notice";
 import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
 import { type PlayDraft, Plays, playFields } from "../components/Plays";
-import { SkillPicker } from "../components/SkillPicker";
 import { Tabs } from "../components/Stat";
 import { createFormFailure } from "../failure";
 import { type Route, useNav } from "../nav";
@@ -31,14 +29,6 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 const ANY_MODEL = { value: "", label: "Any model" };
-const STARTING_SKILLS = [
-  "Task breakdown",
-  "Source checking",
-  "Plain language",
-  "Summary writing",
-  "Proofreading",
-  "Handing off tasks",
-];
 const FIELDS = ["/name", "/description", "/category", "/instructions"];
 const GONE = "Synevyr has no tool by this name now. Turn it off to take it off this playbook.";
 const ALLOWED = `While this playbook works, this tool's calls run without asking you, even at G2, up to ${api.MAX_PREAUTHORIZED_CALLS} in one answer. A call past that waits for you.`;
@@ -98,7 +88,6 @@ function Editor(props: EditorProps) {
   const choice = useWorkspaces();
   const [tools] = createResource(api.tools);
   const [models] = createResource(api.models);
-  const [skills] = createResource(api.skills);
   const [playbooks] = createResource(api.playbooks);
   const original = untrack(() => props.original);
   const [name, setName] = createSignal(original?.name ?? "");
@@ -108,14 +97,10 @@ function Editor(props: EditorProps) {
   const [model, setModel] = createSignal(original?.model ?? ANY_MODEL.value);
   const [offered, setOffered] = createSignal(original?.tools ?? NEW_PLAYBOOK_TOOLS);
   const [allowed, setAllowed] = createSignal(original?.preauthorized ?? []);
-  const [included, setIncluded] = createSignal(original?.skills);
-  const skillsOn = () =>
-    included() ??
-    STARTING_SKILLS.filter((name) => api.loaded(skills)?.some((skill) => skill.name === name));
+  const [included, setIncluded] = createSignal(original?.skills ?? []);
   const [draft, setDraft] = createStore<PlayDraft>({
     plays: original?.plays.map((play) => ({ ...play })) ?? [],
   });
-  const [launching, setLaunching] = createSignal<string | null>();
   const [sent, setSent] = createSignal<api.SavePlaybook>();
   const [busy, setBusy] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("settings");
@@ -134,27 +119,16 @@ function Editor(props: EditorProps) {
     const choice = shows(name);
     return choice !== undefined && offered().includes(name) && allowable(choice);
   };
-  const skillShown = (name: string) => {
-    const listed = api.loaded(skills);
-    return (
-      listed !== undefined &&
-      withSaved(
-        listed.map((skill) => skill.name),
-        original?.skills ?? [],
-      ).includes(name)
-    );
-  };
   const onScreen = () => [
     ...FIELDS,
     ...playFields(draft.plays),
-    ...(sent()?.skills ?? []).flatMap((name, at) => (skillShown(name) ? [`/skills/${at}`] : [])),
     ...(sent()?.tools ?? []).flatMap((name, at) => (shows(name) ? [`/tools/${at}`] : [])),
     ...(sent()?.preauthorized ?? []).flatMap((name, at) =>
       allowShown(name) ? [`/preauthorized/${at}`] : [],
     ),
   ];
   const failure = createFormFailure(onScreen);
-  const errorFor = (list: "skills" | "tools" | "preauthorized", name: string) => {
+  const errorFor = (list: "tools" | "preauthorized", name: string) => {
     const at = sent()?.[list].indexOf(name) ?? -1;
     return at === -1 ? undefined : failure.errorAt(`/${list}/${at}`);
   };
@@ -173,10 +147,6 @@ function Editor(props: EditorProps) {
     failure.clearInside("/preauthorized");
     setAllowed((all) => toggled(all, name, on));
   };
-  const include = (chosen: string[]) => {
-    failure.clearInside("/skills");
-    setIncluded(chosen);
-  };
 
   const placed = (): Partial<api.SavePlaybook> => {
     if (original) return { replaces: original.name };
@@ -188,7 +158,7 @@ function Editor(props: EditorProps) {
     description: description(),
     category: category(),
     instructions: instructions(),
-    skills: skillsOn(),
+    skills: included(),
     tools: offered(),
     preauthorized: allowed().filter((kept) => {
       const choice = shows(kept);
@@ -199,32 +169,6 @@ function Editor(props: EditorProps) {
     plays: draft.plays.map((play) => ({ ...play })),
     ...placed(),
   });
-
-  const launcher = (play: string | null) => (
-    <Show when={original && launching() === play}>
-      <Launcher
-        title={`Run ${play ?? original?.name ?? ""}`}
-        detail={
-          play === null
-            ? "The first Play works on what you give it here."
-            : "This Play works on what you give it here."
-        }
-        plays={original?.plays.filter((saved) => play === null || saved.name === play) ?? []}
-        start={(input, maxTurns, workspace, automatic) =>
-          api.runPlaybook({
-            playbook: original?.name ?? "",
-            ...(play === null ? {} : { play }),
-            input,
-            max_turns: maxTurns,
-            workspace,
-            ...(automatic.plays.length > 0 ? { automatic: automatic.plays } : {}),
-          })
-        }
-        onClose={() => setLaunching()}
-      />
-    </Show>
-  );
-  const canRun = (play: string) => original?.plays.some((saved) => saved.name === play) ?? false;
 
   const save = async () => {
     if (busy()) return;
@@ -262,11 +206,6 @@ function Editor(props: EditorProps) {
           <Button icon="back" onClick={() => go(back)}>
             Back
           </Button>
-          <Show when={(original?.plays.length ?? 0) > 0}>
-            <Button icon="play" onClick={() => setLaunching(null)}>
-              Run Playbook
-            </Button>
-          </Show>
           <Button kind="primary" onClick={() => void save()}>
             Save
           </Button>
@@ -274,7 +213,6 @@ function Editor(props: EditorProps) {
       }
     >
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      {launcher(null)}
       <Show when={original}>
         {(saved) => (
           <>
@@ -327,37 +265,7 @@ function Editor(props: EditorProps) {
             onChange={setModel}
           />
         </Card>
-        <Plays
-          draft={draft}
-          setDraft={setDraft}
-          failure={failure}
-          canRun={canRun}
-          onRun={(play) => setLaunching(play)}
-          below={launcher}
-        />
-        <Card
-          title="Skills"
-          detail="Know-how this playbook includes. The model gets each one after the instructions, in this order."
-        >
-          <Show when={api.loaded(skills)}>
-            {(listed) => (
-              <SkillPicker
-                skills={listed()}
-                saved={original?.skills ?? []}
-                chosen={skillsOn()}
-                errorFor={(name) => errorFor("skills", name)}
-                onChange={include}
-              />
-            )}
-          </Show>
-          <Show when={skills.error}>
-            {(error) => (
-              <Notice kind="error">
-                Couldn't load the skills. {api.failureOf(error()).message}
-              </Notice>
-            )}
-          </Show>
-        </Card>
+        <Plays draft={draft} setDraft={setDraft} failure={failure} />
         <Card title="Tools" detail="The tools a model may call while it works in this role.">
           <For each={choices()}>
             {(choice) => (

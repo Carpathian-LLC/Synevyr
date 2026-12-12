@@ -33,12 +33,17 @@ pub(super) fn kind_text(kind: StepKind) -> &'static str {
     match kind {
         StepKind::Model => "model",
         StepKind::Approval => "approval",
+        StepKind::Review => "review",
     }
 }
 
-/// The table's CHECK constraint allows only the two kinds.
+/// The table's CHECK constraint allows only these kinds.
 pub(super) fn kind_of(text: &str) -> StepKind {
-    if text == "approval" { StepKind::Approval } else { StepKind::Model }
+    match text {
+        "approval" => StepKind::Approval,
+        "review" => StepKind::Review,
+        _ => StepKind::Model,
+    }
 }
 
 pub(super) fn run_text(status: RunStatus) -> &'static str {

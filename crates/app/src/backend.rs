@@ -2,6 +2,7 @@
 //! client reaches it, and started inside the app when none is running.
 
 mod accounts;
+mod chats;
 mod integrations;
 mod runs;
 mod streams;

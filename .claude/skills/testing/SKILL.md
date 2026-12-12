@@ -31,7 +31,7 @@ The full rules are in `Documentation/agent/standards/testing.md`. This is the wo
 
 ## Hooks
 
-Hook tests live in `.claude/hooks/tests/` and run with `python3 .claude/hooks/selftest.py`. A test that runs a hook or touches git builds its own temp repo and hook state through `support.RepoCase`.
+Hook tests live in `.claude/hooks/tests/` and run with `python3 .claude/hooks/selftest.py`. A test that runs a hook or touches git builds its own temp repo through `support.RepoCase`.
 
 ## Keywords
 

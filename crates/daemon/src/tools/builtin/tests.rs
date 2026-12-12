@@ -45,6 +45,7 @@ fn run(outputs: &[&str]) -> RunInfo {
         goal_check: None,
         automatic: false,
         run: None,
+        workflow_box: None,
     };
     RunInfo {
         summary,
@@ -83,10 +84,18 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
         "code_run",
         "command_run",
         "math_calculate",
+        "memory_edit",
+        "memory_save",
         "memory_search",
         "memory_suggest",
+        "playbook_create",
+        "playbook_edit",
+        "playbook_list",
+        "playbook_read",
+        "runs_list",
         "runs_read_output",
         "skill_create",
+        "skill_edit",
         "skill_list",
         "skill_read",
         "text_decode",
@@ -113,8 +122,8 @@ fn builtin_all_is_sorted_by_name_and_each_model_name_swaps_dots_for_underscores(
 fn builtin_floor_is_g2_for_what_reaches_out_g1_for_what_writes_here_and_g0_for_the_rest() {
     let floors: Vec<Grade> = Builtin::all().into_iter().map(Builtin::floor).collect();
     let (g0, g1, g2) = (Grade::G0, Grade::G1, Grade::G2);
-    let (first, text_and_clock, last) =
-        ([g1, g2, g0, g0, g1, g0, g1, g0, g0], [g0; 12], [g2, g0, g0, g1]);
+    let first = [g1, g2, g0, g1, g0, g1, g1, g1, g0, g0, g0, g1, g0, g0];
+    let (text_and_clock, last) = ([g0; 12], [g2, g0, g0, g1]);
     assert_eq!(floors, [first.as_slice(), &text_and_clock, &last].concat());
 }
 

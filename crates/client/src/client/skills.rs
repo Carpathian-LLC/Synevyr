@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{
-    self, RemoveSkillParams, SaveSkillParams, SkillInfo, SkillsResult,
+    self, RemoveSkillParams, SaveSkillParams, SkillInfo, SkillsResult, SwitchSkillParams,
 };
 
 use super::Client;
@@ -31,14 +31,25 @@ impl Client {
         self.call(methods::SKILL_SAVE, params).await
     }
 
-    /// Deletes a skill no playbook includes.
+    /// Deletes a skill and takes it out of every playbook that includes it.
     ///
     /// # Errors
     ///
-    /// Fails with `SKILL_NOT_FOUND` when no skill has that name, or `SKILL_IN_USE`, naming the
-    /// playbooks, when a playbook includes it.
+    /// Fails with `SKILL_NOT_FOUND` when no skill has that name, or `READ_ONLY` for one
+    /// Carpathian sent.
     pub async fn remove_skill(&mut self, name: &str) -> Result<(), ClientError> {
         let params = RemoveSkillParams { name: name.to_owned() };
         self.call::<_, Value>(methods::SKILL_REMOVE, &params).await.map(drop)
+    }
+
+    /// Turns a skill off in one workspace, or back on. A model working there isn't offered a
+    /// skill turned off.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `SKILL_NOT_FOUND` at `/name` when no skill has that name, or
+    /// `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id.
+    pub async fn switch_skill(&mut self, params: &SwitchSkillParams) -> Result<(), ClientError> {
+        self.call::<_, Value>(methods::SKILL_SWITCH, params).await.map(drop)
     }
 }

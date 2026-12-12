@@ -6,13 +6,14 @@ mod tests;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, RemoveSkillParams, SaveSkillParams, SkillInfo, SkillSpec, SkillsResult,
+    self, RemoveSkillParams, SaveSkillParams, SkillInfo, SkillSpec, SkillsResult, SwitchSkillParams,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
+use crate::account::Account;
 use crate::account_admin;
 use crate::context::{Call, Shared, result};
-use crate::state::Removal;
+use crate::state::Store;
 
 /// Every skill the person may use, by name, judged as `playbook.list` judges playbooks.
 ///
@@ -51,26 +52,19 @@ pub async fn save(call: &Call, params: SaveSkillParams) -> Result<Value, RpcErro
     result(methods::SKILL_SAVE, &saved)
 }
 
-/// Deletes a skill no playbook includes.
+/// Deletes a skill, taking it out of every playbook that includes it.
 ///
 /// # Errors
 ///
-/// Fails with `SKILL_NOT_FOUND` when there's no skill by that name the person may see,
-/// `READ_ONLY` when Carpathian sent it, or `SKILL_IN_USE`, naming the playbooks, when a
-/// playbook includes it. Each points at `/name`.
+/// Fails with `SKILL_NOT_FOUND` when there's no skill by that name the person may see, or
+/// `READ_ONLY` when Carpathian sent it. Each points at `/name`.
 pub async fn remove(call: &Call, params: RemoveSkillParams) -> Result<Value, RpcError> {
     let name = params.name;
     editable(&call.shared, "/name", &name).await?;
-    match call.shared.store.remove_skill(&name).await? {
-        Removal::Removed => result(methods::SKILL_REMOVE, &Value::Null),
-        Removal::NotFound => Err(not_found("/name", &name)),
-        Removal::InUse(playbooks) => {
-            let why = format!(
-                "{name} is included by {}. Take it out of those playbooks, then remove it.",
-                playbooks.join(", ")
-            );
-            Err(RpcError::with_field(ErrorCode::SKILL_IN_USE, "/name", why))
-        }
+    if call.shared.store.remove_skill(&name).await? {
+        result(methods::SKILL_REMOVE, &Value::Null)
+    } else {
+        Err(not_found("/name", &name))
     }
 }
 
@@ -108,40 +102,62 @@ pub fn not_included(names: &[String], skill: &str) -> RpcError {
 /// Fails with `SKILL_NOT_FOUND` at the hidden skill's place in `/skills`, and with
 /// `CARPATHIAN_UNREACHABLE` when Carpathian can't confirm a level.
 pub(crate) async fn all_shown(
-    shared: &Shared,
+    store: &Store,
+    account: &Account,
     names: &[String],
     listed: &[String],
 ) -> Result<(), RpcError> {
-    let saved = shared.store.skills().await?;
+    let saved = store.skills().await?;
     for info in saved.iter().filter(|info| names.contains(&info.skill.name)) {
-        if !shown(shared, info).await? {
+        if !shown(account, info).await? {
             return Err(not_included(listed, &info.skill.name));
         }
     }
     Ok(())
 }
 
+/// Handles `skill.switch`: turns a skill off or back on in one workspace. A skill turned off
+/// there isn't offered to a model working in it.
+///
+/// # Errors
+///
+/// `WORKSPACE_NOT_FOUND` when no workspace has the id, and `SKILL_NOT_FOUND` when no skill the
+/// person may see has the name.
+pub async fn switch(call: &Call, params: SwitchSkillParams) -> Result<Value, RpcError> {
+    let store = &call.shared.store;
+    crate::workspace_admin::known(store, params.workspace).await?;
+    seen(&call.shared, "/name", &params.name).await?;
+    store.switch_skill(params.workspace, &params.name, params.on).await?;
+    result(methods::SKILL_SWITCH, &Value::Null)
+}
+
 /// Refuses changing the skill `name` unless the person may see it and Carpathian didn't send
 /// it.
 async fn editable(shared: &Shared, field: &str, name: &str) -> Result<(), RpcError> {
-    let saved = shared.store.skills().await?;
-    let Some(info) = saved.iter().find(|info| info.skill.name == name) else {
-        return Err(not_found(field, name));
-    };
-    if !shown(shared, info).await? {
-        return Err(not_found(field, name));
-    }
-    if info.carpathian_level.is_some() {
+    if seen(shared, field, name).await?.carpathian_level.is_some() {
         return Err(crate::playbooks::read_only(field, name));
     }
     Ok(())
 }
 
+/// The saved skill `name`, or `SKILL_NOT_FOUND` at `field` when none is saved or the person
+/// may not see it.
+async fn seen(shared: &Shared, field: &str, name: &str) -> Result<SkillInfo, RpcError> {
+    let saved = shared.store.skills().await?;
+    let Some(info) = saved.into_iter().find(|info| info.skill.name == name) else {
+        return Err(not_found(field, name));
+    };
+    if !shown(&shared.account, &info).await? {
+        return Err(not_found(field, name));
+    }
+    Ok(info)
+}
+
 /// Whether the person may see `info`, asking Carpathian first when what the daemon knows is
 /// too old.
-async fn shown(shared: &Shared, info: &SkillInfo) -> Result<bool, RpcError> {
+async fn shown(account: &Account, info: &SkillInfo) -> Result<bool, RpcError> {
     let level = info.carpathian_level.as_deref();
-    account_admin::admit(&shared.account, &info.skill.category, level).await
+    account_admin::admit(account, &info.skill.category, level).await
 }
 
 /// `SKILL_NOT_FOUND` for `name`, which the param at `field` holds.

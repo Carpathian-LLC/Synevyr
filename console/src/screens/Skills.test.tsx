@@ -20,6 +20,7 @@ import {
   specsSent,
   title,
   type,
+  workspace,
 } from "../test-support";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
@@ -107,6 +108,52 @@ describe("Skills", () => {
     expect(screen.getByRole("alert").textContent).toBe(
       "Couldn't load the skills. Synevyr is not running.",
     );
+  });
+
+  const switchIn = (name: string) =>
+    cardOf(name).getByRole("switch", { name: "On in Project" }) as HTMLInputElement;
+
+  it("skills_switch_shows_whether_each_is_on_in_the_workspace", async () => {
+    answer("workspaces", () => [workspace({ skills_off: ["Tables"] })]);
+    await openSkills([skill({}), skill({ name: "Tables" })]);
+    expect(switchIn("Plain language").checked).toBe(true);
+    expect(switchIn("Tables").checked).toBe(false);
+  });
+
+  it("skills_switch_turned_off_tells_the_daemon_and_shows_it_off", async () => {
+    let off: string[] = [];
+    const sent: Record<string, unknown>[] = [];
+    answer("workspaces", () => [workspace({ skills_off: off })]);
+    answer("switch_skill", (args) => {
+      sent.push(args);
+      off = args["on"] ? [] : [String(args["name"])];
+      return null;
+    });
+    await openSkills([skill({})]);
+    fireEvent.click(switchIn("Plain language"));
+    await settle();
+    expect(sent).toEqual([{ name: "Plain language", workspace: 1, on: false }]);
+    expect(switchIn("Plain language").checked).toBe(false);
+  });
+
+  it("skills_switch_refused_says_why_on_that_skill", async () => {
+    answer("workspaces", () => [workspace()]);
+    refusing("switch_skill", "/name", "No skill is called Tables. Pick one from the skill list.");
+    await openSkills([skill({}), skill({ name: "Tables" })]);
+    fireEvent.click(switchIn("Tables"));
+    await settle();
+    expect(noteOf(switchIn("Tables"))).toBe(
+      "No skill is called Tables. Pick one from the skill list.",
+    );
+    expect(noteOf(switchIn("Plain language"))).toBe(
+      "When it's off, models working here don't see it.",
+    );
+  });
+
+  it("skills_with_no_workspace_shows_no_switch", async () => {
+    answer("workspaces", () => []);
+    await openSkills([skill({})]);
+    expect(cardOf("Plain language").queryByRole("switch")).toBeNull();
   });
 });
 

@@ -5,6 +5,9 @@
 #[cfg(test)]
 mod tests;
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use tauri::{App, Runtime};
 
 use crate::error::AppError;
@@ -14,14 +17,26 @@ pub const FAILED: i32 = 1;
 /// The message box's title. Its text is the error, which says what to do next.
 const TITLE: &str = "Synevyr couldn't start";
 
-/// Runs the startup `steps` on `app`. When one fails, nothing after it runs, its error goes to
-/// `show`, and the answer is false, so the caller can exit with [`FAILED`].
+/// Runs the startup `steps` on `app`. When one fails or panics, nothing after it runs, its
+/// error goes to `show`, and the answer is false, so the caller can exit with [`FAILED`]. On
+/// macOS the steps run inside the system's launch event, where a panic that got out would end
+/// the app with no message.
 pub fn started<R: Runtime>(
     app: &mut App<R>,
     steps: impl FnOnce(&mut App<R>) -> Result<(), AppError>,
     show: impl FnOnce(&str),
 ) -> bool {
-    steps(app).inspect_err(|error| show(&error.to_string())).is_ok()
+    // The app is never used again after a panic: the caller exits.
+    let outcome = catch_unwind(AssertUnwindSafe(|| steps(app)));
+    let outcome = outcome.unwrap_or_else(|payload| Err(AppError::Bug(said(&*payload))));
+    outcome.inspect_err(|error| show(&error.to_string())).is_ok()
+}
+
+/// What a panic said, when it said it in text.
+fn said(payload: &(dyn Any + Send)) -> String {
+    let text = payload.downcast_ref::<&str>().map(|text| (*text).to_owned());
+    let text = text.or_else(|| payload.downcast_ref::<String>().cloned());
+    text.unwrap_or_else(|| "it gave no details".to_owned())
 }
 
 /// Shows `message` in a system alert on macOS or a `MessageBoxW` on Windows, titled

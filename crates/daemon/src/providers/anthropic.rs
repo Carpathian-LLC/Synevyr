@@ -7,7 +7,7 @@ use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{Role, Wire};
 
-use super::conversation::{arguments_from, arguments_object};
+use super::conversation::{arguments_from, arguments_object, system_texts};
 use super::{
     CallTurn, Endpoint, Open, Progress, ReportFields, Request, Step, ToolCall, ToolOutcome, Turn,
     error_message, join, key_of, set_field, sse,
@@ -99,16 +99,7 @@ pub fn complete_request(
     endpoint: &Endpoint,
     request: &Request<'_>,
 ) -> RequestBuilder {
-    let system: Vec<&str> = request
-        .turns
-        .iter()
-        .filter_map(|turn| match turn {
-            Turn::Message(message) if message.role == Role::System => {
-                Some(message.content.as_str())
-            }
-            Turn::Message(_) | Turn::Calls(_) | Turn::Results(_) => None,
-        })
-        .collect();
+    let system = system_texts(request.turns);
     let messages: Vec<Value> = request.turns.iter().filter_map(message_of).collect();
     let reach = reach_of(request.model);
     let mut body = json!({

@@ -136,6 +136,24 @@ describe("Access", () => {
     expect(screen.queryByText(STALE)).not.toBeNull();
   });
 
+  it("access_page_stale_list_counts_down_until_the_levels_close", async () => {
+    accessDaemon(ladder(), true, true);
+    const closesAt = Math.floor(Date.now() / 1000) + 3 * 86_400 + 600;
+    answer("access", () => ({
+      signed_in: true,
+      stale: true,
+      levels: ladder(),
+      closes_at: closesAt,
+    }));
+    render(() => <App />);
+    await settle();
+    await press("Access");
+    const line =
+      "Synevyr can't reach Carpathian right now. Your levels stay open for 3 days while it keeps trying.";
+    expect(screen.queryByText(line)).not.toBeNull();
+    expect(screen.queryByText(STALE)).toBeNull();
+  });
+
   it("access_page_list_that_can_t_reach_carpathian_shows_only_the_plain_sentence", async () => {
     accessDaemon([]);
     answer("access", () => {

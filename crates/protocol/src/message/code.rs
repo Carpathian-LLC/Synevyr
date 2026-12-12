@@ -100,6 +100,8 @@ impl ErrorCode {
     pub const WORKSPACE_NOT_FOUND: Self = Self(1_801);
     /// Another workspace already has that name.
     pub const WORKSPACE_EXISTS: Self = Self(1_802);
+    /// No saved chat has that id.
+    pub const CHAT_NOT_FOUND: Self = Self(1_803);
     /// The person isn't signed in to a Carpathian account.
     pub const NOT_SIGNED_IN: Self = Self(1_900);
     /// Signing in to Carpathian didn't finish: the person declined, the time limit passed, or
@@ -175,6 +177,7 @@ impl ErrorCode {
             Self::WORKSPACE_FILE_NOT_FOUND => "WORKSPACE_FILE_NOT_FOUND",
             Self::WORKSPACE_NOT_FOUND => "WORKSPACE_NOT_FOUND",
             Self::WORKSPACE_EXISTS => "WORKSPACE_EXISTS",
+            Self::CHAT_NOT_FOUND => "CHAT_NOT_FOUND",
             Self::NOT_SIGNED_IN => "NOT_SIGNED_IN",
             Self::SIGN_IN_FAILED => "SIGN_IN_FAILED",
             Self::CARPATHIAN_UNREACHABLE => "CARPATHIAN_UNREACHABLE",

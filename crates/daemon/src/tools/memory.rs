@@ -1,6 +1,8 @@
-//! `memory.search` and `memory.suggest`: how a model reads the memories a person kept for its
-//! workspace and for the whole platform, and suggests new ones. A suggestion is stored as the
-//! model wrote it, only ever read back as text, and reaches no model until a person keeps it.
+//! `memory.search`, `memory.suggest`, `memory.save` and `memory.edit`: how a model reads the
+//! memories a person kept for its workspace and for the whole platform, suggests new ones,
+//! saves one to its workspace when the person asks, and changes one of its workspace's. A
+//! suggestion is stored as the model wrote it, only ever read back as text, and reaches no
+//! model until a person keeps it.
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +27,12 @@ pub(super) const MAX_FOUND: usize = 10;
 /// What goes back to the model when its suggestion is saved.
 const SUGGESTED: &str = "Suggested. A person decides whether to keep it.";
 
+/// What goes back to the model when its memory is saved.
+const SAVED: &str = "Saved as a memory of this workspace.";
+
+/// What goes back to the model when it changed a memory.
+const CHANGED: &str = "Changed. Later answers in this workspace see the new text.";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Query {
@@ -34,6 +42,13 @@ struct Query {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revision {
+    old: String,
     text: String,
 }
 
@@ -67,24 +82,7 @@ pub(super) async fn suggest(
     workspace: Option<u64>,
     arguments: &serde_json::Value,
 ) -> Result<String, String> {
-    let Draft { text } = arguments_of(Builtin::MemorySuggest, arguments)?;
-    if text.trim().is_empty() {
-        return Err("The memory needs text: one short fact.".to_owned());
-    }
-    if text.chars().count() > MAX_MEMORY_CHARS {
-        return Err(format!(
-            "The memory is longer than {MAX_MEMORY_CHARS} characters, so it wasn't suggested. \
-             Suggest one short fact."
-        ));
-    }
-    // Hidden text could say one thing to the person who decides to keep it and another to the
-    // models that read it later. Line breaks and tabs hide nothing.
-    if let Some(kind) = text.chars().filter(|c| !c.is_whitespace()).find_map(hidden) {
-        return Err(format!(
-            "The memory holds {}, so it wasn't suggested. Suggest plain text.",
-            hidden_kind(kind)
-        ));
-    }
+    let text = drafted(Builtin::MemorySuggest, arguments, ("suggested", "Suggest"))?;
     match store.suggest_memory(workspace, &text, MAX_SUGGESTIONS).await {
         Ok(Suggestion::Saved(_)) => Ok(SUGGESTED.to_owned()),
         Ok(Suggestion::Full) => Err(format!(
@@ -98,7 +96,93 @@ pub(super) async fn suggest(
     }
 }
 
-/// How the model is told which kind of hidden character its suggestion held.
+/// `memory.save`, as a kept memory of the answer's `workspace`. The text is saved as written,
+/// or refused whole, with the same checks a suggestion takes.
+pub(super) async fn save(
+    store: &Store,
+    workspace: Option<u64>,
+    arguments: &serde_json::Value,
+) -> Result<String, String> {
+    let text = drafted(Builtin::MemorySave, arguments, ("saved", "Save"))?;
+    if workspace.is_none() {
+        return Err("This answer has no workspace, so the memory wasn't saved. Suggest it with \
+                    memory_suggest instead."
+            .to_owned());
+    }
+    match store.write_memory(workspace, &text).await {
+        Ok(Some(_)) => Ok(SAVED.to_owned()),
+        Ok(None) => Err("This answer's workspace is gone, so nothing was saved.".to_owned()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// `memory.edit`: the kept memory of the answer's `workspace` whose text is `old`, rewritten
+/// as `text` with the checks a saved memory takes. A platform memory stays as the person wrote
+/// it, as a Library playbook does under `playbook.edit`.
+pub(super) async fn edit(
+    store: &Store,
+    workspace: Option<u64>,
+    arguments: &serde_json::Value,
+) -> Result<String, String> {
+    let Revision { old, text } = arguments_of(Builtin::MemoryEdit, arguments)?;
+    let text = checked(text, ("changed", "Write"))?;
+    let Some(workspace) = workspace else {
+        return Err("This answer has no workspace, so it has no memories to change.".to_owned());
+    };
+    let kept = store.memories(kept_for(Some(workspace))).await.map_err(|e| e.to_string())?;
+    let Some(found) = kept.iter().find(|memory| memory.text.trim() == old.trim()) else {
+        return Err(
+            "No kept memory has that text. Copy it as memory_search returned it.".to_owned()
+        );
+    };
+    if found.workspace.is_none() {
+        return Err("That's a platform memory, which the person changes in Platform. Save what's \
+                    new as a memory of this workspace with memory_save."
+            .to_owned());
+    }
+    match store.keep_memory(found.id, Some(text)).await {
+        Ok(Some(_)) => Ok(CHANGED.to_owned()),
+        Ok(None) => {
+            Err("That memory was forgotten while you worked, so nothing changed.".to_owned())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The text of a call of `tool`, or why it's refused, in `words`: how the refusal says what
+/// didn't happen, then the verb to try again with.
+fn drafted(
+    tool: Builtin,
+    arguments: &serde_json::Value,
+    words: (&str, &str),
+) -> Result<String, String> {
+    let Draft { text } = arguments_of(tool, arguments)?;
+    checked(text, words)
+}
+
+/// `text` when a memory may hold it, or why it's refused, in `words` as [`drafted`] takes them.
+fn checked(text: String, (done, again): (&str, &str)) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("The memory needs text: one short fact.".to_owned());
+    }
+    if text.chars().count() > MAX_MEMORY_CHARS {
+        return Err(format!(
+            "The memory is longer than {MAX_MEMORY_CHARS} characters, so it wasn't {done}. \
+             {again} one short fact."
+        ));
+    }
+    // Hidden text could say one thing to the person who reads it and another to the models
+    // that read it later. Line breaks and tabs hide nothing.
+    if let Some(kind) = text.chars().filter(|c| !c.is_whitespace()).find_map(hidden) {
+        return Err(format!(
+            "The memory holds {}, so it wasn't {done}. {again} plain text.",
+            hidden_kind(kind)
+        ));
+    }
+    Ok(text)
+}
+
+/// How the model is told which kind of hidden character its memory held.
 const fn hidden_kind(kind: Hidden) -> &'static str {
     match kind {
         Hidden::Control => "a control character, such as a terminal escape",

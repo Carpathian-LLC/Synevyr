@@ -23,10 +23,25 @@ pub(super) const MEMORY_SEARCH: &str = "Searches the memories a person kept for 
     and for every answer, including older ones the system message leaves out. Returns the kept \
     memories that hold any of the words, the best matches first.";
 
+pub(super) const MEMORY_EDIT: &str = "Changes a memory of this chat's workspace: give its text \
+    as memory_search returned it, and the new text. Use it to fix a memory that is wrong, out of \
+    date or unclear. A platform memory is changed by the person in Platform. Never write secrets \
+    or passwords.";
+
+pub(super) const MEMORY_SAVE: &str = "Saves one short fact as a memory of this chat's \
+    workspace, kept at once, so later answers in the workspace see it. Use it when the person \
+    asks you to remember something; otherwise suggest it with memory_suggest. Never save \
+    secrets or passwords.";
+
 pub(super) const MEMORY_SUGGEST: &str = "Suggests one short fact worth remembering in later \
     answers in this workspace, such as who the reader is or which tools the team runs. A person \
     decides whether to keep it; until then no answer sees it. Never suggest secrets or \
     passwords.";
+
+pub(super) const RUNS_LIST: &str = "Lists this workspace's most recent runs, newest first: \
+    each one's number, playbook, status, steps done, why it failed when it did, and when it \
+    started in Unix seconds. Give `playbook` for one playbook's runs. Read a run's steps with \
+    runs_read_output.";
 
 pub(super) const RUNS_READ_OUTPUT: &str = "Reads what a run of a Synevyr playbook produced: its \
     status, and each step's name, status and output. Give `step` for one step's alone; steps \
@@ -38,8 +53,10 @@ pub(super) const TIME_NOW: &str = "The current date and time: `utc` as RFC 3339 
     arguments.";
 
 pub(super) const WEB_FETCH: &str = "Fetches a web page over http or https and returns its \
-    readable text, with its title, the address it ended at after redirects, and its content \
-    type. Addresses on this machine or a private network are refused.";
+    readable text, with its title, its status, the address it ended at after redirects, and its \
+    content type. An error page, such as a 404 or 403, comes back with its status and text, and a \
+    site that can't be found or reached comes back with what happened, so either can go in your \
+    findings. Addresses on this machine or a private network are refused.";
 
 pub(super) const WORKSPACE_LIST: &str = "Lists the files in the workspace, a folder of files \
     kept between answers, with each one's path, size in bytes and when it last changed. Takes \

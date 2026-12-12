@@ -16,8 +16,7 @@ lcov.info
 # Python bytecode from the hooks
 __pycache__/
 
-# Hook state and personal Claude Code settings, which belong to one machine
-/.claude/hooks/.state/
+# Personal Claude Code settings, which belong to one machine
 /.claude/settings.local.json
 
 # Secrets never live in the repository: Synevyr keeps keys in the OS keychain

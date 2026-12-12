@@ -1,5 +1,6 @@
 //! Conformance: saving, listing and removing skills, the starters every new daemon has, the
-//! skills a playbook includes, and how a chat with that playbook carries each one's know-how.
+//! skills a playbook includes, how a chat with that playbook carries each one's know-how, and
+//! turning a skill off in one workspace.
 
 #![expect(
     clippy::unwrap_used,
@@ -12,7 +13,8 @@ use serde_json::Value;
 use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    ChatMessage, CompleteParams, PlaybookSpec, Role, SavePlaybookParams, SaveSkillParams, SkillSpec,
+    ChatMessage, CompleteParams, CreateWorkspaceParams, PlaybookSpec, Role, SavePlaybookParams,
+    SaveSkillParams, SkillSpec, SwitchSkillParams,
 };
 use synevyr_testkit::{Reply, TestDaemon, WORKSPACE, at, connected_daemon, refusal};
 
@@ -182,17 +184,14 @@ async fn skill_remove_deletes_it_and_an_unknown_name_is_not_found_at_the_name() 
 }
 
 #[tokio::test]
-async fn skill_remove_of_one_a_playbook_includes_is_in_use_and_names_the_playbooks() {
+async fn skill_remove_takes_it_out_of_every_playbook_that_includes_it() {
     let daemon = TestDaemon::start().await.unwrap();
     let mut client = daemon.client().await.unwrap();
     client.save_playbook(&analyst(&["Formula building"])).await.unwrap();
-    let error = client.remove_skill("Formula building").await.unwrap_err();
-    let error = error.rpc().unwrap();
-    assert_eq!((error.code, error.field()), (ErrorCode::SKILL_IN_USE, Some("/name")));
-    assert!(error.message.contains("Analyst, Spreadsheet helper"), "{error}");
-    client.remove_playbook("Analyst").await.unwrap();
-    client.remove_playbook("Spreadsheet helper").await.unwrap();
     client.remove_skill("Formula building").await.unwrap();
+    let playbooks = client.playbooks().await.unwrap().playbooks;
+    let analyst = playbooks.iter().find(|info| info.playbook.name == "Analyst").unwrap();
+    assert!(analyst.playbook.skills.is_empty(), "{:?}", analyst.playbook.skills);
 }
 
 #[tokio::test]
@@ -250,4 +249,60 @@ async fn session_complete_with_a_playbook_sends_each_skill_after_its_instruction
     );
     assert_eq!(system, Some(expected));
     assert_eq!(body["messages"][0]["role"], Value::from("system"));
+}
+
+/// A new workspace called Site, made through `client`.
+async fn site(client: &mut Client) -> u64 {
+    let params = CreateWorkspaceParams { name: "Site".into(), description: String::new() };
+    client.create_workspace(&params).await.unwrap().id
+}
+
+fn switch(name: &str, workspace: u64, on: bool) -> SwitchSkillParams {
+    SwitchSkillParams { name: name.into(), workspace, on }
+}
+
+#[tokio::test]
+async fn skill_switch_off_shows_on_the_workspace_and_on_takes_it_back() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut client = daemon.client().await.unwrap();
+    let site = site(&mut client).await;
+    client.switch_skill(&switch("Plain language", site, false)).await.unwrap();
+    let listed = client.workspaces().await.unwrap().workspaces;
+    let listed = listed.into_iter().find(|info| info.id == site).unwrap();
+    assert_eq!(listed.skills_off, ["Plain language"]);
+    client.switch_skill(&switch("Plain language", site, true)).await.unwrap();
+    let listed = client.workspaces().await.unwrap().workspaces;
+    assert!(listed.iter().all(|info| info.skills_off.is_empty()), "{listed:?}");
+}
+
+#[tokio::test]
+async fn skill_switch_of_an_unknown_skill_or_workspace_is_not_found_at_its_param() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let mut client = daemon.client().await.unwrap();
+    let site = site(&mut client).await;
+    let skill = client.switch_skill(&switch("Poetry", site, false)).await;
+    assert_eq!(refusal(skill), at(ErrorCode::SKILL_NOT_FOUND, "/name"));
+    let workspace = client.switch_skill(&switch("Plain language", site + 1, false)).await;
+    assert_eq!(refusal(workspace), at(ErrorCode::WORKSPACE_NOT_FOUND, "/workspace"));
+}
+
+#[tokio::test]
+async fn session_complete_in_a_workspace_leaves_out_a_skill_it_turned_off() {
+    let (_daemon, mut client, fake) =
+        connected_daemon(&["m1"], Reply::Text(vec!["Hi.".into()])).await;
+    client.save_skill(&new(logs())).await.unwrap();
+    client.save_playbook(&analyst(&["Log reading", "Plain language"])).await.unwrap();
+    client.switch_skill(&switch("Plain language", WORKSPACE, false)).await.unwrap();
+    let ask = CompleteParams {
+        model: None,
+        messages: vec![ChatMessage { role: Role::User, content: "Read this.".into(), echo: None }],
+        playbook: Some("Analyst".into()),
+        conversation: None,
+        workspace: Some(WORKSPACE),
+    };
+    client.complete(&ask, |_| {}, pending()).await.unwrap();
+    let body = fake.completions().into_iter().next().unwrap();
+    let system = body["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("## Skill: Log reading"), "{system}");
+    assert!(!system.contains("Plain language"), "{system}");
 }

@@ -1,14 +1,15 @@
-import { For, Show, createSignal, untrack } from "solid-js";
+import { type JSX, Show, createSignal, untrack } from "solid-js";
 
 import * as api from "../api";
 import { createFormFailure } from "../failure";
 import { useNav } from "../nav";
+import type { MapNode, RunMapModel } from "../runmap";
 import { useWorkspaces } from "../workspace";
 import { Button } from "./Button";
 import { Card } from "./Card";
-import { ChoiceGroup } from "./ChoiceGroup";
-import { SwitchField, TextField } from "./Field";
+import { SwitchField, SwitchInput, TextField } from "./Field";
 import { Notice } from "./Notice";
+import { RunMap } from "./RunMap";
 
 const INPUT = "/input";
 const TURNS = "/max_turns";
@@ -37,16 +38,34 @@ export type StartRun = (
 export interface LauncherProps {
   title: string;
   detail: string;
+  onClose: () => void;
+  children: JSX.Element;
+}
+
+export function Launcher(props: LauncherProps) {
+  return (
+    <Card
+      icon="play"
+      title={props.title}
+      detail={props.detail}
+      actions={<Button kind="quiet" icon="cross" label="Close" onClick={() => props.onClose()} />}
+    >
+      {props.children}
+    </Card>
+  );
+}
+
+export interface RunSetupProps {
+  map: RunMapModel;
   plays?: readonly api.PlaySpec[];
   nonstop?: string;
   start: StartRun;
-  onClose: () => void;
 }
 
 const saved = (play: api.PlaySpec) => play.automatic === true;
 const names = (plays: readonly api.PlaySpec[]) => plays.map((play) => play.name);
 
-export function Launcher(props: LauncherProps) {
+export function RunSetup(props: RunSetupProps) {
   const go = useNav();
   const workspaces = useWorkspaces();
   const [input, setInput] = createSignal("");
@@ -85,83 +104,67 @@ export function Launcher(props: LauncherProps) {
     }
   };
 
-  return (
-    <Card
-      icon="play"
-      title={props.title}
-      detail={props.detail}
-      actions={<Button kind="quiet" icon="cross" label="Close" onClick={() => props.onClose()} />}
-    >
-      <TextField
-        label="Input"
-        multiline
-        value={input()}
-        onInput={(value) => {
-          setInput(value);
-          failure.clearAt(INPUT);
-        }}
-        onSubmit={() => void start()}
-        placeholder="Enter to start, Shift and Enter for a new line"
-        error={failure.errorAt(INPUT)}
-      />
-      <TextField
-        label="Turns per step"
-        value={turns()}
-        onInput={(value) => {
-          setTurns(value);
-          failure.clearAt(TURNS);
-        }}
-        hint={`Leave it blank and each step answers once. Give a number from 1 to ${api.MAX_TURNS} and each step works toward its goal for up to that many turns, until the model reports the goal met.`}
-        error={failure.errorAt(TURNS)}
-      />
-      <Show
-        when={plays().length !== 1}
-        fallback={<AutomaticPlays plays={plays()} on={isOn} choose={choose} />}
-      >
-        <ChoiceGroup
-          label={NONSTOP}
-          more={
-            plays().length > 0 ? (
-              <AutomaticPlays plays={plays()} on={isOn} choose={choose} />
-            ) : undefined
-          }
-        >
-          <SwitchField
-            label={NONSTOP}
-            checked={everything()}
-            hint={props.nonstop ?? "Every Play runs automatically."}
-            onChange={runEverything}
+  const control = (node: MapNode) => (
+    <Show when={plays()[node.key]}>
+      {(play) => (
+        <label class="run-map-control">
+          <SwitchInput
+            label={`Run ${play().name} on Its Own`}
+            checked={isOn(play())}
+            disabled={saved(play())}
+            onChange={(on) => choose(play().name, on)}
           />
-        </ChoiceGroup>
+          <span>{saved(play()) ? "Always Runs on Its Own" : "Runs on Its Own"}</span>
+        </label>
+      )}
+    </Show>
+  );
+
+  return (
+    <>
+      <RunMap label="What will run" map={props.map} {...(props.plays ? { control } : {})} />
+      <Show when={plays().length !== 1}>
+        <SwitchField
+          label={NONSTOP}
+          checked={everything()}
+          hint={props.nonstop ?? "Every Play runs on its own."}
+          onChange={runEverything}
+        />
       </Show>
+      <div class="run-start">
+        <div class="run-start-input">
+          <TextField
+            label="Input"
+            multiline
+            value={input()}
+            onInput={(value) => {
+              setInput(value);
+              failure.clearAt(INPUT);
+            }}
+            onSubmit={() => void start()}
+            placeholder="Enter to start, Shift and Enter for a new line"
+            error={failure.errorAt(INPUT)}
+          />
+        </div>
+        <div class="run-start-turns">
+          <TextField
+            label="Turns per step"
+            value={turns()}
+            onInput={(value) => {
+              setTurns(value);
+              failure.clearAt(TURNS);
+            }}
+            hint={`Blank means one answer per step. Up to ${api.MAX_TURNS} lets a step keep working until its goal is met.`}
+            error={failure.errorAt(TURNS)}
+          />
+        </div>
+      </div>
       <div class="row">
         <Button kind="primary" icon="play" disabled={busy()} onClick={() => void start()}>
           Start Run
         </Button>
       </div>
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-    </Card>
-  );
-}
-
-interface AutomaticPlaysProps {
-  plays: readonly api.PlaySpec[];
-  on: (play: api.PlaySpec) => boolean;
-  choose: (name: string, on: boolean) => void;
-}
-
-function AutomaticPlays(props: AutomaticPlaysProps) {
-  return (
-    <For each={props.plays}>
-      {(play) => (
-        <SwitchField
-          label={`Run ${play.name} Automatically`}
-          checked={props.on(play)}
-          disabled={saved(play)}
-          hint={saved(play) ? "Saved to run automatically." : undefined}
-          onChange={(on) => props.choose(play.name, on)}
-        />
-      )}
-    </For>
+    </>
   );
 }

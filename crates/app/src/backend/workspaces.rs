@@ -3,8 +3,8 @@
 
 use synevyr_protocol::methods::{
     CreateWorkspaceParams, MakeWorkspacePathParams, MoveWorkspacePathParams, RenameWorkspaceParams,
-    SaveWorkspaceFileParams, WorkspaceFileParams, WorkspaceFilesResult, WorkspaceInfo,
-    WorkspaceParams, WorkspacePath, WorkspaceText,
+    SaveWorkspaceFileParams, SwitchSkillParams, WorkspaceFileParams, WorkspaceFilesResult,
+    WorkspaceInfo, WorkspaceParams, WorkspacePath, WorkspaceText,
 };
 
 use super::Backend;
@@ -30,6 +30,11 @@ impl Backend {
         params: &RenameWorkspaceParams,
     ) -> Result<(), CommandError> {
         Ok(self.client().await?.rename_workspace(params).await?)
+    }
+
+    /// Turns the skill `params` names off in its workspace, or back on.
+    pub async fn switch_skill(&self, params: &SwitchSkillParams) -> Result<(), CommandError> {
+        Ok(self.client().await?.switch_skill(params).await?)
     }
 
     /// Removes the workspace `params` names and deletes its folder.

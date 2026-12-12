@@ -139,6 +139,7 @@ export interface SwitchInputProps {
   checked: boolean | undefined;
   disabled?: boolean | undefined;
   invalid?: boolean | undefined;
+  label?: string | undefined;
   labelledBy?: string | undefined;
   describedBy?: string | undefined;
   ref?: (element: HTMLInputElement) => void;
@@ -157,6 +158,7 @@ export function SwitchInput(props: SwitchInputProps) {
       checked={props.checked ?? false}
       disabled={props.disabled === true || props.checked === undefined}
       aria-invalid={props.invalid === true ? "true" : undefined}
+      aria-label={props.label}
       aria-labelledby={props.labelledBy}
       aria-describedby={props.describedBy}
       onChange={(event) => props.onChange(event.currentTarget.checked)}

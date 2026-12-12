@@ -11,7 +11,6 @@ The full rules, each with its enforcer, are in `Documentation/agent/standards/co
 
 1. Search `Documentation/agent/indexes/functions.md` and the target crate for something that already does it.
 2. Decide which crate owns it using the dependency rules in `repository-layout.md`. Shared code goes in the lowest crate both callers depend on, never in a `utils` module.
-3. If the write hook reports a duplicate name, read the other function. Same job: call it or extract, then delete your copy.
 
 ## While writing
 

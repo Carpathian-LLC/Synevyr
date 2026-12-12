@@ -1,7 +1,7 @@
 //! The Synevyr API at `{issuer}/synevyr/v1`: the levels Carpathian offers, the person's
 //! entitlements, and applications.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use synevyr_protocol::methods::{AccountInfo, ApplyParams};
 
 use super::{Carpathian, CarpathianError, REQUEST_LIMIT, json_of};
@@ -15,7 +15,7 @@ struct Levels {
 }
 
 /// `GET /entitlements`: who's signed in, and their latest application for each level.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entitlements {
     /// The account's name and email.
     pub account: AccountInfo,

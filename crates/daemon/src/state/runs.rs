@@ -6,7 +6,7 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use synevyr_protocol::methods::{
     RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepStatus,
 };
@@ -198,6 +198,15 @@ impl Store {
         self.run(move |connection| finish(connection, key(id), status, error.as_deref())).await
     }
 
+    /// What run `id`'s first step worked on, or `None` when there is no run with that number.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn run_input(&self, id: u64) -> Result<Option<String>, StateError> {
+        self.run(move |connection| input_of(connection, key(id)).optional()).await
+    }
+
     /// One run with every step, or `None` when there is no run with that number.
     ///
     /// # Errors
@@ -208,15 +217,12 @@ impl Store {
             let Some(summary) = summary_of(connection, key(id))? else {
                 return Ok(None);
             };
-            let input =
-                connection.query_row("SELECT input FROM runs WHERE id = ?1", [key(id)], |row| {
-                    row.get(0)
-                })?;
+            let input = input_of(connection, key(id))?;
             let mut steps: Vec<RunStepInfo> = connection
                 .prepare(
                     "SELECT name, kind, requested_model, status, provider, model, output, error,
                      started_at, finished_at, playbook, goal_verdict, goal_reason, automatic,
-                     started_run FROM run_steps WHERE run = ?1
+                     started_run, box FROM run_steps WHERE run = ?1
                      ORDER BY position",
                 )?
                 .query_map([key(id)], step_of)?
@@ -291,6 +297,11 @@ impl Store {
         })
         .await
     }
+}
+
+/// What run `id`'s first step worked on.
+fn input_of(connection: &Connection, id: i64) -> Result<String, rusqlite::Error> {
+    connection.query_row("SELECT input FROM runs WHERE id = ?1", [id], |row| row.get(0))
 }
 
 /// Tidies the runs as the store opens: ends those a stopped daemon interrupted, then deletes

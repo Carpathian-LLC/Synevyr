@@ -72,6 +72,10 @@ pub(super) const MIGRATION: &str = "
     ALTER TABLE run_steps ADD COLUMN started_run INTEGER REFERENCES runs(id);
 ";
 
+/// The box of its workflow each step of a workflow's run belongs to, so a run's map can show
+/// where the run is. Steps from before have none.
+pub(super) const BOX_MIGRATION: &str = "ALTER TABLE run_steps ADD COLUMN box INTEGER";
+
 /// What saving a workflow did. A refused save changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkflowSave {

@@ -44,6 +44,7 @@ pub async fn status(call: &Call) -> Result<Value, RpcError> {
 pub async fn sign_in(call: &Call) -> Result<Value, RpcError> {
     let signed_in = call.shared.account.sign_in(sign_in_progress(call), &call.cancel).await;
     let account = signed_in.map_err(|error| failed(&error))?;
+    crate::account::kept::save(&call.shared).await;
     crate::content::refresh(&call.shared).await;
     result(methods::ACCOUNT_SIGN_IN, &account)
 }
@@ -55,6 +56,7 @@ pub async fn sign_in(call: &Call) -> Result<Value, RpcError> {
 /// Fails when the keychain entry can't be deleted.
 pub async fn sign_out(call: &Call) -> Result<Value, RpcError> {
     call.shared.account.sign_out().await.map_err(|error| failed(&error))?;
+    crate::account::kept::save(&call.shared).await;
     call.shared.downloads.forget();
     result(methods::ACCOUNT_SIGN_OUT, &Value::Null)
 }

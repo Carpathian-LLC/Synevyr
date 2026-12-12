@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """The text rules every Synevyr file and reply is held to, defined once.
 
-check_write.py applies them to what a tool writes and check_reply.py to what Claude says, so a
-rule tightened here tightens both. This file has to name what it bans, which is why check_write.py
-exempts the hooks folder.
+check_write.py applies them to what a tool writes. This file has to name what it bans, which is
+why check_write.py exempts the hooks folder.
 """
 import colorsys
 import math

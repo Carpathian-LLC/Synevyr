@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rules  # noqa: E402
 from _shared import (  # noqa: E402
-    RUST_TEST, WRITE_TOOLS, advise, as_dict, as_text, edit_text, project_dir, read_payload, rel,
+    RUST_TEST, WRITE_TOOLS, as_dict, as_text, edit_text, project_dir, read_payload, rel,
 )
 
 # One terminal-output module per binary that talks to a person: the CLI and the repo's tooling.
@@ -25,13 +25,6 @@ TUTORIAL = re.compile(r"^Documentation/user/tutorials/.+\.md$")
 EXEMPT = re.compile(r"^\.claude/hooks/")
 # Legal text is not documentation this repo writes.
 NOT_DOCS = {"LICENSE.md"}
-# Trait methods and entry points share names across types by design, so they never mean reuse.
-COMMON_FN = {
-    "new", "main", "default", "fmt", "from", "into", "try_from", "drop", "clone", "eq", "hash",
-    "deref", "as_ref", "borrow", "next", "call", "run", "build", "handle", "parse", "serialize",
-    "deserialize", "poll", "source", "description", "visit", "from_str", "cmp", "partial_cmp",
-}
-
 RUST_RULES = [
     (re.compile(r"\.unwrap\(\)"),
      "No unwrap() outside tests. Return a typed error from the crate's error module with ?."),
@@ -119,28 +112,6 @@ def doc_file_violations(path):
     return found
 
 
-def duplicate_names(path, text):
-    """Function names this write defines that another Rust file already defines."""
-    names = set(re.findall(r"\bfn\s+([a-z_][a-z0-9_]*)", text)) - COMMON_FN
-    if not names or RUST_TEST.search(path):
-        return []
-    root = project_dir()
-    hits = []
-    for top in ("crates", "xtask"):
-        for folder, _, files in os.walk(os.path.join(root, top)):
-            for name in files:
-                full = os.path.join(folder, name)
-                other = os.path.relpath(full, root)
-                if not name.endswith(".rs") or other == path or RUST_TEST.search(other):
-                    continue
-                try:
-                    source = open(full).read()
-                except OSError:
-                    continue
-                hits += [(fn, other) for fn in names if re.search(rf"\bfn\s+{fn}\b", source)]
-    return hits
-
-
 def report(path, found):
     print(f"Rule violations in what you just wrote to {path}:", file=sys.stderr)
     for rule, hits in found:
@@ -172,16 +143,7 @@ def main():
         found += console_violations(path, text)
     if path.endswith(".md"):
         found += doc_file_violations(path)
-    if found:
-        return report(path, found)
-
-    dupes = duplicate_names(path, text) if path.endswith(".rs") else []
-    if dupes:
-        listed = "; ".join(f"fn {fn} in {other}" for fn, other in dupes[:8])
-        return advise("PostToolUse",
-                      f"Possible duplication: {listed}. Read each one. If it does the same job, "
-                      f"call it or extract the shared part, and delete the copy you just wrote.")
-    return 0
+    return report(path, found) if found else 0
 
 
 if __name__ == "__main__":

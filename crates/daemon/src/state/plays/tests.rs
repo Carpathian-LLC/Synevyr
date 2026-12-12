@@ -1,6 +1,6 @@
-use synevyr_protocol::methods::{PlayKind, PlaySpec, RunPlaybookParams};
+use synevyr_protocol::methods::{PlayKind, PlaySpec, RunPlaybookParams, StepKind};
 
-use super::{AUTOMATIC_MIGRATION, PlayStart};
+use super::{AUTOMATIC_MIGRATION, PlayStart, REVIEW_MIGRATION};
 use crate::state::tests::migrated_before;
 use crate::state::{RunSetup, Store};
 
@@ -89,4 +89,45 @@ async fn playbook_run_naming_an_automatic_play_marks_only_that_step_automatic() 
     let unknown = RunPlaybookParams { automatic: vec!["Write".into(), "Nope".into()], ..params };
     let refused = store.start_playbook_run(&unknown, "app", RunSetup::default()).await.unwrap();
     assert_eq!(refused, PlayStart::NoAutomatic(1));
+}
+
+#[tokio::test]
+async fn review_migration_lets_a_store_from_before_it_keep_review_plays_and_steps() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("state.sqlite3");
+    migrated_before(&path, REVIEW_MIGRATION)
+        .execute_batch(
+            "INSERT INTO playbooks (name, description, instructions, model, updated_at)
+             VALUES ('Scan', '', '', NULL, 1);
+             INSERT INTO plays (playbook, position, name, kind, instructions, automatic)
+             VALUES ('Scan', 0, 'Look', 'model', 'Look.', 0);",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    store
+        .run(|c| {
+            c.execute_batch(
+                "INSERT INTO plays (playbook, position, name, kind, instructions, automatic)
+                 VALUES ('Scan', 1, 'Look back', 'review', '', 0);",
+            )
+        })
+        .await
+        .unwrap();
+    let kinds: Vec<PlayKind> = plays(&store, "Scan").await.iter().map(|p| p.kind).collect();
+    assert_eq!(kinds, [PlayKind::Model, PlayKind::Review]);
+    let params = RunPlaybookParams {
+        playbook: "Scan".into(),
+        play: None,
+        input: "the lab".into(),
+        max_turns: None,
+        workspace: None,
+        automatic: vec![],
+    };
+    let started = store.start_playbook_run(&params, "app", RunSetup::default()).await.unwrap();
+    let PlayStart::Started(_, steps) = started else { panic!("{started:?}") };
+    let kinds: Vec<StepKind> = steps.iter().map(|step| step.kind).collect();
+    assert_eq!(kinds, [StepKind::Model, StepKind::Review]);
+    let check: String =
+        store.run(|c| c.query_row("PRAGMA integrity_check", [], |r| r.get(0))).await.unwrap();
+    assert_eq!(check, "ok");
 }

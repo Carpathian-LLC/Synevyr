@@ -36,18 +36,22 @@ fn ico_sizes(ico: &[u8]) -> Vec<(u32, u32)> {
 
 // An ICNS file is a run of chunks, each a type and a length. The sizes macOS draws hold PNGs; the
 // rest are fixed squares.
-fn icns_png_sizes(icns: &[u8]) -> Vec<(u32, u32)> {
-    let mut sizes = Vec::new();
+fn icns_pngs(icns: &[u8]) -> Vec<&[u8]> {
+    let mut pngs = Vec::new();
     let mut at = 8;
     while at < icns.len() {
         let length = usize::try_from(read_u32_be(&icns[at + 4..at + 8])).unwrap();
         let data = &icns[at + 8..at + length];
         if data.starts_with(PNG_SIGNATURE) {
-            sizes.push(png_size(data));
+            pngs.push(data);
         }
         at += length;
     }
-    sizes
+    pngs
+}
+
+fn icns_png_sizes(icns: &[u8]) -> Vec<(u32, u32)> {
+    icns_pngs(icns).into_iter().map(png_size).collect()
 }
 
 fn picture_sizes(icon: &Path) -> Vec<(u32, u32)> {
@@ -98,4 +102,47 @@ fn config_icons_as_shipped_are_square_pictures() {
         assert_ne!(sizes, Vec::<(u32, u32)>::new());
         assert!(sizes.iter().all(|(width, height)| width == height), "{sizes:?}");
     }
+}
+
+// macOS draws an app icon as given, so the art keeps the margin Apple's grid leaves around the
+// body, 100 of every 1024 pixels on each side, or the Dock shows it larger than its neighbors.
+// The sizes the Dock and Finder draw large are checked; the smallest blur the edge too much.
+#[test]
+fn mac_icon_as_shipped_keeps_the_margin_the_dock_expects() {
+    let icns =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.icns")).unwrap();
+    let large = icns_pngs(&icns).into_iter().filter(|png| png_size(png).0 >= 128);
+    let mut checked = 0;
+    for png in large {
+        let image = tauri::image::Image::from_bytes(png).unwrap();
+        let side = image.width();
+        let (pixels, _) = image.rgba().as_chunks::<4>();
+        let alpha = |x: u32, y: u32| pixels[usize::try_from(y * side + x).unwrap()][3];
+        let (margin, body) = (side * 9 / 100, side * 11 / 100);
+        let edge = |at: u32| at < margin || at >= side - margin;
+        let bare = (0..side).all(|y| (0..side).all(|x| !(edge(x) || edge(y)) || alpha(x, y) < 128));
+
+        assert!(bare, "the {side}px icon draws inside its margin");
+        assert!(alpha(body, side / 2) >= 128, "the {side}px icon leaves too wide a margin");
+        checked += 1;
+    }
+    assert!(checked >= 4, "only {checked} large sizes in icon.icns");
+}
+
+// The Mac installer window shows the background art at the window's size, with the app on the
+// left and the Applications folder on the right of the arrow it draws, so a missing file fails
+// the bundle and a position outside the window hides an icon.
+#[test]
+fn installer_window_as_shipped_shows_its_art_with_the_app_left_of_applications() {
+    let context = shipped_context();
+    let dmg = &context.config().bundle.macos.dmg;
+    let art = dmg.background.as_ref().expect("the installer window has background art");
+    let bytes = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(art)).unwrap();
+    let size = &dmg.window_size;
+    let inside = |at: &tauri::utils::config::Position| at.x < size.width && at.y < size.height;
+
+    assert!(bytes.starts_with(b"MM\0*") || bytes.starts_with(b"II*\0"), "not a TIFF");
+    assert!(inside(&dmg.app_position), "the app sits outside the window");
+    assert!(inside(&dmg.application_folder_position), "Applications sits outside the window");
+    assert!(dmg.app_position.x < dmg.application_folder_position.x);
 }

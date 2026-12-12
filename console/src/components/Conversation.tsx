@@ -3,11 +3,12 @@ import { Show, onCleanup, onMount } from "solid-js";
 
 import { writtenSoFar } from "../text";
 import { Button } from "./Button";
+import { CopyButton } from "./CopyButton";
 import { TextField } from "./Field";
-import { Revealed } from "./Revealed";
+import { Markdown } from "./Markdown";
 import { Swap } from "./Swap";
 
-export function Conversation(props: ParentProps) {
+export function Conversation(props: ParentProps<{ short?: boolean }>) {
   let log: HTMLDivElement | undefined;
   let following = true;
 
@@ -31,6 +32,7 @@ export function Conversation(props: ParentProps) {
     <div
       ref={log}
       class="conversation"
+      classList={{ "conversation-short": props.short === true }}
       role="log"
       aria-label="Conversation"
       tabindex="0"
@@ -46,7 +48,7 @@ export function Conversation(props: ParentProps) {
 
 export interface MessageProps extends ParentProps {
   from: "you" | "model";
-  author: string;
+  author?: string;
   note?: string | undefined;
   mark?: JSX.Element;
   text: string;
@@ -61,13 +63,6 @@ export function Message(props: MessageProps) {
       class="message"
       classList={{ "message-you": props.from === "you", "message-model": props.from === "model" }}
     >
-      <div class="message-author">
-        <span>{props.author}</span>
-        <Show when={props.note}>
-          <span class="message-note">{props.note}</span>
-        </Show>
-        {props.mark}
-      </div>
       {props.children}
       <Show
         when={written() !== ""}
@@ -79,9 +74,21 @@ export function Message(props: MessageProps) {
           </Show>
         }
       >
-        <div class="message-text">
-          <Show when={props.from === "model"} fallback={props.text}>
-            <Revealed text={props.text} writing={props.writing} />
+        <Show when={props.from === "model"} fallback={<div class="message-text">{props.text}</div>}>
+          <div class="message-text message-markdown">
+            <Markdown text={written()} />
+          </div>
+        </Show>
+      </Show>
+      <Show when={props.from === "model"}>
+        <div class="message-foot">
+          <span class="message-author">{props.author}</span>
+          <Show when={props.note}>
+            <span class="message-note">{props.note}</span>
+          </Show>
+          {props.mark}
+          <Show when={written() !== "" && props.writing !== true}>
+            <CopyButton text={props.text} label="Copy Reply" />
           </Show>
         </div>
       </Show>
@@ -120,15 +127,9 @@ export function Composer(props: ComposerProps) {
       />
       <Swap
         when={props.busy}
-        fallback={
-          <Button kind="primary" onClick={() => props.onSend()}>
-            Send
-          </Button>
-        }
+        fallback={<Button kind="primary" icon="up" label="Send" onClick={() => props.onSend()} />}
       >
-        <Button kind="secondary" icon="stop" onClick={() => props.onStop()}>
-          Stop
-        </Button>
+        <Button kind="secondary" icon="stop" label="Stop" onClick={() => props.onStop()} />
       </Swap>
     </div>
   );

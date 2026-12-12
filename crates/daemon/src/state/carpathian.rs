@@ -1,6 +1,7 @@
 //! Migration 26 and the playbooks and skills Carpathian sends for the levels a person holds,
 //! kept beside the person's own with the level each came for. A person can use them but
-//! never change or delete them; only the next download does.
+//! never change or delete them; only the next download does. The levels Carpathian last
+//! confirmed are kept too, so a restart while offline keeps them open.
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use synevyr_protocol::methods::{PlaybookSpec, SkillSpec};
@@ -13,6 +14,16 @@ use super::{StateError, Store};
 pub(super) const MIGRATION: &str = "
     ALTER TABLE playbooks ADD COLUMN carpathian_level TEXT;
     ALTER TABLE skills ADD COLUMN carpathian_level TEXT;
+";
+
+/// The levels and entitlements Carpathian last confirmed for the account signed in, as JSON,
+/// and when, in seconds since the Unix epoch. One row at most.
+pub(super) const ACCESS_MIGRATION: &str = "
+    CREATE TABLE carpathian_access (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        confirmed    TEXT NOT NULL,
+        confirmed_at INTEGER NOT NULL
+    ) STRICT;
 ";
 
 /// A playbook or skill Carpathian sent, with the id of the level it came for.
@@ -34,6 +45,59 @@ pub struct Held {
 }
 
 impl Store {
+    /// Keeps `confirmed`, the levels and entitlements as JSON, confirmed at `confirmed_at`
+    /// seconds since the Unix epoch, in place of what was kept.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written.
+    pub async fn keep_access(
+        &self,
+        confirmed: String,
+        confirmed_at: i64,
+    ) -> Result<(), StateError> {
+        self.run(move |connection| {
+            connection.execute(
+                "INSERT INTO carpathian_access (id, confirmed, confirmed_at) VALUES (1, ?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET confirmed = ?1, confirmed_at = ?2",
+                params![confirmed, confirmed_at],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The levels kept by [`Store::keep_access`] and when Carpathian confirmed them, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn kept_access(&self) -> Result<Option<(String, i64)>, StateError> {
+        self.run(|connection| {
+            connection
+                .query_row(
+                    "SELECT confirmed, confirmed_at FROM carpathian_access WHERE id = 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+        })
+        .await
+    }
+
+    /// Deletes the levels kept by [`Store::keep_access`], as a sign-out does.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written.
+    pub async fn forget_access(&self) -> Result<(), StateError> {
+        self.run(|connection| {
+            connection.execute("DELETE FROM carpathian_access", [])?;
+            Ok(())
+        })
+        .await
+    }
+
     /// How many playbooks and skills from Carpathian the store holds, whatever level each came
     /// for.
     ///

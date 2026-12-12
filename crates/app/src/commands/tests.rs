@@ -682,12 +682,11 @@ fn remove_skill_takes_it_off_the_list() {
 }
 
 #[test]
-fn remove_skill_a_playbook_includes_fails_on_the_name_field_naming_the_playbook() {
+fn remove_skill_a_playbook_includes_takes_it_off_the_list() {
     let daemon = block_on(TestDaemon::start()).unwrap();
     let window = console(&daemon);
-    let error = invoke(&window, "remove_skill", json!({ "name": "Plain language" })).unwrap_err();
-    assert!(error["message"].as_str().unwrap().contains("Writer"), "{error}");
-    assert_eq!(failure(Err(error)), (ErrorCode::SKILL_IN_USE.0, Some("/name".to_owned())));
+    invoke(&window, "remove_skill", json!({ "name": "Plain language" })).unwrap();
+    assert!(!skill_names(&window).contains(&"Plain language".to_owned()));
 }
 
 #[test]

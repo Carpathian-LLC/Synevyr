@@ -1,18 +1,19 @@
 //! The role an answer is given in: a playbook, or none. A playbook's instructions go first,
-//! with its skills, the model is offered only its tools, and the tools it pre-authorizes run
-//! without asking a person. With no playbook the model is offered every tool, and every G2 and
-//! G3 call asks. Either way the memories a person kept for the answer's workspace and for every
-//! answer follow.
+//! with its skills, the model is offered only its tools and `skill.read`, so it can read any
+//! other skill it picks, and the tools it pre-authorizes run without asking a person. With no
+//! playbook the model is offered every tool, and every G2 and G3 call asks. Either way the
+//! memories a person kept for the answer's workspace and for every answer follow, and a skill
+//! the workspace turned off is left out.
 
 use serde_json::json;
-use synevyr_protocol::methods::{ChatMessage, MemoryInfo, Role as Speaker, SkillInfo, SkillSpec};
+use synevyr_protocol::methods::{ChatMessage, Role as Speaker, SkillInfo, SkillSpec};
 use synevyr_protocol::{ErrorCode, RpcError};
 
-use super::briefing::briefing;
+use super::briefing::{Readable, briefing};
 use super::{Halt, blocked, goal, helper};
 use crate::context::Shared;
 use crate::providers::ToolSpec;
-use crate::tools::{Builtin, Preauthorized, Registry, Tool};
+use crate::tools::{Builtin, Preauthorized, Registry, SkillTool, Tool};
 
 /// The loop's own reports, by the names the model calls them by: tools no playbook lists.
 const OWN: [&str; 3] = [goal::CALLED, blocked::CALLED, helper::CALLED];
@@ -49,22 +50,24 @@ impl Role {
         workspace: Option<u64>,
         recorded: &[String],
     ) -> Result<Self, Halt> {
-        let kept = shared.store.memories(crate::tools::kept_for(workspace)).await?;
         let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
             let tools = offering(shared, recorded, |_| true);
             return Ok(Self {
                 name: None,
-                instructions: briefed(shared, None, "", &kept, &tools).await?,
+                instructions: briefed(shared, None, "", workspace, &tools).await?,
                 model: None,
                 tools,
                 preauthorized: Preauthorized::default(),
             });
         };
         let playbook = crate::playbooks::usable(shared, "/playbook", name).await?.playbook;
-        let listed = |tool: &Tool| playbook.tools.iter().any(|listed| listed == tool.name());
+        let read = Builtin::Skill(SkillTool::Read).name();
+        let listed = |tool: &Tool| {
+            tool.name() == read || playbook.tools.iter().any(|listed| listed == tool.name())
+        };
         let tools = offering(shared, recorded, listed);
         let (name, instructions) = (Some(playbook.name.as_str()), &playbook.instructions);
-        let instructions = briefed(shared, name, instructions, &kept, &tools).await?;
+        let instructions = briefed(shared, name, instructions, workspace, &tools).await?;
         Ok(Self {
             preauthorized: Preauthorized::allowing(&playbook.preauthorized),
             name: Some(playbook.name),
@@ -169,27 +172,41 @@ fn offering(shared: &Shared, recorded: &[String], fits: impl Fn(&Tool) -> bool) 
 }
 
 /// The system message: the `instructions` of the playbook `name`, when there's one, the skills
-/// it includes and the `kept` memories, pointing at `memory.search` when `tools` offers it.
-/// `None` when it would be empty, as for an answer with no playbook and no kept memories.
+/// it includes, every other skill the person may use when `tools` offers `skill.read`, and the
+/// memories kept for `workspace` and for every answer, pointing at `memory.search` when `tools`
+/// offers it. A skill `workspace` turned off is left out. `None` when it would be empty, as for
+/// an answer with no playbook, no skills and no kept memories.
 async fn briefed(
     shared: &Shared,
     name: Option<&str>,
     instructions: &str,
-    kept: &[MemoryInfo],
+    workspace: Option<u64>,
     tools: &[ToolSpec],
 ) -> Result<Option<ChatMessage>, Halt> {
+    let kept = shared.store.memories(crate::tools::kept_for(workspace)).await?;
+    let off = shared.store.skills_off(workspace).await?;
     let included = match name {
         Some(name) => shared.store.included_skills(name).await?,
         None => Vec::new(),
     };
     let shown = |info: &SkillInfo| {
-        shared.account.admitted(&info.skill.category, info.carpathian_level.as_deref())
+        !off.contains(&info.skill.name)
+            && shared.account.admitted(&info.skill.category, info.carpathian_level.as_deref())
     };
     let skills: Vec<SkillSpec> =
         included.into_iter().filter(shown).map(|info| info.skill).collect();
+    let read = Builtin::Skill(SkillTool::Read).model_name();
+    let others: Vec<SkillSpec> = if tools.iter().any(|spec| spec.name == read) {
+        let saved = shared.store.skills().await?.into_iter().filter(shown);
+        let others = saved.filter(|info| !skills.iter().any(|skill| skill.name == info.skill.name));
+        others.map(|info| info.skill).collect()
+    } else {
+        Vec::new()
+    };
+    let readable = Some(Readable { skills: &others, read: &read });
     let search = Builtin::MemorySearch.model_name();
     let search = tools.iter().any(|spec| spec.name == search).then_some(search.as_str());
-    let content = briefing(instructions, &skills, kept, search);
+    let content = briefing(instructions, &skills, readable, &kept, search);
     Ok((!content.is_empty()).then_some(ChatMessage { role: Speaker::System, content, echo: None }))
 }
 

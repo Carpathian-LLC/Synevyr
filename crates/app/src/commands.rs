@@ -2,6 +2,7 @@
 //! work to [`Backend`], which reaches the daemon over the same protocol as every client.
 
 pub mod accounts;
+pub mod chats;
 pub mod improvements;
 pub mod integrations;
 pub mod library;
@@ -350,6 +351,7 @@ commands![
     workspaces::workspaces,
     workspaces::rename_workspace,
     workspaces::remove_workspace,
+    workspaces::switch_skill,
     workspaces::workspace_files,
     workspaces::read_workspace_file,
     workspaces::save_workspace_file,
@@ -358,6 +360,9 @@ commands![
     workspaces::delete_workspace_file,
     workspaces::clear_workspace,
     workspaces::open_workspace_folder,
+    chats::chats,
+    chats::chat,
+    chats::delete_chat,
     workflows::workflows,
     workflows::save_workflow,
     workflows::remove_workflow,

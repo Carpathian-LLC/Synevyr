@@ -7,7 +7,7 @@ use reqwest::{Client, RequestBuilder, Url};
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{Role, Wire};
 
-use super::conversation::arguments_object;
+use super::conversation::{arguments_object, system_texts};
 use super::{
     CallTurn, Endpoint, Progress, ProviderError, ReportFields, Request, Step, ToolCall,
     ToolOutcome, Turn, error_message, join, key_of, set_field, sse,
@@ -73,16 +73,8 @@ pub fn complete_request(
         .map_err(|()| ProviderError::Unexpected("the provider address has no path".to_owned()))?
         .push(&format!("{}:streamGenerateContent", request.model));
     url.query_pairs_mut().append_pair("alt", "sse");
-    let system: Vec<Value> = request
-        .turns
-        .iter()
-        .filter_map(|turn| match turn {
-            Turn::Message(message) if message.role == Role::System => {
-                Some(json!({ "text": message.content }))
-            }
-            Turn::Message(_) | Turn::Calls(_) | Turn::Results(_) => None,
-        })
-        .collect();
+    let system: Vec<Value> =
+        system_texts(request.turns).into_iter().map(|text| json!({ "text": text })).collect();
     let mut body = json!({ "contents": contents_of(request.turns) });
     if !system.is_empty() {
         set_field(&mut body, "systemInstruction", json!({ "parts": system }));

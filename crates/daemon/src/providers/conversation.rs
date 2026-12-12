@@ -2,7 +2,7 @@
 //! calls it makes, and the results sent back. Each wire format renders these its own way.
 
 use serde_json::{Value, json};
-use synevyr_protocol::methods::{ChatMessage, Wire};
+use synevyr_protocol::methods::{ChatMessage, Role, Wire};
 
 /// One completion to ask for: the model, the conversation so far, and the tools it may call.
 #[derive(Debug, Clone, Copy)]
@@ -107,6 +107,20 @@ impl CallTurn {
     pub(super) fn echo(&self, wire: Wire) -> Option<&[Value]> {
         self.echo.as_ref().filter(|echo| echo.wire == wire).map(|echo| echo.content.as_slice())
     }
+}
+
+/// The text of each system message in `turns`, in order. Every wire format sends these as one
+/// system instruction, since some models read only the first system message they're sent.
+pub(super) fn system_texts(turns: &[Turn]) -> Vec<&str> {
+    turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Message(message) if message.role == Role::System => {
+                Some(message.content.as_str())
+            }
+            Turn::Message(_) | Turn::Calls(_) | Turn::Results(_) => None,
+        })
+        .collect()
 }
 
 /// A call's arguments from the text the provider streamed. No text means no arguments, as

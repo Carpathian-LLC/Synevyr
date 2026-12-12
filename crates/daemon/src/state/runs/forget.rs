@@ -1,12 +1,13 @@
 //! Deleting finished runs: one at a time, every one in a workspace, or a workspace's own when
-//! the workspace goes. A run still going or waiting for an approval always stays.
+//! the workspace goes. A run still going or waiting for an approval always stays, so this also
+//! finds a workspace's runs still going, for `workspace.remove` to stop first.
 
 #[cfg(test)]
 mod tests;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::state::columns::key;
+use crate::state::columns::{key, unsigned};
 use crate::state::{StateError, Store};
 
 /// How deleting one run went.
@@ -55,6 +56,23 @@ impl Store {
             };
             transaction.commit()?;
             Ok(deleted)
+        })
+        .await
+    }
+
+    /// The id of every run in workspace `workspace` still going or waiting for an approval,
+    /// however old, for `workspace.remove` to stop before the workspace goes.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn going_runs(&self, workspace: u64) -> Result<Vec<u64>, StateError> {
+        self.run(move |connection| {
+            let sql = format!("SELECT id FROM runs WHERE workspace = ?1 AND NOT ({FINISHED})");
+            connection
+                .prepare(&sql)?
+                .query_map([key(workspace)], |row| row.get(0).map(unsigned))?
+                .collect()
         })
         .await
     }

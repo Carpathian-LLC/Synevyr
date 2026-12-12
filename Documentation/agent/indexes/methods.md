@@ -197,7 +197,7 @@ Deletes every finished run in one workspace. Runs still going or waiting for an 
 - Direction: request, client to daemon, answered with a response
 - Params: `ClearRunsParams`
 - Result: `none`
-- Errors: `NOT_NEGOTIATED` (1001)
+- Errors: `NOT_NEGOTIATED` (1001), `WORKSPACE_NOT_FOUND` (1801)
 - Taught in: [runs.md](../../user/tutorials/runs.md)
 
 ## `tool.list`
@@ -302,7 +302,7 @@ Replaces a workspace playbook's content with the Playbook Library playbook it's 
 
 ## `playbook.suggest`
 
-Asks a model to review a playbook, and a finished run that used it, and stores the changes it suggests to the description, instructions or skills for a person to keep or discard.
+Asks a model to review a playbook, and a finished run that used it, and stores the changes it suggests to the description, instructions, skills or Plays' instructions for a person to keep or discard.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `SuggestParams`
@@ -411,12 +411,22 @@ Saves a new or edited skill, never over another one. A rename moves every playbo
 
 ## `skill.remove`
 
-Deletes a skill no playbook includes.
+Deletes a skill, taking it out of every playbook that includes it.
 
 - Direction: request, client to daemon, answered with a response
 - Params: `RemoveSkillParams`
 - Result: `none`
-- Errors: `NOT_NEGOTIATED` (1001), `SKILL_NOT_FOUND` (1600), `SKILL_IN_USE` (1602), `READ_ONLY` (1906), `CARPATHIAN_UNREACHABLE` (1902)
+- Errors: `NOT_NEGOTIATED` (1001), `SKILL_NOT_FOUND` (1600), `READ_ONLY` (1906), `CARPATHIAN_UNREACHABLE` (1902)
+- Taught in: [skills.md](../../user/tutorials/skills.md)
+
+## `skill.switch`
+
+Turns a skill off in one workspace, or back on. A model working in the workspace neither sees an off skill listed nor reads it. `workspace.list` names the skills each workspace has off.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `SwitchSkillParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `SKILL_NOT_FOUND` (1600), `WORKSPACE_NOT_FOUND` (1801), `CARPATHIAN_UNREACHABLE` (1902)
 - Taught in: [skills.md](../../user/tutorials/skills.md)
 
 ## `memory.list`
@@ -578,6 +588,36 @@ Deletes every file and folder in a workspace.
 - Result: `none`
 - Errors: `NOT_NEGOTIATED` (1001), `WORKSPACE_NOT_FOUND` (1801)
 - Taught in: [workspaces.md](../../user/tutorials/workspaces.md)
+
+## `chat.list`
+
+Lists one workspace's saved chats, newest first.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ListChatsParams`
+- Result: `ChatsResult`
+- Errors: `NOT_NEGOTIATED` (1001), `WORKSPACE_NOT_FOUND` (1801)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md)
+
+## `chat.get`
+
+Opens one saved chat with every message in it.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ChatParams`
+- Result: `SavedChat`
+- Errors: `NOT_NEGOTIATED` (1001), `CHAT_NOT_FOUND` (1803)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md)
+
+## `chat.delete`
+
+Deletes one saved chat.
+
+- Direction: request, client to daemon, answered with a response
+- Params: `ChatParams`
+- Result: `none`
+- Errors: `NOT_NEGOTIATED` (1001), `CHAT_NOT_FOUND` (1803)
+- Taught in: [desktop-app.md](../../user/tutorials/desktop-app.md)
 
 ## `workflow.list`
 

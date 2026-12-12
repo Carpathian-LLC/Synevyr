@@ -53,16 +53,18 @@ Start a workflow and put the playbooks it runs on the canvas.
 
 In the app, choose **New Workflow**. Type `Nightly Check` in **Name** and `Tests the lab machine, then writes it up.` in **What it's for (optional)**. Then:
 
-1. The **Playbooks** card beside the canvas lists every playbook. Drag **Port Testing** onto the canvas, and its box shows where you drop it, with its name and how many Plays it holds, such as **3 Plays**. A long name is cut short on the box. Press a playbook in the list without dragging and its box goes in the next free spot.
+1. The **Playbooks** card beside the canvas lists every playbook in this workspace. A playbook in the Playbook Library shows here once you add it to the workspace. Drag **Port Testing** onto the canvas, and its box shows where you drop it, with its name and how many Plays it holds, such as **3 Plays**. A long name is cut short on the box. Press a playbook in the list without dragging and its box goes in the next free spot.
 2. Drag **Report writer** onto the canvas the same way.
 3. Choose **Add a Wait for My OK** above the canvas. Its box stops the run until you give your OK.
-4. Drag a box to move it. With the keyboard, press Tab until a box is picked, then use the arrow keys.
+4. Drag a box to move it. It lines up with the dots on the canvas as you let go. With the keyboard, press Tab until a box is picked, then use the arrow keys.
+
+To look around a big workflow, scroll the canvas, or drag an empty part of it. Choose **Zoom In** or **Zoom Out** above the canvas, or hold Command (Ctrl on Windows and Linux) and scroll, or pinch on a trackpad. The number between the zoom buttons shows how close you are, such as **100%**. **Fit to View** zooms out until every box shows. **Tidy Up** lines the boxes up in columns, each box one column to the right of the box its arrow comes from. Click an empty part of the canvas to unpick a box or an arrow.
 
 ## 3. Join boxes with arrows
 
-An arrow says where the run goes after a box. Each box has a dot on its right edge.
+An arrow says where the run goes after a box. Each box has a dot on its right edge, where its arrows leave, and a smaller dot on its left edge, where arrows come in.
 
-1. Drag from Port Testing's dot to the Report writer box. An arrow joins them, labeled **Always**, since it has no rules yet and a run takes it every time.
+1. Drag from Port Testing's dot to the Report writer box. A curved arrow joins them, from the dot to Report writer's left edge, labeled **Always**, since it has no rules yet and a run takes it every time.
 2. Drag from Port Testing's dot to the Wait for My OK box, so the scan has a second way to go.
 3. With the keyboard, press Enter on a dot, then Tab to the box it should lead to and press Enter. Press Esc to stop without joining.
 
@@ -137,9 +139,9 @@ The save stops with `error:` and the reason when:
 
 Run the workflow, and follow it box by box.
 
-In the app, open Nightly Check and choose **Run Workflow**. Type what the first box works on in **Input**, such as `the lab machine at 10.0.0.5`, and choose **Start Run**. The run's page opens.
+In the app, choose **Run** on Nightly Check's card on the Workflows page, or open it and choose **Run Workflow**. A card opens with a map of the workflow's boxes. Type what the first box works on in **Input**, such as `the lab machine at 10.0.0.5`, and choose **Start Run**. The run's page opens.
 
-Each box the run reaches is a step on that page. A playbook's box runs the playbook as a run of its own, and **Open Run** on its step opens that run. When it finishes, its last answer goes to the box each taken arrow leads to. Here Port Testing runs, and if its answer mentions `open port`, Report writer writes it up. If it doesn't, the Otherwise arrow is taken and the run waits for your OK.
+The run's page shows the workflow as you drew it, and each box lights up as the run reaches it. Select a box to read its steps beside the map. A playbook's box runs the playbook as a run of its own, and **Open Run** on its step opens that run. When it finishes, its last answer goes to the box each taken arrow leads to. Each box's run is told the workflow's name and the input you started the workflow with, along with the answer it was handed. Here Port Testing runs, and if its answer mentions `open port`, Report writer writes it up. If it doesn't, the Otherwise arrow is taken and the run waits for your OK.
 
 An arrow with You Decide stops the run and asks, such as **Go to Report writer?**, on **Approvals**. **Approve** takes the arrow and **Reject** leaves it, and the run goes on with any other arrows that were taken. A Wait for My OK box is different: rejecting it ends the run.
 
@@ -158,7 +160,7 @@ This calls `workflow.run`. A workflow with no boxes stops with `error: Nightly C
 
 Let the whole workflow go on its own, such as a test of your own infrastructure you want to run overnight.
 
-In the app, turn on **Run Without Stopping** before you choose **Start Run**. Its hint reads `Every box runs automatically. You Decide takes the first arrow that matches.` Every Play of every playbook runs automatically, so its tool calls run without asking at every grade and its Wait for my OK passes. Every Wait for My OK box passes on its own. Of a box's arrows with You Decide whose other rules match, the run takes the first one you drew.
+In the app, turn on **Run Without Stopping** before you choose **Start Run**. Its hint reads `Every box runs on its own. You Decide takes the first arrow that matches.` Every Play of every playbook runs automatically, so its tool calls run without asking at every grade and its Wait for my OK passes. Every Wait for My OK box passes on its own. Of a box's arrows with You Decide whose other rules match, the run takes the first one you drew.
 
 From a terminal, add `--automatic`:
 
@@ -221,4 +223,4 @@ Each refusal names the param it's about in its `data.field`:
 
 ## Keywords
 
-tutorial, workflows, workflow, Workflows page, This Workspace, New Workflow, Run Workflow, Delete Workflow, canvas, boxes, box, arrows, arrow, join boxes, connect boxes, drag a playbook, Playbooks card, Rules card, rules tray, arrow rules, drag a rule onto an arrow, Always, The Model Decides, What This Path Is For, You Decide, Go to, Answer Mentions, Words, File Exists, File Name, Otherwise, Remove Rule, Remove Arrow, Remove, Add a Wait for My OK, Wait for My OK, box places, branching, side by side, loops, 100 boxes, MAX_BOXES, Run Without Stopping, automatic, --automatic, Open Run, workflow's run, synevyr workflow list, synevyr workflow show, synevyr workflow save, synevyr workflow run, synevyr workflow remove, --replaces, --workspace, workflow JSON, workflow.list, workflow.get, workflow.save, workflow.run, workflow.remove, WORKFLOW_NOT_FOUND, WORKFLOW_EXISTS, PLAYBOOK_NOT_FOUND, protocol 2.5, workspace workflows
+tutorial, workflows, workflow, Workflows page, This Workspace, New Workflow, Run, Run Workflow, run map, box lights up, Delete Workflow, canvas, boxes, box, arrows, arrow, join boxes, connect boxes, drag a playbook, Playbooks card, Rules card, rules tray, arrow rules, drag a rule onto an arrow, Always, The Model Decides, What This Path Is For, You Decide, Go to, Answer Mentions, Words, File Exists, File Name, Otherwise, Remove Rule, Remove Arrow, Remove, Add a Wait for My OK, Wait for My OK, box places, branching, side by side, loops, 100 boxes, MAX_BOXES, Run Without Stopping, automatic, --automatic, Open Run, workflow's run, synevyr workflow list, synevyr workflow show, synevyr workflow save, synevyr workflow run, synevyr workflow remove, --replaces, --workspace, workflow JSON, workflow.list, workflow.get, workflow.save, workflow.run, workflow.remove, WORKFLOW_NOT_FOUND, WORKFLOW_EXISTS, PLAYBOOK_NOT_FOUND, protocol 2.5, workspace workflows

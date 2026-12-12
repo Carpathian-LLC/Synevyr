@@ -7,7 +7,7 @@ This is the documentation for people and agents building Synevyr. It holds the d
 Every change, by anyone, follows the same path:
 
 1. **Search first.** Check [indexes/](indexes/README.md) and the crate you're about to touch. Extend what exists.
-2. **Read the standard and load the skill for the area.** The edit hook refuses an edit until both happen.
+2. **Read the standard and load the skill for the area.**
 3. **Write the failing test first**, then the code.
 4. **Finish in the same change:** tests, a passing `cargo xtask check`, regenerated indexes, updated agent and user docs, and the feature's guided tutorial.
 5. **Get an independent review.** A `reviewer` agent reads every changed file at its final content. Until then the work is built, not reviewed.
@@ -42,13 +42,9 @@ Every change, by anyone, follows the same path:
 | Hook | When it runs | What it does |
 | --- | --- | --- |
 | `session_start.py` | Session start | Reports the branch, uncommitted work, the Rust toolchain and the palette gate |
-| `inject_rules.py` | Every prompt | Replays the last reply's violations, lists unverified and unreviewed changes, restates the hard rules |
-| `guard_bash.py` | Before a shell command | Refuses staging, committing, discarding uncommitted work, service control, bulk auto-fixes and shell writes to checked files |
-| `guard_edit.py` | Before a file write | Enforces the layout, no plans on disk, the palette gate, and that the agent making the edit loaded the `maintainer` skill and the area skill and read the area standard itself. Files under `.claude/` skip the skill and standard checks, so a broken skill can still be repaired. Refuses any write to the hooks' own state |
-| `check_write.py` | After a file write | Blocks writing-rule, Rust, console and doc-structure violations; flags possible duplicate functions |
-| `verification.py` | After a shell command | Records which changed files a passing check command has verified |
-| `review.py` | Before an agent launch | Refuses a reviewer launch without the `independent-review` skill or with a brief that carries a verdict; tracks which changed code files a reviewer has read |
-| `check_reply.py` | When a reply ends | Records reply violations and stops a "done" claim while verification or review is owed |
+| `guard_bash.py` | Before a shell command | Refuses staging, committing, discarding uncommitted work, service control and bulk auto-fixes |
+| `guard_edit.py` | Before a file write | Enforces the layout, no plans on disk, and the palette gate |
+| `check_write.py` | After a file write | Blocks writing-rule, Rust, console and doc-structure violations |
 
 The hooks have their own tests: `python3 .claude/hooks/selftest.py`.
 

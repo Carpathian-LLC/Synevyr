@@ -111,14 +111,6 @@ pub enum FetchError {
         /// The redirect status.
         status: u16,
     },
-    /// The site answered with an error status.
-    #[error("{url} answered {} {}. {}", status, reason_of(*status), hint_for(*status))]
-    Status {
-        /// The URL that answered.
-        url: String,
-        /// The HTTP status.
-        status: u16,
-    },
     /// The connection dropped while the body was arriving.
     #[error("the connection dropped while reading {url}: {detail}. Try again")]
     Interrupted {
@@ -136,6 +128,35 @@ pub enum FetchError {
     /// The HTTP client couldn't start, such as when the TLS backend fails to initialize.
     #[error("the web client could not start: {0}")]
     Client(String),
+}
+
+impl FetchError {
+    /// Whether this is what the site or the network did, such as a host no one can find or a
+    /// page that didn't load in time, rather than a fetch Synevyr refused to send. It's a
+    /// finding about the site, so the model hears it as an answer it can note.
+    #[must_use]
+    pub const fn is_finding(&self) -> bool {
+        matches!(
+            self,
+            Self::NotFound { .. }
+                | Self::Unreachable { .. }
+                | Self::Timeout { .. }
+                | Self::TooManyRedirects { .. }
+                | Self::BadRedirect { .. }
+                | Self::Interrupted { .. }
+        )
+    }
+}
+
+/// What an error status means and what the model can do about it, such as "The site answered
+/// 404 Not Found. The page isn't there; ...", or `None` for a status that isn't an error.
+#[must_use]
+pub fn status_note(status: u16) -> Option<String> {
+    let code = StatusCode::from_u16(status).ok();
+    let is_error = code.is_none_or(|code| code.is_client_error() || code.is_server_error());
+    let reason = reason_of(status);
+    let hint = hint_for(status);
+    is_error.then(|| format!("The site answered {status} {reason}. {hint}."))
 }
 
 /// The status's standard reason phrase, or nothing for a code without one.

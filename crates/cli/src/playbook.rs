@@ -107,7 +107,8 @@ pub struct SavePlaybook {
     #[arg(long)]
     model: Option<String>,
     /// A Play, repeated for each one in the order they run. Write model:NAME:INSTRUCTIONS
-    /// for model work, or approval:NAME to wait for your OK.
+    /// for model work, approval:NAME to wait for your OK, or review:NAME[:WHAT TO LOOK AT]
+    /// to have a model read the run so far and suggest changes to the playbook.
     #[arg(long = "play", value_name = "PLAY", value_parser = parse_play)]
     plays: Vec<PlaySpec>,
     /// One of the Plays, by name, that runs automatically every run: it doesn't stop for your
@@ -176,14 +177,19 @@ pub async fn playbook_command(home: &Home, command: PlaybookCommand) -> anyhow::
     }
 }
 
-/// A Play written as `--play` takes it: model:NAME:INSTRUCTIONS or approval:NAME.
+/// A Play written as `--play` takes it: model:NAME:INSTRUCTIONS, approval:NAME, or
+/// review:NAME with an optional :WHAT TO LOOK AT.
 fn parse_play(text: &str) -> Result<PlaySpec, String> {
     let mut parts = text.splitn(3, ':');
     let (kind, name, rest) = (parts.next().unwrap_or_default(), parts.next(), parts.next());
     let (kind, instructions) = match (kind, rest) {
         ("model", Some(instructions)) => (PlayKind::Model, instructions),
         ("approval", None) => (PlayKind::Approval, ""),
-        _ => return Err("Write a Play as model:NAME:INSTRUCTIONS or approval:NAME.".to_owned()),
+        ("review", focus) => (PlayKind::Review, focus.unwrap_or_default()),
+        _ => {
+            let forms = "model:NAME:INSTRUCTIONS, approval:NAME or review:NAME";
+            return Err(format!("Write a Play as {forms}."));
+        }
     };
     let name = name.unwrap_or_default().to_owned();
     Ok(PlaySpec { name, kind, instructions: instructions.to_owned(), automatic: false })

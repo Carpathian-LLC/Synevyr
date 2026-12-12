@@ -112,6 +112,10 @@ pub struct AccessResult {
     pub stale: bool,
     /// Every level, lowest rank first.
     pub levels: Vec<LevelInfo>,
+    /// When the levels Carpathian last confirmed close, in seconds since the Unix epoch, if it
+    /// stays out of reach until then (protocol 2.9). Present only while `stale`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes_at: Option<u64>,
 }
 
 /// Params of `access.apply`: the application, and every field Carpathian is sent.

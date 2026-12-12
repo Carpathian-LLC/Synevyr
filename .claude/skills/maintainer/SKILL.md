@@ -28,8 +28,8 @@ When you propose an option, say how it scores. When two pillars conflict, name t
 ## Before the first edit
 
 1. State the task, purpose and scope in one line, and open a todo list before reading or editing. Mark items done as you go and extend it as the code turns things up.
-2. Read the area's standard in `Documentation/agent/standards/`: `coding.md` for Rust, `testing.md` for tests, `documentation.md` and `tone-and-copy.md` for docs. The edit hook refuses an edit until the standard is read.
-3. Load the area skill: `rust-code`, `testing`, `protocol-change`, `docs-and-tutorials` or `console`. The edit hook refuses an edit until it is loaded.
+2. Read the area's standard in `Documentation/agent/standards/`: `coding.md` for Rust, `testing.md` for tests, `documentation.md` and `tone-and-copy.md` for docs.
+3. Load the area skill: `rust-code`, `testing`, `protocol-change`, `docs-and-tutorials` or `console`.
 4. Search before you write. Check `Documentation/agent/indexes/` for an existing function or method, then read the crate it would belong in. Extend what exists.
 5. Read the callers of a function before changing it.
 
@@ -58,7 +58,7 @@ When you propose an option, say how it scores. When two pillars conflict, name t
 A change is finished only when the same change carries all of it:
 
 1. Tests that fail without the change.
-2. A passing `cargo xtask check` for platform code, or `python3 .claude/hooks/selftest.py` for hooks, run exactly as written so the hook records it.
+2. A passing `cargo xtask check` for platform code, or `python3 .claude/hooks/selftest.py` for hooks, run exactly as written.
 3. Regenerated indexes, updated agent docs, and the user doc and guided tutorial for any user-facing behavior. Fix any doc the change contradicts.
 4. A finished `reviewer` agent that read every changed file at its final content. Load `independent-review` first.
 
@@ -66,7 +66,7 @@ A change is finished only when the same change carries all of it:
 
 - Before the check passes: "built, not verified".
 - Before review: "built, not reviewed".
-- Never relay a subagent's "done" or test counts as the state of the work. The Stop hook stops a reply that says done while either debt is open.
+- Never relay a subagent's "done" or test counts as the state of the work.
 
 ## Holding other agents to it
 

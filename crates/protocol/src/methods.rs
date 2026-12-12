@@ -7,6 +7,7 @@
 mod tests;
 
 mod accounts;
+mod chats;
 mod connect;
 mod content;
 mod daemon;
@@ -29,6 +30,10 @@ pub use accounts::{
     ACCOUNT_SIGN_OUT, ACCOUNT_STATUS, AccessResult, AccountInfo, AccountResult, ApplyParams,
     CARPATHIAN_SIGN_UP, LevelInfo, LevelStatus, MAX_APPLICATION_NAME_CHARS,
     MAX_APPLICATION_TEXT_CHARS, SignInProgressParams,
+};
+pub use chats::{
+    CHAT_DELETE, CHAT_GET, CHAT_LIST, ChatParams, ChatSummary, ChatsResult, ListChatsParams,
+    SavedChat,
 };
 pub use connect::{
     CONNECT_MODELS, CONNECT_PAIR_DECIDE, CONNECT_STATUS, CONNECT_TURN_OFF, CONNECT_TURN_ON,
@@ -65,14 +70,14 @@ pub use runs::{
 };
 pub use sessions::{CancelParams, ChatMessage, CompleteParams, CompleteResult, DeltaParams, Role};
 pub use skills::{
-    MadeIn, RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo,
-    SkillSpec, SkillsResult,
+    MadeIn, RemoveSkillParams, SKILL_LIST, SKILL_REMOVE, SKILL_SAVE, SKILL_SWITCH, SaveSkillParams,
+    SkillInfo, SkillSpec, SkillsResult, SwitchSkillParams,
 };
 pub use spec::{Direction, MethodSpec};
 pub use suggestions::{
-    ListSuggestionsParams, PLAYBOOK_SUGGEST, PlaybookChange, PlaybookText, SUGGESTION_DISCARD,
-    SUGGESTION_KEEP, SUGGESTION_LIST, SuggestParams, SuggestionInfo, SuggestionParams,
-    SuggestionsResult,
+    ListSuggestionsParams, PLAYBOOK_SUGGEST, PlayText, PlaybookChange, PlaybookText,
+    SUGGESTION_DISCARD, SUGGESTION_KEEP, SUGGESTION_LIST, SuggestParams, SuggestionInfo,
+    SuggestionParams, SuggestionsResult,
 };
 pub use tools::{
     AutoToolParams, CallGrant, CallStatus, DecideCallParams, Grade, GradeToolParams,
@@ -332,6 +337,7 @@ pub const CATALOG: &[MethodSpec] = &[
     skills::LIST,
     skills::SAVE,
     skills::REMOVE,
+    skills::SWITCH,
     memories::LIST,
     memories::KEEP,
     memories::WRITE,
@@ -348,6 +354,9 @@ pub const CATALOG: &[MethodSpec] = &[
     workspaces::MOVE,
     workspaces::DELETE,
     workspaces::CLEAR,
+    chats::LIST,
+    chats::GET,
+    chats::DELETE,
     workflows::LIST,
     workflows::GET,
     workflows::SAVE,

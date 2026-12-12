@@ -10,6 +10,7 @@ mod account_admin;
 mod addresses;
 mod carpathian;
 pub mod catalog;
+mod chat_history;
 pub mod connect;
 mod connect_admin;
 mod connection;

@@ -82,6 +82,15 @@ describe("Suggestions", () => {
     expect(screen.queryByText("The run buried its point.")).not.toBeNull();
   });
 
+  it("suggestions_card_shows_a_plays_instructions_beside_the_suggested_ones", async () => {
+    const was = { ...suggestion().was, plays: [{ name: "Draft", instructions: "Write it." }] };
+    const plays = [{ name: "Draft", instructions: "Write it in short lines." }];
+    waiting = [suggestion({ was, change: { plays } })];
+    await openSuggestions();
+    expect(side("Play: Draft", "Now").queryByText("Write it.")).not.toBeNull();
+    expect(side("Play: Draft", "Suggested").queryByText("Write it in short lines.")).not.toBeNull();
+  });
+
   it("suggestions_run_picker_lists_only_finished_runs_of_the_playbook", async () => {
     await openSuggestions();
     const picker = screen.getByLabelText<HTMLSelectElement>(RUN_FIELD);

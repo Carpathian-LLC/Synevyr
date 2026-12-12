@@ -42,12 +42,13 @@ impl Store {
         .await
     }
 
-    /// Adds `step` to the end of run `id`, pending, and returns its position.
+    /// Adds `step` to the end of run `id`, pending, as a step of the workflow's box `at`, and
+    /// returns its position.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be read or written.
-    pub async fn add_step(&self, id: u64, step: StepSpec) -> Result<usize, StateError> {
+    pub async fn add_step(&self, id: u64, at: u32, step: StepSpec) -> Result<usize, StateError> {
         self.run(move |connection| {
             let transaction = connection.transaction()?;
             let position: i64 = transaction.query_row(
@@ -56,6 +57,10 @@ impl Store {
                 |row| row.get(0),
             )?;
             insert_step(&transaction, key(id), position, &step)?;
+            transaction.execute(
+                "UPDATE run_steps SET box = ?3 WHERE run = ?1 AND position = ?2",
+                params![key(id), position, at],
+            )?;
             transaction.commit()?;
             Ok(position_of(position))
         })

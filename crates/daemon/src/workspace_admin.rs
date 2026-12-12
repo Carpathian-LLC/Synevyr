@@ -33,7 +33,7 @@ pub async fn create(call: &Call, params: CreateWorkspaceParams) -> Result<Value,
     let workspaces = call.shared.tools.workspaces();
     let made = workspaces.create(&call.shared.store, &name, &description).await;
     let (row, folder) = made.map_err(refused)?.ok_or_else(|| taken(&name))?;
-    result(methods::WORKSPACE_CREATE, &info(row, folder).await?)
+    result(methods::WORKSPACE_CREATE, &info(&call.shared.store, row, folder).await?)
 }
 
 /// Every workspace by name, with its folder and how much it holds. Deletes the folder of
@@ -46,7 +46,7 @@ pub async fn list(call: &Call) -> Result<Value, RpcError> {
     let every = call.shared.tools.workspaces().every(&call.shared.store).await?;
     let mut workspaces = Vec::with_capacity(every.len());
     for (row, folder) in every {
-        workspaces.push(info(row, folder).await?);
+        workspaces.push(info(&call.shared.store, row, folder).await?);
     }
     result(methods::WORKSPACE_LIST, &WorkspacesResult { workspaces })
 }
@@ -75,9 +75,8 @@ pub async fn rename(call: &Call, params: RenameWorkspaceParams) -> Result<Value,
 ///
 /// Fails with `WORKSPACE_NOT_FOUND` at `/workspace` when no workspace has the id.
 pub async fn remove(call: &Call, params: WorkspaceParams) -> Result<Value, RpcError> {
-    let runs = call.shared.store.runs(None, Some(params.workspace)).await?;
-    for run in runs.iter().filter(|run| run.finished_at.is_none()) {
-        crate::runs::stop(call, run.id).await?;
+    for run in call.shared.store.going_runs(params.workspace).await? {
+        crate::runs::stop(call, run).await?;
     }
     let workspaces = call.shared.tools.workspaces();
     if !workspaces.remove(&call.shared.store, params.workspace).await? {
@@ -204,14 +203,15 @@ async fn folder(call: &Call, id: u64) -> Result<Folder, RpcError> {
     found.map(|(_, folder)| folder).ok_or_else(|| not_found(id))
 }
 
-/// `row` with its folder and how much the folder holds.
-async fn info(row: WorkspaceRow, folder: Folder) -> Result<WorkspaceInfo, RpcError> {
+/// `row` with its folder, how much the folder holds and the skills it has turned off.
+async fn info(store: &Store, row: WorkspaceRow, folder: Folder) -> Result<WorkspaceInfo, RpcError> {
     let shown = folder.root().display().to_string();
     let usage = blocking(move || folder.usage()).await.map_err(refused)?;
     let files = u64::try_from(usage.files).unwrap_or(u64::MAX);
     let WorkspaceRow { id, name, description } = row;
     let (bytes, more) = (usage.bytes, usage.more);
-    Ok(WorkspaceInfo { id, name, description, folder: shown, files, bytes, more })
+    let skills_off = store.skills_off(Some(id)).await?;
+    Ok(WorkspaceInfo { id, name, description, folder: shown, files, bytes, more, skills_off })
 }
 
 /// `name` trimmed, or an error at `/name` when the daemon refuses it.

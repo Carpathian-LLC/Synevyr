@@ -1,8 +1,10 @@
 import { For, Show, createSignal } from "solid-js";
 
 import * as api from "../api";
+import { Button } from "../components/Button";
 import { Card, Row, RowList } from "../components/Card";
 import { Confirm } from "../components/Confirm";
+import { NewRun } from "../components/NewRun";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Progress, Tabs } from "../components/Stat";
@@ -28,6 +30,7 @@ export function Runs() {
   const [runs, { refetch }] = createWorkspaceRuns(choice);
   const [filter, setFilter] = createSignal<Filter>("all");
   const [failed, setFailed] = createSignal<string>();
+  const [starting, setStarting] = createSignal(false);
   every(LIVE_MS, () => void refetch());
 
   const all = () => api.loaded(runs) ?? [];
@@ -57,16 +60,26 @@ export function Runs() {
       title="Runs"
       lead="Runs in this workspace, newest first."
       actions={
-        <Show when={choice?.current() && finished().length > 0}>
-          <Confirm
-            label="Clear History"
-            confirm="Delete Finished Runs"
-            kind="secondary"
-            onConfirm={clear}
-          />
-        </Show>
+        <>
+          <Show when={choice?.current() && finished().length > 0}>
+            <Confirm
+              label="Clear History"
+              confirm="Delete Finished Runs"
+              kind="secondary"
+              onConfirm={clear}
+            />
+          </Show>
+          <Show when={choice?.current()}>
+            <Button kind="primary" icon="play" onClick={() => setStarting(true)}>
+              New Run
+            </Button>
+          </Show>
+        </>
       }
     >
+      <Show when={starting() && choice?.current()}>
+        {(current) => <NewRun workspace={current().id} onClose={() => setStarting(false)} />}
+      </Show>
       <StopFailures of={stopFailure} />
       <Show when={failed()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
       <Tabs tabs={tabs()} current={filter()} onSelect={setFilter} />
@@ -76,7 +89,9 @@ export function Runs() {
           fallback={
             <Show when={api.loaded(runs)}>
               <div class="empty">
-                {all().length === 0 ? "No runs yet. Start one from Playbooks." : "No runs match."}
+                {all().length === 0
+                  ? "No runs yet. Choose New Run to start one."
+                  : "No runs match."}
               </div>
             </Show>
           }

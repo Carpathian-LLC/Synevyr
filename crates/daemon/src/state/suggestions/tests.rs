@@ -1,7 +1,7 @@
-use synevyr_protocol::methods::{PlaybookChange, PlaybookSpec};
+use synevyr_protocol::methods::{PlayText, PlaybookChange, PlaybookSpec, StepKind};
 
 use super::{Keep, SuggestionDraft, editable_text};
-use crate::fixtures::playbook;
+use crate::fixtures::{playbook, spec};
 use crate::state::Store;
 
 /// A store holding a playbook called Editor, which includes the starter skill Plain language.
@@ -85,6 +85,27 @@ async fn keep_suggestion_after_the_playbook_was_saved_again_is_stale_and_changes
     assert_eq!(store.keep_suggestion(id).await.unwrap(), Keep::Stale);
     let held = store.playbook("Editor").await.unwrap().unwrap();
     assert_eq!(held.playbook.instructions, "Edited by a person.");
+}
+
+#[tokio::test]
+async fn keep_suggestion_of_play_instructions_changes_only_that_play() {
+    let store = Store::in_memory().unwrap();
+    let plays = [("Draft", StepKind::Model), ("Check", StepKind::Approval)];
+    let plays = [plays.as_slice(), &[("Look back", StepKind::Review)]].concat();
+    store.save_playbook(spec("Writer", &plays), None).await.unwrap();
+    let draft_play =
+        PlayText { name: "Draft".into(), instructions: "Draft in short lines.".into() };
+    let change = PlaybookChange { plays: vec![draft_play], ..PlaybookChange::default() };
+    let recorded = store.record_suggestion(draft(&store, "Writer", change).await).await;
+    let recorded = recorded.unwrap().unwrap();
+    let seen: Vec<&str> = recorded.was.plays.iter().map(|play| play.name.as_str()).collect();
+    assert_eq!(seen, ["Draft", "Look back"], "an approval has no instructions to change");
+    let Keep::Kept(kept) = store.keep_suggestion(recorded.id).await.unwrap() else {
+        panic!("the keep was refused");
+    };
+    let held: Vec<&str> =
+        kept.playbook.plays.iter().map(|play| play.instructions.as_str()).collect();
+    assert_eq!(held, ["Draft in short lines.", "", ""]);
 }
 
 #[tokio::test]

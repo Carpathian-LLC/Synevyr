@@ -2,7 +2,7 @@ use synevyr_protocol::methods::{MadeIn, SkillInfo, SkillSpec, StepKind};
 
 use super::MIGRATION;
 use crate::fixtures::spec;
-use crate::state::{MIGRATIONS, Removal, RunSetup, Store};
+use crate::state::{MIGRATIONS, RunSetup, Store};
 
 /// The skills the starter Writer includes, in the order a new store holds them.
 const WRITER: [&str; 4] =
@@ -105,21 +105,17 @@ async fn save_skill_over_a_name_another_skill_holds_changes_nothing() {
 }
 
 #[tokio::test]
-async fn remove_skill_a_playbook_includes_is_in_use_and_names_the_playbooks() {
+async fn remove_skill_takes_it_out_of_every_playbook_that_includes_it() {
     let store = Store::in_memory().unwrap();
     let mut researcher = store.playbook("Researcher").await.unwrap().unwrap().playbook;
     researcher.skills.push("Plain language".into());
     store.save_playbook(researcher, Some("Researcher")).await.unwrap();
-    let Removal::InUse(users) = store.remove_skill("Plain language").await.unwrap() else {
-        panic!("a skill two playbooks include was removed");
-    };
-    assert!(users.is_sorted(), "{users:?}");
-    assert!(users.contains(&"Researcher".to_owned()) && users.contains(&"Writer".to_owned()));
-    for user in &users {
-        store.remove_playbook(user).await.unwrap();
+    assert!(store.remove_skill("Plain language").await.unwrap());
+    for name in ["Researcher", "Writer"] {
+        let playbook = store.playbook(name).await.unwrap().unwrap().playbook;
+        assert!(!playbook.skills.contains(&"Plain language".to_owned()), "{name}");
     }
-    assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::Removed);
-    assert_eq!(store.remove_skill("Plain language").await.unwrap(), Removal::NotFound);
+    assert!(!store.remove_skill("Plain language").await.unwrap());
 }
 
 /// The number of a run of a one-Play playbook, so a skill can name the run it was made in.
@@ -146,8 +142,7 @@ async fn create_skill_lists_it_with_the_run_or_chat_that_made_it_in_no_playbook(
     assert_eq!(listed(&skills, "Notes").made_in, Some(chat));
     assert_eq!(listed(&skills, "Lists").made_in, Some(MadeIn::Chat(None)));
     assert_eq!(listed(&skills, "Plain language").made_in, None);
-    let in_use = store.remove_skill("Logs").await.unwrap();
-    assert_eq!(in_use, Removal::Removed, "a playbook included the skill a model made");
+    assert!(store.remove_skill("Logs").await.unwrap(), "the skill a model made was kept");
 }
 
 #[tokio::test]
@@ -179,4 +174,47 @@ async fn playbook_rename_keeps_its_skills() {
     editor.name = "Editor".into();
     store.save_playbook(editor, Some("Writer")).await.unwrap();
     assert_eq!(included(&store, "Editor").await, WRITER);
+}
+
+/// A new workspace's id, for the skills it turns off.
+async fn a_workspace(store: &Store, name: &str) -> u64 {
+    store.create_workspace(name, "").await.unwrap().unwrap().id
+}
+
+#[tokio::test]
+async fn switch_skill_turns_it_off_in_that_workspace_alone_and_back_on() {
+    let store = Store::in_memory().unwrap();
+    let (site, notes) = (a_workspace(&store, "Site").await, a_workspace(&store, "Notes").await);
+    store.switch_skill(site, "Plain language", false).await.unwrap();
+    store.switch_skill(site, "Plain language", false).await.unwrap();
+    assert_eq!(store.skills_off(Some(site)).await.unwrap(), ["Plain language"]);
+    assert!(store.skills_off(Some(notes)).await.unwrap().is_empty());
+    assert!(store.skills_off(None).await.unwrap().is_empty());
+    store.switch_skill(site, "Plain language", true).await.unwrap();
+    store.switch_skill(site, "Plain language", true).await.unwrap();
+    assert!(store.skills_off(Some(site)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_skill_off_follows_its_rename_and_goes_with_the_skill_or_the_workspace() {
+    let store = Store::in_memory().unwrap();
+    let (site, notes) = (a_workspace(&store, "Site").await, a_workspace(&store, "Notes").await);
+    store.switch_skill(site, "Plain language", false).await.unwrap();
+    store.switch_skill(site, "Source checking", false).await.unwrap();
+    store.switch_skill(notes, "Source checking", false).await.unwrap();
+    store.save_skill_over(skill("Clear writing"), Some("Plain language".into())).await.unwrap();
+    assert_eq!(store.skills_off(Some(site)).await.unwrap(), ["Clear writing", "Source checking"]);
+    assert!(store.remove_skill("Source checking").await.unwrap());
+    assert_eq!(store.skills_off(Some(site)).await.unwrap(), ["Clear writing"]);
+    assert!(store.remove_workspace(site).await.unwrap());
+    assert!(store.skills_off(Some(site)).await.unwrap().is_empty());
+    assert!(store.skills_off(Some(notes)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn switch_skill_off_for_a_skill_or_workspace_that_isnt_saved_fails() {
+    let store = Store::in_memory().unwrap();
+    let site = a_workspace(&store, "Site").await;
+    assert!(store.switch_skill(site, "Nothing", false).await.is_err());
+    assert!(store.switch_skill(site + 1, "Plain language", false).await.is_err());
 }

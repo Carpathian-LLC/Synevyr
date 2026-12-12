@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Button } from "../components/Button";
 import { CallCard, GoalReport } from "../components/CallCard";
 import { Card } from "../components/Card";
-import { Message } from "../components/Conversation";
+import { Composer, Conversation, Message } from "../components/Conversation";
 import { Decision } from "../components/Decision";
 import { SwitchField, TextField } from "../components/Field";
 import { Tabs } from "../components/Stat";
@@ -262,9 +262,41 @@ describe("palette", () => {
     expect(contrast(screen.getByText("U+202E"))).toBeGreaterThanOrEqual(BODY_TEXT_AA);
   });
 
-  it("model_reply_bubble_is_the_primary_blue", () => {
+  it("your_message_bubble_is_the_primary_blue_and_meets_body_text_aa", () => {
+    render(() => <Message from="you" author="You" text="Hi" />);
+    expect(backdrop(screen.getByText("Hi"))).toBe(token("--primary"));
+    expect(contrast(screen.getByText("Hi"))).toBeGreaterThanOrEqual(BODY_TEXT_AA);
+  });
+
+  it("model_reply_bubble_is_a_quiet_surface_not_the_primary_blue", () => {
     modelReply("Hello");
-    expect(backdrop(screen.getByText("Hello"))).toBe(token("--primary"));
+    expect(backdrop(screen.getByText("Hello"))).not.toBe(token("--primary"));
+  });
+
+  it("conversation_draws_no_box_around_the_messages", () => {
+    render(() => <Conversation>{null}</Conversation>);
+    const log = getComputedStyle(screen.getByRole("log"));
+    expect([log.borderTopWidth, log.backgroundColor]).toEqual(["0px", "rgba(0, 0, 0, 0)"]);
+  });
+
+  it("composer_send_and_stop_are_round_buttons", () => {
+    const busy = (value: boolean) =>
+      render(() => (
+        <Composer
+          value=""
+          busy={value}
+          onInput={() => undefined}
+          onSend={() => undefined}
+          onStop={() => undefined}
+        />
+      ));
+    busy(false);
+    busy(true);
+    for (const name of ["Send", "Stop"]) {
+      expect(getComputedStyle(screen.getByRole("button", { name })).borderTopLeftRadius).toBe(
+        "999px",
+      );
+    }
   });
 
   it("model_reply_text_on_its_bubble_meets_body_text_aa", () => {

@@ -1,6 +1,9 @@
 use serde_json::json;
 
-use super::{MadeIn, SKILL_REMOVE, SKILL_SAVE, SaveSkillParams, SkillInfo, SkillSpec};
+use super::{
+    MadeIn, SKILL_REMOVE, SKILL_SAVE, SKILL_SWITCH, SaveSkillParams, SkillInfo, SkillSpec,
+    SwitchSkillParams,
+};
 use crate::ErrorCode;
 use crate::message::decode;
 use crate::methods::CATALOG;
@@ -102,7 +105,7 @@ fn catalog_lists_the_skill_errors_each_method_can_return() {
     let errors = |name: &str| CATALOG.iter().find(|spec| spec.name == name).unwrap().errors;
     assert!(errors(SKILL_SAVE).contains(&ErrorCode::SKILL_EXISTS));
     assert!(errors(SKILL_REMOVE).contains(&ErrorCode::SKILL_NOT_FOUND));
-    assert!(errors(SKILL_REMOVE).contains(&ErrorCode::SKILL_IN_USE));
+    assert!(!errors(SKILL_REMOVE).contains(&ErrorCode::SKILL_IN_USE));
     assert!(errors(super::super::PLAYBOOK_SAVE).contains(&ErrorCode::SKILL_NOT_FOUND));
 }
 
@@ -118,4 +121,22 @@ fn catalog_lists_read_only_and_not_found_for_every_save_and_remove() {
     }
     assert!(errors(SKILL_SAVE).contains(&ErrorCode::SKILL_NOT_FOUND));
     assert!(errors(playbook_save).contains(&ErrorCode::PLAYBOOK_NOT_FOUND));
+}
+
+#[test]
+fn switch_skill_params_need_the_name_the_workspace_and_on() {
+    let wire = json!({"name": "Plain language", "workspace": 3, "on": false});
+    let params: SwitchSkillParams = decode(SKILL_SWITCH, wire).unwrap();
+    let expected = SwitchSkillParams { name: "Plain language".into(), workspace: 3, on: false };
+    assert_eq!(params, expected);
+    let missing = decode::<SwitchSkillParams>(SKILL_SWITCH, json!({"name": "A", "workspace": 3}));
+    assert!(missing.unwrap_err().to_string().contains("on"));
+}
+
+#[test]
+fn skill_switch_is_in_the_catalog_with_its_errors() {
+    let spec = CATALOG.iter().find(|spec| spec.name == SKILL_SWITCH).unwrap();
+    for code in [ErrorCode::SKILL_NOT_FOUND, ErrorCode::WORKSPACE_NOT_FOUND] {
+        assert!(spec.errors.contains(&code), "{code:?}");
+    }
 }

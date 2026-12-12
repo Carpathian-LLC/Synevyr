@@ -31,6 +31,29 @@ export interface ChatSession {
   decided: (call: api.ToolCall) => void;
   stop: () => void;
   clear: () => void;
+  conversation: Accessor<string>;
+  open: (saved: api.SavedChat) => void;
+}
+
+function exchangesOf(saved: api.SavedChat): Exchange[] {
+  return saved.messages.flatMap((message, at): Exchange[] => {
+    if (message.role !== "user") return [];
+    const next = saved.messages[at + 1];
+    const reply = next?.role === "assistant" ? next : undefined;
+    return [
+      {
+        id: crypto.randomUUID(),
+        message: message.content,
+        reply: reply?.content ?? "",
+        by: saved.model,
+        status: "done",
+        failure: "",
+        calls: [],
+        no_tools: false,
+        echo: reply?.echo,
+      },
+    ];
+  });
 }
 
 function history(exchanges: Exchange[]): api.ChatMessage[] {
@@ -73,7 +96,7 @@ export function createChat(): ChatSession {
   const [draft, setDraft] = createSignal("");
   const [exchanges, setExchanges] = createStore<Exchange[]>([]);
   const [request, setRequest] = createSignal<string>();
-  const [conversation, setConversation] = createSignal(crypto.randomUUID());
+  const [conversation, setConversation] = createSignal<string>(crypto.randomUUID());
   const refusal = createFormFailure(() => FIELDS);
 
   const choose = (next: string) => {
@@ -172,6 +195,15 @@ export function createChat(): ChatSession {
     setConversation(crypto.randomUUID());
   };
 
+  const open = (saved: api.SavedChat) => {
+    if (request() !== undefined) return;
+    setExchanges(exchangesOf(saved));
+    setConversation(saved.id);
+    setModel(saved.model);
+    setPlaybook(saved.playbook ?? "");
+    refusal.clear();
+  };
+
   return {
     model,
     choose,
@@ -187,5 +219,7 @@ export function createChat(): ChatSession {
     decided,
     stop,
     clear,
+    conversation,
+    open,
   };
 }

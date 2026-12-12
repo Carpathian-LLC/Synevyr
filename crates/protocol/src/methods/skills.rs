@@ -16,6 +16,8 @@ pub const SKILL_LIST: &str = "skill.list";
 pub const SKILL_SAVE: &str = "skill.save";
 /// Deletes a skill no playbook includes.
 pub const SKILL_REMOVE: &str = "skill.remove";
+/// Turns a skill off in one workspace, or back on.
+pub const SKILL_SWITCH: &str = "skill.switch";
 
 /// A skill, as `skill.save` takes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,8 +74,8 @@ pub struct SkillInfo {
 pub enum MadeIn {
     /// A step of the run with this number.
     Run(u64),
-    /// A chat, by the conversation id its client sent, or `None` when it sent none. The daemon
-    /// keeps no chats, so the id only tells one chat's skills from another's.
+    /// A chat, by the conversation id its client sent, or `None` when it sent none. The id
+    /// tells one chat's skills from another's.
     Chat(Option<String>),
 }
 
@@ -89,6 +91,18 @@ pub struct SkillsResult {
 pub struct RemoveSkillParams {
     /// The skill to delete.
     pub name: String,
+}
+
+/// Parameters of `skill.switch` (protocol 2.11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchSkillParams {
+    /// The skill, by name.
+    pub name: String,
+    /// The workspace, by id.
+    pub workspace: u64,
+    /// `false` turns the skill off there, so a model working in that workspace neither sees it
+    /// listed nor reads it. `true` turns it back on. Either one twice changes nothing.
+    pub on: bool,
 }
 
 pub(super) const LIST: MethodSpec = MethodSpec {
@@ -120,14 +134,29 @@ pub(super) const SAVE: MethodSpec = MethodSpec {
 pub(super) const REMOVE: MethodSpec = MethodSpec {
     name: SKILL_REMOVE,
     direction: Direction::Request,
-    summary: "Deletes a skill no playbook includes.",
+    summary: "Deletes a skill, taking it out of every playbook that includes it.",
     params: "RemoveSkillParams",
     result: "none",
     errors: &[
         ErrorCode::NOT_NEGOTIATED,
         ErrorCode::SKILL_NOT_FOUND,
-        ErrorCode::SKILL_IN_USE,
         ErrorCode::READ_ONLY,
+        ErrorCode::CARPATHIAN_UNREACHABLE,
+    ],
+};
+
+pub(super) const SWITCH: MethodSpec = MethodSpec {
+    name: SKILL_SWITCH,
+    direction: Direction::Request,
+    summary: "Turns a skill off in one workspace, or back on. A model working in the workspace \
+              neither sees an off skill listed nor reads it. `workspace.list` names the skills \
+              each workspace has off.",
+    params: "SwitchSkillParams",
+    result: "none",
+    errors: &[
+        ErrorCode::NOT_NEGOTIATED,
+        ErrorCode::SKILL_NOT_FOUND,
+        ErrorCode::WORKSPACE_NOT_FOUND,
         ErrorCode::CARPATHIAN_UNREACHABLE,
     ],
 };

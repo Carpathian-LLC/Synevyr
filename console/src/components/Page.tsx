@@ -3,7 +3,7 @@ import { Show } from "solid-js";
 
 export interface PageProps extends ParentProps {
   title: JSX.Element;
-  lead: JSX.Element;
+  lead?: JSX.Element;
   actions?: JSX.Element;
   fill?: boolean;
 }
@@ -17,7 +17,9 @@ export function Page(props: PageProps) {
             <h1 class="page-title" tabindex="-1">
               {props.title}
             </h1>
-            <p class="page-lead">{props.lead}</p>
+            <Show when={props.lead}>
+              <p class="page-lead">{props.lead}</p>
+            </Show>
           </div>
           <Show when={props.actions}>
             <div class="page-actions">{props.actions}</div>

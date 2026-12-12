@@ -1,10 +1,12 @@
-import { For, Show, createResource } from "solid-js";
+import { For, Show, createResource, createSignal } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
 import { Card, CardList } from "../components/Card";
+import { Launcher } from "../components/Launcher";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
+import { WorkflowLauncher } from "../components/WorkflowLauncher";
 import { useNav } from "../nav";
 import { plural } from "../text";
 import { useWorkspaces } from "../workspace";
@@ -20,6 +22,7 @@ export function Workflows() {
     () => current()?.id,
     (id) => api.workflows(id),
   );
+  const [launching, setLaunching] = createSignal<string>();
 
   return (
     <Page
@@ -33,6 +36,17 @@ export function Workflows() {
         </Show>
       }
     >
+      <Show when={(api.loaded(workflows) ?? []).find((one) => one.name === launching())} keyed>
+        {(spec) => (
+          <Launcher
+            title={`Run ${spec.name}`}
+            detail="The first box works on what you give it here."
+            onClose={() => setLaunching()}
+          >
+            <WorkflowLauncher workspace={current()?.id ?? 0} workflow={spec} />
+          </Launcher>
+        )}
+      </Show>
       <Show when={current()}>
         <Show when={api.loaded(workflows)}>
           {(list) => (
@@ -58,6 +72,14 @@ export function Workflows() {
                           <span class="card-detail">{playbooksIn(workflow)}</span>
                           <Button onClick={() => go({ to: "workflow", name: workflow.name })}>
                             Edit
+                          </Button>
+                          <Button
+                            kind="primary"
+                            icon="play"
+                            label={`Run ${workflow.name}`}
+                            onClick={() => setLaunching(workflow.name)}
+                          >
+                            Run
                           </Button>
                         </div>
                       }

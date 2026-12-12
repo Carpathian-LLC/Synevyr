@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 use synevyr_protocol::methods::{ListMemoriesParams, MAX_MEMORY_CHARS, MemoryInfo, MemoryState};
 
-use super::{MAX_FOUND, MAX_SUGGESTIONS, SUGGESTED, matching, search, suggest};
+use super::{
+    CHANGED, MAX_FOUND, MAX_SUGGESTIONS, SAVED, SUGGESTED, edit, matching, save, search, suggest,
+};
 use crate::state::Store;
 
 /// The workspace these tests' answers are given in, the first one [`working`] creates.
@@ -186,4 +188,70 @@ async fn suggest_for_a_workspace_since_removed_says_it_is_gone() {
     let why = suggest(&store, Some(9), &json!({ "text": "Rhyme." })).await.unwrap_err();
     assert!(why.contains("workspace is gone"), "{why}");
     assert_eq!(every(&store).await, []);
+}
+
+#[tokio::test]
+async fn save_keeps_the_text_in_the_chats_workspace_at_once() {
+    let store = working().await;
+    let said = save(&store, SITE, &json!({ "text": "Scope is 10.0.0.0/24." })).await;
+    assert_eq!(said.unwrap(), SAVED);
+    let saved = every(&store).await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        (saved[0].text.as_str(), saved[0].state),
+        ("Scope is 10.0.0.0/24.", MemoryState::Kept)
+    );
+    assert_eq!(saved[0].workspace, SITE);
+}
+
+#[tokio::test]
+async fn save_without_a_workspace_or_with_hidden_text_saves_nothing() {
+    let store = working().await;
+    let why = save(&store, None, &json!({ "text": "Use UTC." })).await.unwrap_err();
+    assert!(why.contains("workspace"), "{why}");
+    let why = save(&store, SITE, &json!({ "text": "Use\u{0} UTC." })).await.unwrap_err();
+    assert!(why.contains("control character"), "{why}");
+    assert!(save(&store, Some(9), &json!({ "text": "Rhyme." })).await.is_err());
+    assert_eq!(every(&store).await, []);
+}
+
+#[tokio::test]
+async fn edit_changes_the_text_of_a_kept_memory_of_its_workspace() {
+    let store = working().await;
+    store.write_memory(SITE, "Scope is 10.0.0.0/24.").await.unwrap().unwrap();
+    let change = json!({ "old": " Scope is 10.0.0.0/24. ", "text": "Scope is 10.0.0.0/16." });
+    assert_eq!(edit(&store, SITE, &change).await.unwrap(), CHANGED);
+    let saved = every(&store).await;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        (saved[0].text.as_str(), saved[0].state, saved[0].workspace),
+        ("Scope is 10.0.0.0/16.", MemoryState::Kept, SITE)
+    );
+}
+
+#[tokio::test]
+async fn edit_of_a_platform_memory_or_text_no_memory_holds_changes_nothing() {
+    let store = working().await;
+    store.write_memory(None, "Use UTC.").await.unwrap().unwrap();
+    let before = every(&store).await;
+    let why = edit(&store, SITE, &json!({ "old": "Use UTC.", "text": "Use CET." })).await;
+    assert!(why.unwrap_err().contains("platform memory"));
+    let why = edit(&store, SITE, &json!({ "old": "Use CET.", "text": "Use EST." })).await;
+    assert!(why.unwrap_err().starts_with("No kept memory has that text."));
+    assert_eq!(every(&store).await, before);
+}
+
+#[tokio::test]
+async fn edit_without_a_workspace_or_with_hidden_text_changes_nothing() {
+    let store = working().await;
+    store.write_memory(SITE, "Use UTC.").await.unwrap().unwrap();
+    let before = every(&store).await;
+    let change = json!({ "old": "Use UTC.", "text": "Use CET." });
+    assert!(edit(&store, None, &change).await.unwrap_err().contains("no workspace"));
+    let hidden = json!({ "old": "Use UTC.", "text": "Use\u{0} CET." });
+    let why = edit(&store, SITE, &hidden).await.unwrap_err();
+    assert!(why.contains("control character") && why.contains("wasn't changed"), "{why}");
+    let long = json!({ "old": "Use UTC.", "text": "a".repeat(MAX_MEMORY_CHARS + 1) });
+    assert!(edit(&store, SITE, &long).await.unwrap_err().contains("wasn't changed"));
+    assert_eq!(every(&store).await, before);
 }

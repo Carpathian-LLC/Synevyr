@@ -145,7 +145,7 @@ impl<'a> Walk<'a> {
             automatic: self.plan.automatic,
         };
         let driver = &self.driver;
-        let position = driver.shared.store.add_step(driver.id, step).await?;
+        let position = driver.shared.store.add_step(driver.id, to, step).await?;
         if self.plan.automatic {
             driver.passed(position, TAKEN).await?;
             return Ok(Ok(true));

@@ -40,6 +40,13 @@ pub enum AppError {
          id `{0}`. Install Synevyr again, then open it."
     )]
     NoTrayIcon(&'static str),
+    /// A startup step hit a bug and stopped, with what it said. Without this a launch from the
+    /// Dock, the Start menu or a desktop launcher would close without a word.
+    #[error(
+        "Synevyr hit a bug while it was starting ({0}). Open it again. If it stops again, send \
+         this message to Carpathian."
+    )]
+    Bug(String),
 }
 
 /// What to do when the window or the icon couldn't open: the Windows step on Windows, the

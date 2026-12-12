@@ -96,6 +96,22 @@ fn complete_request_without_tools_streams_the_conversation_and_asks_for_usage() 
 }
 
 #[test]
+fn complete_request_several_system_messages_sends_one_joined_first() {
+    let turns = [
+        message(Role::System, "brief"),
+        message(Role::System, "play"),
+        message(Role::User, "hi"),
+    ];
+    let request = Request { model: "m", turns: &turns, tools: &[] };
+    let body: Value = serde_json::from_str(&body_of(&endpoint(Wire::OpenAi, None), &request))
+        .unwrap();
+    assert_eq!(
+        body["messages"],
+        json!([{"role": "system", "content": "brief\n\nplay"}, {"role": "user", "content": "hi"}])
+    );
+}
+
+#[test]
 fn complete_request_to_mistral_leaves_out_stream_options_which_it_rejects() {
     let turns = [message(Role::User, "hi")];
     let request = Request { model: "m", turns: &turns, tools: &[] };

@@ -1,5 +1,8 @@
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use synevyr_sandbox::Folder;
+use tokio::time::Instant;
 
 use super::{OUTPUT_BYTES, command_run, read_capped};
 
@@ -47,6 +50,22 @@ async fn command_run_past_its_timeout_is_stopped_and_timed_out() {
 }
 
 #[tokio::test]
+async fn command_run_ends_by_its_timeout_when_a_program_it_started_holds_the_output_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let left_running = if cfg!(windows) {
+        "start /b ping -n 30 127.0.0.1 & echo started"
+    } else {
+        "sleep 30 & echo started"
+    };
+    let mut arguments = shell(left_running);
+    arguments["timeout_seconds"] = json!(1);
+    let bound = Duration::from_secs(10);
+    let output = tokio::time::timeout(bound, ran(&Folder::at(dir.path()), arguments)).await;
+    let output = output.expect("the call outlived its timeout");
+    assert!(output["stdout"].as_str().unwrap().contains("started"), "{output}");
+}
+
+#[tokio::test]
 async fn command_run_of_a_program_that_isnt_installed_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let missing = json!({ "program": "synevyr-no-such-program" });
@@ -66,9 +85,10 @@ async fn command_run_refuses_a_timeout_outside_one_to_six_hundred_seconds() {
 
 #[tokio::test]
 async fn read_capped_keeps_the_first_bytes_and_marks_the_rest_dropped() {
+    let later = Instant::now() + Duration::from_secs(60);
     let long = vec![b'a'; OUTPUT_BYTES + 10];
-    let (kept, truncated) = read_capped(Some(long.as_slice())).await;
+    let (kept, truncated) = read_capped(Some(long.as_slice()), later).await;
     assert_eq!((kept.len(), truncated), (OUTPUT_BYTES, true));
-    let (kept, truncated) = read_capped(Some(&b"short"[..])).await;
+    let (kept, truncated) = read_capped(Some(&b"short"[..]), later).await;
     assert_eq!((kept, truncated), (b"short".to_vec(), false));
 }

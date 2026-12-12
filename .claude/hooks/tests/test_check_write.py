@@ -1,5 +1,4 @@
 """check_write.py: what a tool wrote is held to the Rust, console and documentation rules."""
-import json
 import unittest
 
 import support
@@ -94,15 +93,10 @@ class CheckWriteTest(support.RepoCase):
     def test_copy_rules_apply_to_docs(self):
         self.assertBlocked("Documentation/user/a.md", "# A\n\nThe real answer." + DOC_END, "real")
 
-    def test_duplicate_function_name_is_flagged_without_blocking(self):
+    def test_a_clean_write_adds_nothing_to_the_context(self):
+        # A note on every write is read on every write, so a write that breaks no rule says nothing.
         self.write("crates/a/src/route.rs", "pub fn pick_endpoint() {}\n")
-        out = self.assertPasses("crates/b/src/lib.rs", "pub fn pick_endpoint() {}\n")
-        context = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("crates/a/src/route.rs", context)
-
-    def test_common_trait_names_are_not_flagged(self):
-        self.write("crates/a/src/x.rs", "fn new() {}\n")
-        self.assertEqual(self.assertPasses("crates/b/src/lib.rs", "fn new() {}\n"), "")
+        self.assertEqual(self.assertPasses("crates/b/src/lib.rs", "pub fn pick_endpoint() {}\n"), "")
 
     def test_hook_files_and_legal_text_are_exempt(self):
         self.assertPasses(".claude/hooks/x.py", "DASH = '—'\n")

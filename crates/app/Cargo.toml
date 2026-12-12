@@ -50,7 +50,7 @@ tauri-build.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 synevyr-testkit.workspace = true
-tauri = { workspace = true, features = ["test"] }
+tauri = { workspace = true, features = ["image-png", "test"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

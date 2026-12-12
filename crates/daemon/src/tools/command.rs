@@ -6,13 +6,14 @@
 mod tests;
 
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use synevyr_sandbox::Folder;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+use tokio::time::Instant;
 
 use super::builtin::{Builtin, MAX_OUTPUT_CHARS, arguments_of};
 use crate::cut::cap_chars;
@@ -64,6 +65,7 @@ pub(super) async fn command_run(folder: &Folder, arguments: &Value) -> Result<St
         return Err(format!("`timeout_seconds` must be from 1 to {MAX_SECONDS}."));
     }
     let started = Instant::now();
+    let deadline = started + Duration::from_secs(seconds);
     let mut child = Command::new(&program)
         .args(&args)
         .current_dir(folder.root())
@@ -73,9 +75,9 @@ pub(super) async fn command_run(folder: &Folder, arguments: &Value) -> Result<St
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Couldn't start `{program}`: {e}. Check it's installed."))?;
-    let stdout = tokio::spawn(read_capped(child.stdout.take()));
-    let stderr = tokio::spawn(read_capped(child.stderr.take()));
-    let ending = match tokio::time::timeout(Duration::from_secs(seconds), child.wait()).await {
+    let stdout = tokio::spawn(read_capped(child.stdout.take(), deadline));
+    let stderr = tokio::spawn(read_capped(child.stderr.take(), deadline));
+    let ending = match tokio::time::timeout_at(deadline, child.wait()).await {
         Ok(Ok(status)) => Ending::Exited(status.code()),
         Ok(Err(e)) => return Err(format!("Couldn't wait for `{program}`: {e}.")),
         Err(_) => {
@@ -90,9 +92,11 @@ pub(super) async fn command_run(folder: &Folder, arguments: &Value) -> Result<St
     Ok(command_report(ending, &stdout, &stderr, started.elapsed()).to_string())
 }
 
-/// What `stream` prints until it closes: its first [`OUTPUT_BYTES`], and whether more came.
-/// `None`, a stream never piped, printed nothing.
-async fn read_capped<R: AsyncRead + Unpin>(stream: Option<R>) -> Kept {
+/// What `stream` prints until it closes or `deadline` passes: its first [`OUTPUT_BYTES`], and
+/// whether more came. `None`, a stream never piped, printed nothing. The deadline matters when
+/// the program leaves something running that holds the stream open, which stopping the program
+/// doesn't stop.
+async fn read_capped<R: AsyncRead + Unpin>(stream: Option<R>, deadline: Instant) -> Kept {
     let mut kept = Vec::new();
     let mut truncated = false;
     let Some(mut stream) = stream else {
@@ -100,9 +104,9 @@ async fn read_capped<R: AsyncRead + Unpin>(stream: Option<R>) -> Kept {
     };
     let mut buffer = vec![0_u8; READ_BYTES];
     loop {
-        match stream.read(&mut buffer).await {
-            Ok(0) | Err(_) => return (kept, truncated),
-            Ok(read) => {
+        match tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await {
+            Ok(Ok(0) | Err(_)) | Err(_) => return (kept, truncated),
+            Ok(Ok(read)) => {
                 let take = read.min(OUTPUT_BYTES.saturating_sub(kept.len()));
                 kept.extend_from_slice(buffer.get(..take).unwrap_or_default());
                 truncated |= take < read;

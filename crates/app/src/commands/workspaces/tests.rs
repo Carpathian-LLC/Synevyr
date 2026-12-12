@@ -111,3 +111,16 @@ fn save_make_and_move_workspace_paths_change_what_workspace_files_lists() {
     let answer = invoke(&window, "make_workspace_path", taken);
     assert_eq!(failure(answer), (ErrorCode::INVALID_PARAMS.0, Some("/path".to_owned())));
 }
+
+#[test]
+fn switch_skill_off_shows_on_the_workspace_and_on_takes_it_back() {
+    let daemon = block_on(TestDaemon::start()).unwrap();
+    let (window, _) = console(&daemon);
+    let atlas = made(&window, "Atlas");
+    let off = json!({ "name": "Plain language", "workspace": atlas.id, "on": false });
+    invoke(&window, "switch_skill", off).unwrap();
+    assert_eq!(listed(&window)[0].skills_off, ["Plain language"]);
+    let on = json!({ "name": "Plain language", "workspace": atlas.id, "on": true });
+    invoke(&window, "switch_skill", on).unwrap();
+    assert!(listed(&window)[0].skills_off.is_empty());
+}

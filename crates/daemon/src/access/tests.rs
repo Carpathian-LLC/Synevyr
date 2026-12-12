@@ -4,7 +4,10 @@ use jiff::Timestamp;
 use synevyr_protocol::methods::LevelStatus;
 use tokio::time::Instant;
 
-use super::{Decided, Decision, ENTITLEMENT_MAX_AGE, Ladder, Level, PROPOSED, fresh};
+use super::{
+    Decided, Decision, ENTITLEMENT_MAX_AGE, Ladder, Level, OFFLINE_GRACE, PROPOSED, closes_at,
+    fresh, trusted,
+};
 
 /// The moment every expiry in these tests is measured against.
 const NOW: &str = "2026-12-09T12:00:00Z";
@@ -211,4 +214,22 @@ fn fresh_holds_until_the_max_age_passes() {
     let later = fetched + ENTITLEMENT_MAX_AGE + Duration::from_secs(1);
     assert!(!fresh(Some(fetched), later));
     assert!(!fresh(None, fetched));
+}
+
+#[test]
+fn trusted_holds_through_the_offline_grace_and_ends_after() {
+    let confirmed = now();
+    let grace = i64::try_from(OFFLINE_GRACE.as_secs()).unwrap();
+    let last = Timestamp::from_second(confirmed.as_second() + grace).unwrap();
+    assert!(trusted(Some(confirmed), last));
+    let after = Timestamp::from_second(confirmed.as_second() + grace + 1).unwrap();
+    assert!(!trusted(Some(confirmed), after));
+    assert!(!trusted(None, confirmed));
+}
+
+#[test]
+fn closes_at_is_the_end_of_the_offline_grace() {
+    let confirmed = now();
+    let grace = OFFLINE_GRACE.as_secs();
+    assert_eq!(closes_at(confirmed), u64::try_from(confirmed.as_second()).unwrap() + grace);
 }

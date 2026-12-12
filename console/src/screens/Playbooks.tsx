@@ -60,6 +60,8 @@ export function Playbooks(props: PlaybooksProps) {
     (all() ?? []).find(
       (playbook) => playbook.copied_from === library.name && playbook.workspace === current()?.id,
     );
+  const inLibrary = (playbook: api.Playbook) =>
+    (all() ?? []).some((other) => other.workspace == null && other.name === playbook.copied_from);
 
   const startName = (copy: Copying) => {
     const taken = (all() ?? []).map((playbook) => playbook.name);
@@ -130,7 +132,12 @@ export function Playbooks(props: PlaybooksProps) {
                         </Button>
                       </Show>
                       <Show
-                        when={scope === "library" && current() && playbook.gate?.granted !== false}
+                        when={
+                          scope === "library" &&
+                          current() &&
+                          playbook.gate?.granted !== false &&
+                          !copyIn(playbook)
+                        }
                       >
                         <Button
                           onClick={() => setCopying({ from: playbook, to: current() ?? null })}
@@ -138,7 +145,7 @@ export function Playbooks(props: PlaybooksProps) {
                           Add to This Workspace
                         </Button>
                       </Show>
-                      <Show when={scope === "workspace"}>
+                      <Show when={scope === "workspace" && !inLibrary(playbook)}>
                         <Button onClick={() => setCopying({ from: playbook, to: null })}>
                           Add to Playbook Library
                         </Button>

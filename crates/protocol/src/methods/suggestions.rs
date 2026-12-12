@@ -1,5 +1,5 @@
-//! Playbook suggestions: changes a model proposes to a playbook's description, instructions or
-//! skills after reviewing it and, when a person picks one, a finished run that used it
+//! Playbook suggestions: changes a model proposes to a playbook's description, instructions,
+//! skills or its Plays' instructions after reviewing it and, when a person picks one, a finished run that used it
 //! (protocol 1.6). A suggestion never touches the playbook's tools, pre-authorizations or
 //! model, and nothing changes until a person keeps it, as `agent-rbac.md` section 7 requires.
 
@@ -40,6 +40,19 @@ pub struct PlaybookText {
     pub instructions: String,
     /// The skills it includes, in order.
     pub skills: Vec<String>,
+    /// Its model and review Plays' instructions, in order (protocol 2.10). A client from
+    /// before then sends none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plays: Vec<PlayText>,
+}
+
+/// One Play's instructions, by its name (protocol 2.10).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayText {
+    /// The Play's name.
+    pub name: String,
+    /// What the model works toward, or for a review Play what it looks at.
+    pub instructions: String,
 }
 
 /// What a suggestion would change. A part left `None` stays as it is.
@@ -54,6 +67,10 @@ pub struct PlaybookChange {
     /// A new list of skills, each a saved skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
+    /// New instructions for some of its Plays, each named as it was (protocol 2.10). A Play
+    /// not named here stays as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plays: Vec<PlayText>,
 }
 
 /// A suggestion waiting for a person.
@@ -102,8 +119,8 @@ pub(super) const SUGGEST: MethodSpec = MethodSpec {
     name: PLAYBOOK_SUGGEST,
     direction: Direction::Request,
     summary: "Asks a model to review a playbook, and a finished run that used it, and stores \
-              the changes it suggests to the description, instructions or skills for a person \
-              to keep or discard.",
+              the changes it suggests to the description, instructions, skills or Plays' \
+              instructions for a person to keep or discard.",
     params: "SuggestParams",
     result: "SuggestionInfo",
     errors: &[

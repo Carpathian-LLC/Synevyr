@@ -11,6 +11,7 @@ fn workspace(more: bool) -> WorkspaceInfo {
         files: 3,
         bytes: 42,
         more,
+        skills_off: Vec::new(),
     }
 }
 

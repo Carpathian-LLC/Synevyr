@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""SessionStart. Runs the maintainer skill's session check so it is never skipped, and says
-which toolchains and gates are open before the first edit is attempted."""
+"""SessionStart. States the branch, the uncommitted files, the Rust toolchain and the palette
+gate, so the session starts knowing them without spending a tool call."""
 import os
 import shutil
 import sys
@@ -34,18 +34,15 @@ def main():
     read_payload(sys.stdin)
     branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
     dirty = changed_paths()
-    lines = ["SESSION HYGIENE, checked for you. Report it in one line, then start work."]
+    lines = ["Session check:"]
     if branch:
         lines.append(f"  Branch: {branch}")
     if dirty:
         more = f" and {len(dirty) - SHOWN} more" if len(dirty) > SHOWN else ""
-        lines.append(f"  {len(dirty)} uncommitted file(s): {', '.join(dirty[:SHOWN])}{more}. Tell "
-                     f"the user to commit before you edit, then continue without waiting.")
+        lines.append(f"  {len(dirty)} uncommitted file(s): {', '.join(dirty[:SHOWN])}{more}.")
     else:
         lines.append("  Working tree clean.")
-    lines += [toolchain_line(), palette_line(),
-              "  New topic: tell the user to run /clear. Long session on the same task: /compact.",
-              "  Load the `maintainer` skill before the first edit of any task."]
+    lines += [toolchain_line(), palette_line()]
     print("\n".join(lines))
     return 0
 

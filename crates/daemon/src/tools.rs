@@ -17,7 +17,9 @@ mod gate;
 mod integrated;
 mod math;
 mod memory;
+mod playbook;
 mod registry;
+mod runs;
 mod skill;
 #[cfg(test)]
 mod tests;
@@ -32,6 +34,7 @@ pub(crate) use integrated::{
 };
 pub(crate) use memory::kept_for;
 pub(crate) use registry::{Calling, Registry, Tool};
+pub(crate) use skill::SkillTool;
 use synevyr_protocol::methods::Grade;
 
 use crate::account::Account;

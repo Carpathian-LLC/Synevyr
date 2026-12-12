@@ -55,6 +55,10 @@ pub struct WorkspaceInfo {
     pub bytes: u64,
     /// Whether the count stopped early, so it holds more than this.
     pub more: bool,
+    /// The skills turned off in it with `skill.switch`, by name (protocol 2.11). Empty when
+    /// none are, and from a daemon before 2.11.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_off: Vec<String>,
 }
 
 /// Result of `workspace.list`.

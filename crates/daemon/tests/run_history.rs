@@ -14,8 +14,8 @@ use synevyr_protocol::methods::{
     CreateWorkspaceParams, RunPlaybookParams, RunStatus, RunSummary, WorkspaceParams,
 };
 use synevyr_testkit::{
-    FakeProvider, Reply, TestDaemon, at, code, connected_daemon, model_play, playbook_of, refusal,
-    run_of, wait_play, watched,
+    FakeProvider, Reply, TestDaemon, WORKSPACE, at, code, connected_daemon, model_play,
+    playbook_of, refusal, run_of, wait_play, watched,
 };
 
 /// Makes workspace `name` and returns its id.
@@ -99,12 +99,37 @@ async fn run_clear_deletes_the_workspaces_finished_runs_and_keeps_the_rest() {
 }
 
 #[tokio::test]
+async fn run_clear_for_a_missing_workspace_is_workspace_not_found() {
+    let (_daemon, mut client, _fake) = daemon_with_playbooks().await;
+    assert_eq!(code(client.clear_runs(99).await), ErrorCode::WORKSPACE_NOT_FOUND);
+}
+
+#[tokio::test]
 async fn playbook_run_without_a_workspace_is_invalid_params_at_workspace() {
     let (_daemon, mut client, _fake) = daemon_with_playbooks().await;
     let params = RunPlaybookParams { workspace: None, ..run_of("done", "x") };
     let refused = refusal(client.run_playbook(&params).await);
     assert_eq!(refused, at(ErrorCode::INVALID_PARAMS, "/workspace"));
     assert_eq!(listed(&mut client, None).await, Vec::<u64>::new());
+}
+
+/// How many of the newest runs `run.list` returns.
+const LISTED: usize = 100;
+
+#[tokio::test]
+async fn workspace_remove_with_a_running_run_older_than_the_runs_listed_stops_and_deletes_it() {
+    let (_daemon, mut client, _fake) =
+        connected_daemon(&["m1"], Reply::Hold(vec!["a".into()])).await;
+    let long = playbook_of("long", &[], vec![model_play("Draft", "Write it.")]);
+    client.save_playbook(&long).await.unwrap();
+    client.save_playbook(&playbook_of("held", &[], vec![wait_play("Check")])).await.unwrap();
+    let running = client.run_playbook(&run_of("long", "x")).await.unwrap().id;
+    for _ in 0..LISTED {
+        let (newer, _) = ran_in(&mut client, "held", WORKSPACE).await;
+        client.cancel_run(newer).await.unwrap();
+    }
+    client.remove_workspace(&WorkspaceParams { workspace: WORKSPACE }).await.unwrap();
+    assert_eq!(code(client.run(running).await), ErrorCode::RUN_NOT_FOUND);
 }
 
 #[tokio::test]

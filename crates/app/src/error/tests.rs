@@ -24,6 +24,12 @@ fn no_tray_icon_says_to_install_synevyr_again() {
     says_what_to_do_next(&AppError::NoTrayIcon("synevyr"), "Install Synevyr again, then open it.");
 }
 
+#[test]
+fn bug_at_start_says_to_open_synevyr_again_and_send_the_message() {
+    let error = AppError::Bug("the store broke".to_owned());
+    says_what_to_do_next(&error, "If it stops again, send this message to Carpathian.");
+}
+
 #[cfg(not(windows))]
 #[test]
 fn window_error_says_to_restart_then_open_synevyr_again() {

@@ -19,6 +19,10 @@ pub enum PlayKind {
     Model,
     /// The run waits for a person's OK before it goes on.
     Approval,
+    /// A model reads the run so far and suggests changes to the playbook, which wait for a
+    /// person to keep or discard (protocol 2.7). Its instructions, when it has any, say what
+    /// to look at. The input passes on unchanged.
+    Review,
 }
 
 /// One Play of a playbook, such as `Read ports`.

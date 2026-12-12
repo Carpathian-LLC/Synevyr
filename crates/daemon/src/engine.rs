@@ -8,6 +8,7 @@
 mod approval;
 mod helper;
 mod model_step;
+mod review;
 mod steering;
 #[cfg(test)]
 mod tests;
@@ -145,7 +146,9 @@ pub async fn resume(shared: &Arc<Shared>) -> Result<(), StateError> {
     for plan in shared.store.waiting_runs().await? {
         match plan.steps.get(plan.from).map(|step| step.kind) {
             Some(StepKind::Model) => resume_call(shared, plan).await?,
-            Some(StepKind::Approval) | None => drive_in_background(shared, plan, Entry::Waiting),
+            Some(StepKind::Approval | StepKind::Review) | None => {
+                drive_in_background(shared, plan, Entry::Waiting);
+            }
         }
     }
     Ok(())
@@ -265,14 +268,21 @@ impl Driver<'_> {
         input: String,
         mut pending: Option<Pending>,
     ) -> Result<Option<End>, StateError> {
+        // A run picked back up past its first step reads its task from the store.
+        let task = match from {
+            0 => input.clone(),
+            _ => self.shared.store.run_input(self.id).await?.unwrap_or_else(|| input.clone()),
+        };
         let mut carry = input;
         for (position, step) in steps.iter().enumerate().skip(from) {
             let outcome = match (step.kind, pending.take()) {
                 (StepKind::Model, Some(Pending::Tool(resumed))) => {
-                    self.model_step(position, step, &carry, Some(resumed)).await?
+                    let work = handed(steps, position, &task, &carry);
+                    self.model_step(position, step, &work, Some(resumed)).await?
                 }
                 (StepKind::Model, None | Some(Pending::Approval(_))) => {
-                    self.model_step(position, step, &carry, None).await?
+                    let work = handed(steps, position, &task, &carry);
+                    self.model_step(position, step, &work, None).await?
                 }
                 (StepKind::Approval, Some(Pending::Approval(decision))) => {
                     self.decided(position, step, &carry, decision).await?
@@ -280,6 +290,7 @@ impl Driver<'_> {
                 (StepKind::Approval, None | Some(Pending::Tool(_))) => {
                     self.approval_step(position, step, &carry).await?
                 }
+                (StepKind::Review, _) => self.review_step(position, step, &carry).await?,
             };
             match outcome {
                 Ok(output) => carry = output,
@@ -300,6 +311,27 @@ fn with_partial(mut info: RunInfo, partial: Option<(usize, String)>) -> RunInfo 
         step.output = text;
     }
     info
+}
+
+/// What model step `position` of `steps` works on: where it stands in the run, the run's
+/// `task`, and `input`, what the step before handed on. A run of one step works on `input`
+/// alone.
+fn handed(steps: &[StepSpec], position: usize, task: &str, input: &str) -> String {
+    let Some(step) = steps.get(position).filter(|_| steps.len() > 1) else {
+        return input.to_owned();
+    };
+    let place = format!(
+        "This is step {} of {} in this run: {}. Everything you need is below, so start the work \
+         now.",
+        position + 1,
+        steps.len(),
+        step.name,
+    );
+    if input == task {
+        format!("{place}\n\nThe task:\n{task}")
+    } else {
+        format!("{place}\n\nThe run's task:\n{task}\n\nWhat the step before handed on:\n{input}")
+    }
 }
 
 /// The step's instruction as the system message, then its input.

@@ -207,6 +207,19 @@ fn results_from_a_protocol_1_3_daemon_decode_with_no_tool_fields() {
     );
 }
 
+/// A step from a daemon before 2.12 has no box, and a step with none leaves it off the wire.
+#[test]
+fn run_step_info_workflow_box_is_optional_and_left_off_the_wire_when_absent() {
+    let step = json!({"name": "Draft", "kind": "model", "requested_model": null,
+        "status": "done", "provider": null, "model": null, "output": "", "error": null,
+        "started_at": null, "finished_at": null});
+    let decoded = serde_json::from_value::<RunStepInfo>(step).unwrap();
+    assert_eq!(decoded.workflow_box, None);
+    assert!(serde_json::to_value(&decoded).unwrap().get("workflow_box").is_none());
+    let boxed = RunStepInfo { workflow_box: Some(3), ..decoded };
+    assert_eq!(serde_json::to_value(boxed).unwrap()["workflow_box"], json!(3));
+}
+
 #[test]
 fn complete_params_playbook_is_optional_and_left_off_the_wire_when_absent() {
     let params: CompleteParams =

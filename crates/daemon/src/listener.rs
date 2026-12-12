@@ -117,6 +117,8 @@ impl Daemon {
         let stopping = self.shared.stopping.clone();
         let connections = TaskTracker::new();
         let shared = Arc::clone(&self.shared);
+        crate::account::kept::restore(&shared).await;
+        crate::account::kept::keep_confirmed(&shared);
         crate::content::keep_fresh(&shared);
         crate::connect::start(&shared);
         accept_until(&mut self.listener, shutdown, |stream| {

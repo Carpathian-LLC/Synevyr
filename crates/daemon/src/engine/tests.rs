@@ -2,10 +2,10 @@ use synevyr_protocol::methods::{
     Role, RunInfo, RunStatus, RunStepInfo, RunSummary, StepKind, StepStatus,
 };
 
-use super::{Active, Engine, conversation, with_partial};
+use super::{Active, Engine, conversation, handed, with_partial};
 use crate::fixtures::shared_in;
 use crate::fixtures::spec;
-use crate::state::{StepResult, Store};
+use crate::state::{StepResult, StepSpec, Store};
 
 /// How many runs meet the daemon's stop with a decision already sent. A stop that lost to the
 /// decision even now and then would let one of them through.
@@ -43,6 +43,7 @@ fn run(id: u64, statuses: &[StepStatus]) -> RunInfo {
             goal_check: None,
             automatic: false,
             run: None,
+            workflow_box: None,
         })
         .collect();
     RunInfo { summary, input: "in".into(), steps }
@@ -77,6 +78,40 @@ fn conversation_without_an_instruction_is_only_the_input() {
     let messages = conversation("   ", "the text");
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].role, Role::User);
+}
+
+fn model_step(name: &str) -> StepSpec {
+    StepSpec {
+        name: name.into(),
+        kind: StepKind::Model,
+        model: None,
+        instruction: String::new(),
+        playbook: None,
+        automatic: false,
+    }
+}
+
+#[test]
+fn handed_tells_a_later_step_its_place_the_task_and_what_came_before() {
+    let steps = [model_step("Recon"), model_step("Report")];
+    let work = handed(&steps, 1, "Check example.com", "Found three hosts.");
+    assert!(work.starts_with("This is step 2 of 2 in this run: Report."), "{work}");
+    assert!(work.contains("The run's task:\nCheck example.com"), "{work}");
+    assert!(work.ends_with("What the step before handed on:\nFound three hosts."), "{work}");
+}
+
+#[test]
+fn handed_gives_the_first_step_the_task_once() {
+    let steps = [model_step("Recon"), model_step("Report")];
+    let work = handed(&steps, 0, "Check example.com", "Check example.com");
+    assert!(work.starts_with("This is step 1 of 2 in this run: Recon."), "{work}");
+    assert_eq!(work.matches("Check example.com").count(), 1, "{work}");
+}
+
+#[test]
+fn handed_leaves_a_run_of_one_step_with_its_input() {
+    let work = handed(&[model_step("Only")], 0, "the task", "the task");
+    assert_eq!(work, "the task");
 }
 
 #[test]

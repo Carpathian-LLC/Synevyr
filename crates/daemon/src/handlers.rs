@@ -7,9 +7,9 @@ use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, params, result};
 use crate::{
-    VERSION, account_admin, catalog, connect_admin, content_admin, integration_admin, library,
-    memories, playbooks, plays, provider_admin, runs, session, skills, suggestions, tool_admin,
-    workflows, workspace_admin,
+    VERSION, account_admin, catalog, chat_history, connect_admin, content_admin, integration_admin,
+    library, memories, playbooks, plays, provider_admin, runs, session, skills, suggestions,
+    tool_admin, workflows, workspace_admin,
 };
 
 /// Handles one request after the connection has negotiated a version.
@@ -96,6 +96,7 @@ async fn dispatch_know_how(call: &Call, method: &str, value: Value) -> Result<Va
         methods::SKILL_LIST => skills::list(call).await,
         methods::SKILL_SAVE => skills::save(call, params(method, value)?).await,
         methods::SKILL_REMOVE => skills::remove(call, params(method, value)?).await,
+        methods::SKILL_SWITCH => skills::switch(call, params(method, value)?).await,
         methods::MEMORY_LIST => memories::list(call, params(method, value)?).await,
         methods::MEMORY_KEEP => memories::keep(call, params(method, value)?).await,
         methods::MEMORY_WRITE => memories::write(call, params(method, value)?).await,
@@ -119,6 +120,16 @@ async fn dispatch_workspaces(call: &Call, method: &str, value: Value) -> Result<
         methods::WORKSPACE_MOVE => workspace_admin::move_path(call, params(method, value)?).await,
         methods::WORKSPACE_DELETE => workspace_admin::delete(call, params(method, value)?).await,
         methods::WORKSPACE_CLEAR => workspace_admin::clear(call, params(method, value)?).await,
+        _ => dispatch_chats(call, method, value).await,
+    }
+}
+
+/// The chat history methods, kept apart so each match stays short.
+async fn dispatch_chats(call: &Call, method: &str, value: Value) -> Result<Value, RpcError> {
+    match method {
+        methods::CHAT_LIST => chat_history::list(call, params(method, value)?).await,
+        methods::CHAT_GET => chat_history::get(call, params(method, value)?).await,
+        methods::CHAT_DELETE => chat_history::delete(call, params(method, value)?).await,
         _ => dispatch_workflows(call, method, value).await,
     }
 }

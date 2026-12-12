@@ -354,6 +354,28 @@ async fn workflow_run_automatic_passes_a_wait_box_on_its_own() {
     assert_eq!((run.summary.status, names(&run)), (RunStatus::Succeeded, expected));
 }
 
+/// Each step of a run by name, with the box it belongs to.
+fn boxes(run: &RunInfo) -> Vec<(&str, Option<u32>)> {
+    run.steps.iter().map(|step| (step.name.as_str(), step.workflow_box)).collect()
+}
+
+#[tokio::test]
+async fn workflow_run_marks_each_box_step_with_its_box() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B"]).await;
+    let run = ran(&mut client, held(), true).await;
+    let expected = vec![("A", Some(0)), ("Wait for My OK", Some(2)), ("B", Some(1))];
+    assert_eq!(boxes(&run), expected);
+}
+
+#[tokio::test]
+async fn workflow_run_marks_a_step_that_asks_with_the_box_its_arrow_leads_to() {
+    let (_daemon, mut client, _fake) = lab("x", &["A", "B", "C"]).await;
+    let run =
+        ran(&mut client, fork(vec![ArrowRule::YouDecide], vec![ArrowRule::YouDecide]), true).await;
+    let expected = vec![("A", Some(0)), ("Go to B?", Some(1)), ("B", Some(1))];
+    assert_eq!(boxes(&run), expected);
+}
+
 #[tokio::test]
 async fn workflow_run_of_a_box_whose_playbook_has_no_plays_fails_naming_it() {
     let (_daemon, mut client, _fake) = lab("x", &[]).await;

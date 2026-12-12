@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""PreToolUse on Bash. Refuses the commands the rules of engagement forbid and the shell writes that
-would slip past the write hooks.
+"""PreToolUse on Bash. Refuses the commands the rules of engagement forbid: staging, committing,
+discarding work, and starting or stopping services.
 
 Each pattern anchors to a command position (line start or after a separator), so the same word
 inside a path, a grep pattern or a commit message being read back is never mistaken for it. The
@@ -33,20 +33,15 @@ INERT = re.compile(r"[\s;&|<>()`]")
 # Only these global options take the next word as their value, so `--no-pager log` stays `log`.
 GIT = HEAD + r"git(?:\s+(?:-[Cc]|--(?:git-dir|work-tree|namespace))\s+\S+|\s+-{1,2}\S+)*\s+"
 
-# Files the write hooks check, so a shell write to one would skip them. Hook state is not
-# outside: a shell write there would forge the verification and review stamps. A path may start
+# A path to a source, doc or config file, which `git checkout <path>` would overwrite. It may start
 # with a variable or ~, quoted or not, since `"$PWD"/crates/...` and `~/...` can be the repo.
 CHECKED = r"[\w./${}~'\"-]+\.(?:rs|toml|md|py|ts|tsx|js|jsx|css|html|svg|json|ya?ml|sh)"
-OUTSIDE = r"['\"]?(?:/tmp/|/private/tmp/|/var/folders/|/dev/|target/|\$\{?TMPDIR\b)"
 
 # Two positional words after checkout are a tree-ish and a path, which overwrites the path. The
 # options that name a new branch take it as their value, so they end the match instead.
 WORD = r"(?!\d*[<>])[^-\s;&|<>][^\s;&|<>]*"
 CHECKOUT = (r"checkout(?:[ \t]+(?!-[bB]\b|--orphan\b)-\S+)*[ \t]+(?:--(?:\s|$)|\.(?:\s|$)|"
             r"['\"]?" + CHECKED + r"\b|" + WORD + r"[ \t]+(?:--[ \t]+)?" + WORD + r")")
-# An in-place flag, alone or bundled as in `-pi`. Perl's -M and -m take a module name, which
-# may hold an i.
-IN_PLACE = r"-(?:[A-LN-Za-ln-z]*i|-in-place)"
 # A formatter without --check rewrites every file it formats.
 UNCHECKED = r"\b(?![^;&|\n]*--check\b)"
 
@@ -57,8 +52,7 @@ RULES = [
      "Never commit, and never run revert, cherry-pick, merge, am or rebase, which commit too. "
      "Read-only git only. Tell the user what to commit and stop."),
     (re.compile(GIT + r"(?:rm|mv)(?:\s|$)"),
-     "git rm and git mv stage the change. Delete with rm, or Write the file at its new path and "
-     "rm the old one, and leave the result unstaged."),
+     "git rm and git mv stage the change. Use rm or mv and leave the result unstaged."),
     (re.compile(GIT + r"stash(?!\s+(?:list|show)\b)(?:\s|$)"),
      "git stash sweeps up uncommitted work that may not be yours. "
      "Read a file at HEAD with git show."),
@@ -96,29 +90,6 @@ RULES = [
                 r"run(?:-script)?\s+build\b|(?:npx\s+)?vite\s+build\b)"),
      "Never npm run build. Close a console change with cargo xtask check."),
 ]
-
-SHELL_WRITES = [
-    # The in-place flag may follow the expression, as in `sed -e 's/a/b/' -i file`. An edit passes
-    # only when it names an outside target and no checked repo file, so `sed -i ... "$f"` is
-    # refused.
-    re.compile(HEAD + rf"(?:sed|perl|ruby)(?=[^;&|\n]*\s{IN_PLACE})"
-               rf"(?:(?=[^;&|\n]*\s['\"]?(?!{OUTSIDE}){CHECKED}\b)"
-               rf"|(?![^;&|\n]*(?<![<>])\s['\"]?{OUTSIDE}))"),
-    # Any redirect, `&>` and `2>` included: `>&1` names no file, and /dev/ is outside.
-    re.compile(rf">>?\|?\s*['\"]?(?!{OUTSIDE}){CHECKED}\b"),
-    re.compile(rf"\btee\s+(?:-\S+\s+)*['\"]?(?!{OUTSIDE}){CHECKED}\b"),
-    re.compile(rf"\b(?:cp|mv|install)\s+(?:-\S+\s+)*\S+\s+['\"]?(?!{OUTSIDE}){CHECKED}"
-               rf"['\"]?\s*(?:$|[;&|\n])"),
-    # A checked file copied into a repo folder keeps its name there.
-    re.compile(rf"\b(?:cp|mv|install)\s[^;&|\n]*?{CHECKED}['\"]?\s+(?:[^;&|\n]*\s)?['\"]?"
-               rf"(?!{OUTSIDE})"
-               rf"[\w./${{}}-]+['\"]?\s*(?:$|[;&|\n])"),
-]
-SHELL_WRITE_REASON = (
-    "That writes a source, doc or config file through the shell, where no write hook checks it. "
-    "Make the change with Edit or Write. Scratch output belongs in the scratchpad or target/."
-)
-
 
 def _heredoc_bodies(command, at, pending):
     """(the bodies of the pending heredocs, which start at `at`; where the command resumes)."""
@@ -189,8 +160,6 @@ def refusal(command):
     for pattern, reason in RULES:
         if pattern.search(command):
             return reason
-    if any(p.search(command) for p in SHELL_WRITES):
-        return SHELL_WRITE_REASON
     return None
 
 

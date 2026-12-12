@@ -47,6 +47,9 @@ pub enum StepKind {
     Model,
     /// Waits for a person to approve the work so far before the run goes on.
     Approval,
+    /// Has a model read the run so far and save suggested changes to its playbook
+    /// (protocol 2.7), then passes its input on unchanged.
+    Review,
 }
 
 /// Where a run stands.
@@ -165,6 +168,11 @@ pub struct RunStepInfo {
     /// every other step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<u64>,
+    /// The box of its workflow a workflow's step belongs to (protocol 2.12): the box it ran,
+    /// or the box the arrow leads to for a step that asks whether to take it. `None` for a
+    /// playbook's step and for a step from before 2.12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_box: Option<u32>,
 }
 
 /// What a second model found when it checked a model's report that its step's goal is met
@@ -306,5 +314,5 @@ pub(super) const CLEAR: MethodSpec = MethodSpec {
               approval stay.",
     params: "ClearRunsParams",
     result: "none",
-    errors: &[ErrorCode::NOT_NEGOTIATED],
+    errors: &[ErrorCode::NOT_NEGOTIATED, ErrorCode::WORKSPACE_NOT_FOUND],
 };

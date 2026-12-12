@@ -70,6 +70,7 @@ pub(super) fn step_of(row: &Row<'_>) -> Result<RunStepInfo, rusqlite::Error> {
         goal_check: check_of(row.get(11)?, row.get(12)?),
         automatic: row.get(13)?,
         run: row.get::<_, Option<i64>>(14)?.map(unsigned),
+        workflow_box: row.get(15)?,
     })
 }
 

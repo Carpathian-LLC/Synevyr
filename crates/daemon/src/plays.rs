@@ -121,7 +121,7 @@ fn checked_play(at: usize, play: &PlaySpec) -> Result<PlaySpec, RpcError> {
     let wrong = match (play.kind, instructions.is_empty()) {
         (PlayKind::Model, true) => Some("needs instructions for the model."),
         (PlayKind::Approval, false) => Some("takes no instructions."),
-        (PlayKind::Model, false) | (PlayKind::Approval, true) => None,
+        (PlayKind::Model, false) | (PlayKind::Approval, true) | (PlayKind::Review, _) => None,
     };
     if let Some(why) = wrong {
         return Err(RpcError::invalid_field(&field("instructions"), format!("{name} {why}")));

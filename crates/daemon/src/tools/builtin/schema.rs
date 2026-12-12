@@ -11,31 +11,43 @@ use crate::tools::command;
 pub(super) fn input_schema(tool: Builtin) -> Value {
     let (properties, required) = match tool {
         Builtin::Clock(clock) => clock.schema(),
+        Builtin::Playbook(playbook) => playbook.schema(),
         Builtin::Skill(skill) => skill.schema(),
         Builtin::Text(text) => text.schema(),
         Builtin::CodeRun => code_run_properties(),
         Builtin::CommandRun => command_run_properties(),
-        Builtin::MathCalculate => (
-            json!({ "expression": {
-                "type": "string",
-                "description": "The expression, such as (2 + 3) * 4."
-            }}),
-            json!(["expression"]),
-        ),
-        Builtin::MemorySearch => (
-            json!({ "query": {
-                "type": "string",
-                "description": "The words to look for, such as reader audience."
-            }}),
-            json!(["query"]),
-        ),
-        Builtin::MemorySuggest => (
+        Builtin::MathCalculate => one_text("expression", "The expression, such as (2 + 3) * 4."),
+        Builtin::MemorySearch => {
+            one_text("query", "The words to look for, such as reader audience.")
+        }
+        Builtin::MemorySave | Builtin::MemorySuggest => (
             json!({ "text": {
                 "type": "string",
                 "maxLength": MAX_MEMORY_CHARS,
                 "description": "The fact, in one or two sentences."
             }}),
             json!(["text"]),
+        ),
+        Builtin::MemoryEdit => (
+            json!({
+                "old": {
+                    "type": "string",
+                    "description": "The memory's text as memory_search returned it."
+                },
+                "text": {
+                    "type": "string",
+                    "maxLength": MAX_MEMORY_CHARS,
+                    "description": "The new text, in one or two sentences."
+                }
+            }),
+            json!(["old", "text"]),
+        ),
+        Builtin::RunsList => (
+            json!({ "playbook": {
+                "type": "string",
+                "description": "Only this playbook's runs. Leave it out for every run."
+            }}),
+            json!([]),
         ),
         Builtin::RunsReadOutput => (
             json!({
@@ -69,6 +81,11 @@ pub(super) fn input_schema(tool: Builtin) -> Value {
         "required": required,
         "additionalProperties": false
     })
+}
+
+/// The properties and required list of a tool that takes one text, `name`, said by `described`.
+fn one_text(name: &str, described: &str) -> (Value, Value) {
+    (json!({ name: { "type": "string", "description": described } }), json!([name]))
 }
 
 /// `code.run`'s properties, of which a call gives `code` or `path`.

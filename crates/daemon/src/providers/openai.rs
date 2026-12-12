@@ -10,10 +10,10 @@ mod tests;
 
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde_json::{Value, json};
-use synevyr_protocol::methods::Wire;
+use synevyr_protocol::methods::{Role, Wire};
 
 use super::carried::reasoning_of;
-use super::conversation::{arguments_from, arguments_text};
+use super::conversation::{arguments_from, arguments_text, system_texts};
 use super::{
     Endpoint, Progress, ReportFields, Request, Step, ToolCall, Turn, error_message, join,
     set_field, sse,
@@ -78,8 +78,11 @@ pub fn complete_request(
     endpoint: &Endpoint,
     request: &Request<'_>,
 ) -> RequestBuilder {
-    let messages: Vec<Value> =
-        request.turns.iter().flat_map(|turn| messages_of(turn, endpoint.wire)).collect();
+    let system = system_texts(request.turns);
+    let joined = (!system.is_empty())
+        .then(|| json!({ "role": Role::System, "content": system.join("\n\n") }));
+    let said = request.turns.iter().flat_map(|turn| messages_of(turn, endpoint.wire));
+    let messages: Vec<Value> = joined.into_iter().chain(said).collect();
     let mut body = json!({ "model": request.model, "messages": messages, "stream": true });
     if takes_stream_options(&endpoint.base_url) {
         set_field(&mut body, "stream_options", json!({ "include_usage": true }));
@@ -98,12 +101,14 @@ pub fn complete_request(
     authorized(http.post(join(&endpoint.base_url, "chat/completions")).json(&body), endpoint)
 }
 
-/// The messages one turn sends to `wire`: a turn of calls is an assistant message with
+/// The messages one turn sends to `wire`, none for a system message, which goes first joined
+/// with the others. A turn of calls is an assistant message with
 /// `tool_calls` and any reasoning `wire`'s server streamed with it, and each result is a `tool`
 /// message of its own. The format has no flag for a failed tool, so a failure's text goes back
 /// as its content.
 fn messages_of(turn: &Turn, wire: Wire) -> Vec<Value> {
     match turn {
+        Turn::Message(message) if message.role == Role::System => Vec::new(),
         Turn::Message(message) => {
             let mut sent = json!({ "role": message.role, "content": message.content });
             if let Some(reasoning) = reasoning_of(message) {

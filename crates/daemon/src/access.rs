@@ -9,15 +9,21 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use synevyr_protocol::methods::{LevelInfo, LevelStatus};
 use tokio::time::Instant;
 
-/// How long entitlements are trusted before a gated run asks Carpathian again.
+/// How long entitlements are trusted before the daemon asks Carpathian again, in the
+/// background.
 pub const ENTITLEMENT_MAX_AGE: Duration = Duration::from_mins(10);
 
+/// How long the levels Carpathian last confirmed stay open while it can't be reached, so being
+/// offline never hides what a person holds. Past this, what they gate hides until Carpathian
+/// answers again.
+pub const OFFLINE_GRACE: Duration = Duration::from_hours(7 * 24);
+
 /// One level, as Carpathian's `GET /levels` describes it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Level {
     /// The level's id, such as `red-team`.
     pub id: String,
@@ -37,7 +43,7 @@ pub struct Level {
 }
 
 /// Where Carpathian has an application for one level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Decided {
     /// Waiting on Carpathian's staff.
@@ -49,7 +55,7 @@ pub enum Decided {
 }
 
 /// The person's latest application for one level, as `GET /entitlements` lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     /// The level's id.
     pub level: String,
@@ -144,6 +150,12 @@ impl Ladder {
         Ok(Self(levels))
     }
 
+    /// Every level, lowest rank first.
+    #[must_use]
+    pub fn levels(&self) -> &[Level] {
+        &self.0
+    }
+
     /// The level with id `id`.
     #[must_use]
     pub fn find(&self, id: &str) -> Option<&Level> {
@@ -185,6 +197,25 @@ impl Ladder {
 #[must_use]
 pub fn fresh(fetched: Option<Instant>, now: Instant) -> bool {
     fetched.is_some_and(|fetched| now.saturating_duration_since(fetched) <= ENTITLEMENT_MAX_AGE)
+}
+
+/// Whether levels Carpathian confirmed at `confirmed` still hold at `now`: within
+/// [`OFFLINE_GRACE`] of it.
+#[must_use]
+pub fn trusted(confirmed: Option<Timestamp>, now: Timestamp) -> bool {
+    confirmed.is_some_and(|at| now.as_second().saturating_sub(at.as_second()) <= grace_seconds())
+}
+
+/// When levels Carpathian confirmed at `confirmed` close, in seconds since the Unix epoch, if
+/// it can't be reached until then.
+#[must_use]
+pub fn closes_at(confirmed: Timestamp) -> u64 {
+    u64::try_from(confirmed.as_second().saturating_add(grace_seconds())).unwrap_or(0)
+}
+
+/// [`OFFLINE_GRACE`] in seconds.
+fn grace_seconds() -> i64 {
+    i64::try_from(OFFLINE_GRACE.as_secs()).unwrap_or(i64::MAX)
 }
 
 /// One level of [`PROPOSED`], as data.

@@ -67,6 +67,7 @@ pub async fn complete(call: &Call, request: CompleteParams) -> Result<Value, Rpc
         Halt::Interrupted | Halt::WhileWaiting => cancelled(),
         Halt::Store(error) => error.into(),
     })?;
+    crate::chat_history::remember(call, &request, workspace, &answer).await;
     result(methods::SESSION_COMPLETE, &answer)
 }
 

@@ -1,4 +1,4 @@
-import { For, Show, createResource } from "solid-js";
+import { For, Show, createResource, createSignal } from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
@@ -8,7 +8,8 @@ import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Pill } from "../components/Pill";
 import { Revealed } from "../components/Revealed";
-import { useNav } from "../nav";
+import { every, useNav } from "../nav";
+import { duration, nowSeconds } from "../text";
 
 const STATUS_WORDS: Record<api.LevelStatus, string> = {
   included: "Included",
@@ -21,6 +22,12 @@ const STATUS_WORDS: Record<api.LevelStatus, string> = {
 
 const STALE =
   "Synevyr couldn't get an answer from Carpathian, so this is the last list it got. Try again later.";
+
+export const staleLine = (access: api.Access, now: number): string => {
+  const left = (access.closes_at ?? 0) - now;
+  if (left <= 0) return STALE;
+  return `Synevyr can't reach Carpathian right now. Your levels stay open for ${duration(left).toLowerCase()} while it keeps trying.`;
+};
 
 export const appliable = (level: api.Level) =>
   !level.open && ["not_requested", "denied", "ended"].includes(level.status);
@@ -70,6 +77,8 @@ export function LevelFacts(props: { level: api.Level }) {
 export function Access() {
   const go = useNav();
   const [access] = createResource(api.access);
+  const [now, setNow] = createSignal(nowSeconds());
+  every(60_000, () => setNow(nowSeconds()));
 
   return (
     <Page
@@ -81,7 +90,7 @@ export function Access() {
         {(found) => (
           <>
             <Show when={found().stale}>
-              <Notice kind="attention">{STALE}</Notice>
+              <Notice kind="attention">{staleLine(found(), now())}</Notice>
             </Show>
             <CardList>
               <For each={found().levels}>

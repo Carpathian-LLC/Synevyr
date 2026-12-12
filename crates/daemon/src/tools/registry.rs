@@ -17,7 +17,7 @@ use super::command::command_run;
 use super::integrated::{self, Integrated, IntegratedTool};
 use super::web_fetch::{FetchLimits, NetworkGuard, WebClient};
 use super::workspace::workspace_of;
-use super::{memory, skill, workspace};
+use super::{memory, playbook, runs, skill, workspace};
 use crate::account::Account;
 use crate::account_admin;
 use crate::providers::ToolSpec;
@@ -173,6 +173,7 @@ impl Registry {
         let store = at.store;
         match tool {
             Builtin::Skill(skill) => skill::run(skill, at, arguments).await,
+            Builtin::Playbook(playbook) => playbook::run(playbook, at, self, arguments).await,
             Builtin::Clock(clock) => clock.run(arguments),
             Builtin::Text(text) => text.run(arguments),
             Builtin::CodeRun
@@ -181,8 +182,11 @@ impl Registry {
             | Builtin::WorkspaceRead
             | Builtin::WorkspaceWrite => self.run_in_folder(at, tool, arguments).await,
             Builtin::MathCalculate => math_calculate(arguments),
+            Builtin::MemoryEdit => memory::edit(store, at.workspace, arguments).await,
+            Builtin::MemorySave => memory::save(store, at.workspace, arguments).await,
             Builtin::MemorySearch => memory::search(store, at.workspace, arguments).await,
             Builtin::MemorySuggest => memory::suggest(store, at.workspace, arguments).await,
+            Builtin::RunsList => runs::list(store, at.workspace, arguments).await,
             Builtin::RunsReadOutput => runs_read_output(store, arguments).await,
             Builtin::TimeNow => time_now(arguments),
             Builtin::WebFetch => self.run_web_fetch(arguments).await,
@@ -205,11 +209,15 @@ impl Registry {
             Builtin::WorkspaceRead => workspace::read(&folder, arguments).await,
             Builtin::WorkspaceWrite => workspace::write(&folder, arguments).await,
             Builtin::Skill(_)
+            | Builtin::Playbook(_)
             | Builtin::Clock(_)
             | Builtin::Text(_)
             | Builtin::MathCalculate
+            | Builtin::MemoryEdit
+            | Builtin::MemorySave
             | Builtin::MemorySearch
             | Builtin::MemorySuggest
+            | Builtin::RunsList
             | Builtin::RunsReadOutput
             | Builtin::TimeNow
             | Builtin::WebFetch => {

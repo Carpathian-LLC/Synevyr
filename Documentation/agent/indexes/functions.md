@@ -18,6 +18,12 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::content_status`: Where the download of the playbooks and skills Carpathian sends stands.
 - `Backend::refresh_content`: Starts a download of them now, unless one is running, and answers with where it stands.
 
+## `crates/app/src/backend/chats.rs`
+
+- `Backend::chats`: The chats saved in the workspace with id `workspace`, newest first.
+- `Backend::chat`: Saved chat `id` with every message in it.
+- `Backend::delete_chat`: Deletes saved chat `id`.
+
 ## `crates/app/src/backend/integrations.rs`
 
 - `Backend::integrations`: Every integration with its tools.
@@ -56,6 +62,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Backend::create_workspace`: Makes the workspace `params` describes, with its folder.
 - `Backend::workspaces`: Every workspace by name, with how much each holds.
 - `Backend::rename_workspace`: Gives the workspace `params` names its new name.
+- `Backend::switch_skill`: Turns the skill `params` names off in its workspace, or back on.
 - `Backend::remove_workspace`: Removes the workspace `params` names and deletes its folder.
 - `Backend::workspace_files`: The files in the workspace `params` names.
 - `Backend::read_workspace_file`: The text of the workspace file `params` names.
@@ -114,6 +121,12 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `open_acceptable_use_policy`: Opens Carpathian's acceptable-use policy, which the application form links to, in the user's browser. The window can't name the address, so it can't have this open any other.
 - `open_carpathian_sign_up`: Opens Carpathian's sign-up page, which the account card links to, in the user's browser. The window can't name the address, so it can't have this open any other.
 
+## `crates/app/src/commands/chats.rs`
+
+- `chats`: The chats saved in the workspace with id `workspace`, newest first.
+- `chat`: Saved chat `id` with every message in it.
+- `delete_chat`: Deletes saved chat `id`.
+
 ## `crates/app/src/commands/improvements.rs`
 
 - `suggest_playbook`: Asks a model to review `playbook`, and the finished `run` that used it when the window names one, and returns what it suggests. Cancelling `request` stops the model's answer.
@@ -163,6 +176,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `workspaces`: (no doc comment)
 - `rename_workspace`: (no doc comment)
 - `remove_workspace`: (no doc comment)
+- `switch_skill`: (no doc comment)
 - `workspace_files`: (no doc comment)
 - `read_workspace_file`: (no doc comment)
 - `save_workspace_file`: (no doc comment)
@@ -231,7 +245,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/app/src/startup.rs`
 
-- `started`: Runs the startup `steps` on `app`. When one fails, nothing after it runs, its error goes to `show`, and the answer is false, so the caller can exit with [`FAILED`].
+- `started`: Runs the startup `steps` on `app`. When one fails or panics, nothing after it runs, its error goes to `show`, and the answer is false, so the caller can exit with [`FAILED`]. On macOS the steps run inside the system's launch event, where a panic that got out would end the app with no message.
 - `show_box`: Shows `message` in a system alert on macOS or a `MessageBoxW` on Windows, titled [`TITLE`], and waits for the user to close it. Neither needs the event loop, so this works on the main thread before the loop starts or inside one of its callbacks.
 - `show_box`: Shows `message` in a GTK dialog titled [`TITLE`] and waits for the user to close it. It runs on the main thread, which owns GTK's main context once the window toolkit has started, so the dialog's own loop works before the event loop starts or inside one of its callbacks. With no display for GTK to start on, nothing shows.
 
@@ -365,6 +379,12 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Client::complete`: Sends a conversation to be routed and answered. Each piece of the reply goes to `on_delta` as it arrives. Every tool call that waits for a person is declined, so the model goes on without it; use [`Client::converse`] to decide them. When `cancel` resolves first, the daemon is told to stop, and the call ends with its `CANCELLED` error.
 - `Client::converse`: Sends a conversation to be routed and answered, the way [`Client::complete`] does, and shows each tool call the model makes. `on_call` gets every call each time its status changes. For a call that is [`CallStatus::Waiting`], the future it returns is the person's decision: `true` runs the call and `false` declines it. The decision goes to the daemon with `tool.decide` on this connection while the conversation stays open. A decision still pending when its call stops waiting, or when `cancel` resolves, is dropped unsent. A future returned for any other status is dropped too.
 
+## `crates/client/src/client/chat_history.rs`
+
+- `Client::chats`: The chats saved in workspace `workspace`, newest first.
+- `Client::chat`: Saved chat `id` with every message in it.
+- `Client::delete_chat`: Deletes saved chat `id`.
+
 ## `crates/client/src/client/connect.rs`
 
 - `Client::connect_status`: Where remote connect stands, with the pairings waiting and the paired browsers.
@@ -414,7 +434,8 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `Client::skills`: Every skill, by name.
 - `Client::save_skill`: Saves a skill: a new one when `params.replaces` is `None`, otherwise an edit of the saved skill it names, renamed when the names differ, along with every playbook that includes it.
-- `Client::remove_skill`: Deletes a skill no playbook includes.
+- `Client::remove_skill`: Deletes a skill and takes it out of every playbook that includes it.
+- `Client::switch_skill`: Turns a skill off in one workspace, or back on. A model working there isn't offered a skill turned off.
 
 ## `crates/client/src/client/suggestions.rs`
 
@@ -485,11 +506,20 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `Ladder::proposed`: The ladder Synevyr gates with until Carpathian's own arrives: [`PROPOSED`].
 - `Ladder::checked`: `levels` as a ladder, sorted by rank.
+- `Ladder::levels`: Every level, lowest rank first.
 - `Ladder::find`: The level with id `id`.
 - `Ladder::gate`: The level a playbook in `category` needs: the lowest-ranked one granting it, or `None` when no level names it or the one that does is open.
 - `Ladder::grants`: Whether `decisions` grant `level`: it's open, or Carpathian approved it or a level ranked above it.
 - `Ladder::infos`: Every level with the person's status in it at `now`, lowest rank first.
 - `fresh`: Whether entitlements fetched at `fetched` are still trusted at `now`.
+- `trusted`: Whether levels Carpathian confirmed at `confirmed` still hold at `now`: within [`OFFLINE_GRACE`] of it.
+- `closes_at`: When levels Carpathian confirmed at `confirmed` close, in seconds since the Unix epoch, if it can't be reached until then.
+
+## `crates/daemon/src/account/kept.rs`
+
+- `restore`: Takes back the levels kept in the store, if any.
+- `save`: Keeps the levels held in the store, or deletes the kept copy when none are held.
+- `keep_confirmed`: Asks Carpathian for the levels now and every [`ENTITLEMENT_MAX_AGE`] after, keeping each answer, until the daemon stops.
 
 ## `crates/daemon/src/account.rs`
 
@@ -501,10 +531,13 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Account::access`: Every level with the person's status in it. Fetches what's older than the maximum age, and answers from memory, marked stale, when Carpathian can't be reached.
 - `Account::apply`: Sends `application`, already checked, and returns the level with its new status.
 - `Account::level`: The level `id` names, from the ladder in memory.
-- `Account::admitted`: Whether the person may see and use a playbook, skill or tool in `category`, sent by Carpathian for the level `level` names or saved on this computer when `level` is `None`. It answers from what the daemon holds, never fetching. Something that needs a level beyond the open ones is admitted only while Carpathian confirmed it within [`ENTITLEMENT_MAX_AGE`](crate::access::ENTITLEMENT_MAX_AGE), so it's hidden while Carpathian can't be reached.
-- `Account::admit`: Like [`Account::admitted`], but asks Carpathian first when something gated is judged on entitlements older than the maximum age. Something open never waits on Carpathian.
+- `Account::admitted`: Whether the person may see and use a playbook, skill or tool in `category`, sent by Carpathian for the level `level` names or saved on this computer when `level` is `None`. It answers from what the daemon holds, never fetching. Something that needs a level beyond the open ones is admitted while Carpathian confirmed it within [`OFFLINE_GRACE`](crate::access::OFFLINE_GRACE), so being offline hides nothing until that runs out.
+- `Account::admit`: Like [`Account::admitted`], but asks Carpathian first when something gated is judged on entitlements past [`OFFLINE_GRACE`](crate::access::OFFLINE_GRACE), or none. Within it, the answer comes from memory and the background refresh asks Carpathian. Something open never waits on Carpathian.
 - `Account::content`: The playbooks and skills Carpathian sends for the levels the person holds, or `None` when nothing changed since the revision [`Account::kept`] last noted.
 - `Account::kept`: Notes that the content at `revision` is kept, so the next fetch sends it back.
+- `Account::refresh`: Asks Carpathian for the entitlements again when they're older than the maximum age and a sign-in is kept, and drops them when no sign-in is kept. A failure to reach Carpathian keeps what's held.
+- `Account::confirmed`: The levels and entitlements held and when Carpathian confirmed them, to keep on disk, or `None` when no entitlements are held.
+- `Account::restore`: Takes back what Carpathian confirmed at `confirmed`, as kept on disk before a restart. It counts as old, so the next check asks Carpathian. A ladder that no longer checks out leaves the one held.
 
 ## `crates/daemon/src/account_admin.rs`
 
@@ -578,6 +611,13 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `find`: The preset with `id`.
 - `entries`: Every preset as the protocol carries it.
+
+## `crates/daemon/src/chat_history.rs`
+
+- `list`: Lists one workspace's saved chats, newest first.
+- `get`: Opens one saved chat with every message in it.
+- `delete`: Deletes one saved chat.
+- `remember`: Saves the chat `request` asked in, when it names its conversation, with `answer` as its newest message. A chat that answered still answers when the store can't keep it, so a failure here is logged rather than returned.
 
 ## `crates/daemon/src/connect/canonical.rs`
 
@@ -917,9 +957,10 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 - `list`: Every skill the person may use, by name, judged as `playbook.list` judges playbooks.
 - `save`: Checks the skill and saves it: as an edit of the skill saved as `replaces`, renaming that one and every playbook's mention of it when the names differ, or as a new skill when there's no `replaces`.
-- `remove`: Deletes a skill no playbook includes.
+- `remove`: Deletes a skill, taking it out of every playbook that includes it.
 - `included`: The skills `names` lists, trimmed and each once, in the order first listed. The store checks each is saved when it saves the playbook, in the same transaction.
 - `not_included`: `SKILL_NOT_FOUND` for `skill`, at the first place in `names`, the skills a `playbook.save` listed, that holds it once trimmed.
+- `switch`: Handles `skill.switch`: turns a skill off or back on in one workspace. A skill turned off there isn't offered to a model working in it.
 
 ## `crates/daemon/src/standing.rs`
 
@@ -936,8 +977,18 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 
 ## `crates/daemon/src/state/carpathian.rs`
 
+- `Store::keep_access`: Keeps `confirmed`, the levels and entitlements as JSON, confirmed at `confirmed_at` seconds since the Unix epoch, in place of what was kept.
+- `Store::kept_access`: The levels kept by [`Store::keep_access`] and when Carpathian confirmed them, or `None`.
+- `Store::forget_access`: Deletes the levels kept by [`Store::keep_access`], as a sign-out does.
 - `Store::carpathian_held`: How many playbooks and skills from Carpathian the store holds, whatever level each came for.
 - `Store::keep_carpathian`: Keeps `playbooks` and `skills`, everything Carpathian sends now, in place of what it sent before. One whose name the person's own playbook or skill holds is left out, so Carpathian never overwrites the person's work, and a playbook includes only the skills the store holds. One Carpathian no longer sends is deleted, unless a workflow's box runs the playbook or a playbook includes the skill; it then stays, hidden whenever its level isn't held.
+
+## `crates/daemon/src/state/chats.rs`
+
+- `Store::save_chat`: Saves `chat` over any earlier copy of it. Its title stays the one it was first saved with.
+- `Store::chats`: Workspace `workspace`'s chats, newest first.
+- `Store::chat`: The chat with id `id` and every message in it, if there is one.
+- `Store::delete_chat`: Deletes the chat with id `id`, saying whether there was one.
 
 ## `crates/daemon/src/state/connect.rs`
 
@@ -987,6 +1038,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/daemon/src/state/runs/forget.rs`
 
 - `Store::delete_run`: Deletes run `id` and everything it recorded, when it has finished.
+- `Store::going_runs`: The id of every run in workspace `workspace` still going or waiting for an approval, however old, for `workspace.remove` to stop before the workspace goes.
 - `Store::clear_runs`: Deletes every finished run in workspace `workspace`, with everything each recorded.
 
 ## `crates/daemon/src/state/runs/helpers.rs`
@@ -1000,6 +1052,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::step_playbook`: The playbook step `position` of run `id` takes on, or `None` for none. A playbook renamed since the run started is named by its new name.
 - `Store::end_step`: Records how step `position` of run `id` ended. A step that finished sets a waiting run back to running, once none of its steps waits; a failed one leaves the run for [`Self::finish_run`] to end.
 - `Store::finish_run`: Ends run `id` with `status`, and skips every step it never reached.
+- `Store::run_input`: What run `id`'s first step worked on, or `None` when there is no run with that number.
 - `Store::run_info`: One run with every step, or `None` when there is no run with that number.
 - `Store::runs`: The most recent runs, newest first, of `playbook` or of every playbook, in `workspace` or in any, with every older run of theirs still waiting for approval.
 - `Store::waiting_runs`: Every run waiting for approval, oldest first, for the engine to pick back up when the daemon starts. Each starts at its waiting step, whose input is the text it waits on: what the step before it produced, or the run's input when the approval comes first.
@@ -1010,7 +1063,9 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Store::create_skill`: Saves `spec` as a new skill a model made while working in `made_in`, in no playbook. Returns `None`, having changed nothing, when a skill already holds its name.
 - `Store::included_skills`: The skills the playbook `playbook` includes, in its order.
 - `Store::save_skill_over`: Saves `spec` as an edit of the skill saved as `replaces`, renaming it when the names differ, or as a new skill when `replaces` is `None`. A rename moves every playbook that includes the skill to the new name. Returns `None`, having changed nothing, when a skill other than `replaces` already holds `spec`'s name.
-- `Store::remove_skill`: Deletes the skill called `name`, unless a playbook includes it.
+- `Store::skills_off`: The skills `workspace` has turned off, by name, in name order. None for no workspace.
+- `Store::switch_skill`: Turns the skill `name` off in `workspace`, or back on when `on`. Either one twice changes nothing.
+- `Store::remove_skill`: Deletes the skill called `name`, taking it out of every playbook that includes it. `false` when there's no skill by that name.
 
 ## `crates/daemon/src/state/steering.rs`
 
@@ -1045,7 +1100,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/daemon/src/state/workflows/runs.rs`
 
 - `Store::start_workflow_run`: Records a run of the workflow called `name` in the workspace `setup` names, with no steps yet, and returns its summary with the workflow as saved now, so an edit made since never changes the run. `None` when the workspace holds no such workflow.
-- `Store::add_step`: Adds `step` to the end of run `id`, pending, and returns its position.
+- `Store::add_step`: Adds `step` to the end of run `id`, pending, as a step of the workflow's box `at`, and returns its position.
 - `Store::record_started_run`: Records that step `position` of run `id` started the run `started` for its playbook.
 
 ## `crates/daemon/src/state/workflows.rs`
@@ -1080,6 +1135,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/daemon/src/suggestions.rs`
 
 - `suggest`: Asks a model to review the playbook, with the run when one is named, and records what it suggests for a person to keep or discard.
+- `review_and_record`: Asks a model to review `playbook`, as `ask` says, and records what it suggests for a person to keep or discard. Both `playbook.suggest` and a run's review step come here.
 - `list`: The suggestions waiting for a person, newest first.
 - `keep`: Applies the suggestion to its playbook, and answers with the playbook as saved.
 - `discard`: Discards the suggestion, leaving its playbook as it is.
@@ -1161,6 +1217,11 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 - `Tool::info`: The tool as `tool.list` shows it, at `grade`, and on Auto when `auto` is `true`.
 - `Tool::spec`: The tool as a model is offered it.
 
+## `crates/daemon/src/tools/web_fetch/error.rs`
+
+- `FetchError::is_finding`: Whether this is what the site or the network did, such as a host no one can find or a page that didn't load in time, rather than a fetch Synevyr refused to send. It's a finding about the site, so the model hears it as an answer it can note.
+- `status_note`: What an error status means and what the model can do about it, such as "The site answered 404 Not Found. The page isn't there; ...", or `None` for a status that isn't an error.
+
 ## `crates/daemon/src/tools/web_fetch/guard.rs`
 
 - `NetworkGuard::check`: Whether a fetch may connect to `address`.
@@ -1168,7 +1229,7 @@ Every public function in `crates/`, by file. `cargo xtask index` generates this 
 ## `crates/daemon/src/tools/web_fetch.rs`
 
 - `WebClient::new`: A client that refuses every address `guard` blocks and holds each fetch to `limits`.
-- `fetch`: Fetches `request.url`, following redirects, and returns its readable text: HTML turned into text, text formats as sent, and a description for anything else. Dropping the future closes the connection and stops reading the page.
+- `fetch`: Fetches `request.url`, following redirects, and returns its readable text: HTML turned into text, text formats as sent, and a description for anything else. A page the site sends with an error status, such as 404, is returned the same way with that status. Dropping the future closes the connection and stops reading the page.
 
 ## `crates/daemon/src/tools.rs`
 

@@ -139,14 +139,15 @@ async fn start_workflow_run_records_a_run_of_the_workflow_that_steps_are_added_t
         playbook: Some(name.into()),
         automatic: true,
     };
-    assert_eq!(store.add_step(run.id, step("Writer")).await.unwrap(), 0);
-    assert_eq!(store.add_step(run.id, step("Researcher")).await.unwrap(), 1);
+    assert_eq!(store.add_step(run.id, 1, step("Writer")).await.unwrap(), 0);
+    assert_eq!(store.add_step(run.id, 7, step("Researcher")).await.unwrap(), 1);
     let (child, _) =
         store.start_workflow_run("Scan", "console", "Go", setup).await.unwrap().unwrap();
     store.record_started_run(run.id, 1, child.id).await.unwrap();
     let info = store.run_info(run.id).await.unwrap().unwrap();
-    let started: Vec<_> = info.steps.iter().map(|step| (step.run, step.automatic)).collect();
-    assert_eq!(started, [(None, true), (Some(child.id), true)]);
+    let started: Vec<_> =
+        info.steps.iter().map(|step| (step.run, step.automatic, step.workflow_box)).collect();
+    assert_eq!(started, [(None, true, Some(1)), (Some(child.id), true, Some(7))]);
 }
 
 #[tokio::test]

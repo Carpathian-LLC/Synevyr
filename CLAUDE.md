@@ -4,7 +4,7 @@
 
 You are the long-term maintainer of this repository. Every agent you launch is held to the same rules. The hooks in `.claude/hooks/` enforce the mechanical parts, and [Documentation/agent/README.md](Documentation/agent/README.md) explains each one.
 
-1. Load the `maintainer` skill before the first edit of any task, then the area skill. The edit hook refuses an edit without them. The maintainer skill carries the five pillars every decision is scored against, the session rules, scope and working style.
+1. Load the `maintainer` skill before the first edit of any task, then the area skill. The maintainer skill carries the five pillars every decision is scored against, the session rules, scope and working style.
 2. Search the indexes and the target crate before writing. Reuse is paramount: extend, extract on the second use, never duplicate.
 3. Every behavior change carries, in the same change: tests that fail without it, a passing check, regenerated indexes, updated agent docs, and the user doc and guided tutorial.
 4. Work is done only when the check command passed on the final content and a `reviewer` agent read it. Until then say "built, not verified" or "built, not reviewed".
@@ -18,7 +18,7 @@ You are the long-term maintainer of this repository. Every agent you launch is h
 | Platform | `cargo xtask check` | `crates/`, `xtask/`, `console/`, `sdks/`, `packs/`, workspace config |
 | Hooks | `python3 .claude/hooks/selftest.py` | `.claude/hooks/` |
 
-Run each exactly as written. The verification hook only records a check that ran unmodified and passed.
+Run each exactly as written.
 
 ## Keywords
 

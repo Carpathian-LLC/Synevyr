@@ -5,7 +5,7 @@ use synevyr_testkit::{Compression, FakeProvider, FakeSite, Page};
 
 use super::{
     ACCEPT_TYPES, BadPort, BlockReason, FetchError, FetchLimits, FetchRequest, Fetched,
-    MAX_REDIRECT_URL_BYTES, MAX_REDIRECTS, NetworkGuard, WebClient, fetch,
+    MAX_REDIRECT_URL_BYTES, MAX_REDIRECTS, NetworkGuard, WebClient, fetch, status_note,
 };
 use crate::VERSION;
 
@@ -314,16 +314,23 @@ async fn fetch_credentials_in_the_url_are_refused() {
 }
 
 #[tokio::test]
-async fn fetch_error_status_is_reported_with_its_code() {
+async fn fetch_error_status_returns_the_page_with_its_code() {
     let site = site(vec![("/broken", Page::status(503)), ("/moved", Page::status(302))]).await;
     let client = local_client();
-    let error = get(&client, &site.url("/missing")).await.unwrap_err();
-    assert_eq!(error, FetchError::Status { url: site.url("/missing"), status: 404 });
-    assert!(error.to_string().contains("answered 404 Not Found."), "{error}");
-    let error = get(&client, &site.url("/broken")).await.unwrap_err();
-    assert!(error.to_string().contains("503 Service Unavailable. The site failed"), "{error}");
+    let page = get(&client, &site.url("/missing")).await.unwrap();
+    assert_eq!((page.final_url.as_str(), page.status), (site.url("/missing").as_str(), 404));
+    assert_eq!(get(&client, &site.url("/broken")).await.unwrap().status, 503);
     let error = get(&client, &site.url("/moved")).await.unwrap_err();
     assert_eq!(error, FetchError::BadRedirect { url: site.url("/moved"), status: 302 });
+    assert!(error.is_finding());
+}
+
+#[test]
+fn status_note_says_what_an_error_status_means_and_nothing_for_a_success() {
+    let note = status_note(404).unwrap();
+    assert!(note.starts_with("The site answered 404 Not Found. The page isn't there"), "{note}");
+    assert!(status_note(503).unwrap().contains("503 Service Unavailable. The site failed"));
+    assert_eq!(status_note(200), None);
 }
 
 /// A closed port is refused on every OS, in the system's own words: "Connection refused" on
@@ -429,8 +436,8 @@ async fn fetch_redirect_to_an_address_past_the_length_limit_is_refused() {
     .await;
     let client = local_client();
     // The longest address allowed is followed, to a page the target doesn't have.
-    let error = get(&client, &start.url("/longest")).await.unwrap_err();
-    assert_eq!(error, FetchError::Status { url: address(MAX_REDIRECT_URL_BYTES), status: 404 });
+    let page = get(&client, &start.url("/longest")).await.unwrap();
+    assert_eq!((page.final_url, page.status), (address(MAX_REDIRECT_URL_BYTES), 404));
     let error = get(&client, &start.url("/too-long")).await.unwrap_err();
     assert_eq!(error, FetchError::BadRedirect { url: start.url("/too-long"), status: 302 });
 }

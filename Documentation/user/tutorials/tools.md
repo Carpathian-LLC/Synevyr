@@ -36,13 +36,18 @@ Select **Toolkit**, under **Library** in the sidebar. Synevyr has these tools bu
 - `math.calculate` works out arithmetic, such as `(2 + 3) * 4` or `sqrt(2)`.
 - `memory.search` searches the facts you kept for the playbook in use.
 - `memory.suggest` suggests a fact for the playbook to remember. It waits for you to keep it.
+- `memory.save` saves a fact as a workspace memory right away. The model uses it when you ask it to remember something, such as "remember that the scope is 10.0.0.0/24".
+- `memory.edit` changes a memory of the model's workspace, such as one that's out of date. It can't change a platform memory. You change those under **Platform**.
+- `playbook.list`, `playbook.read`, `playbook.create` and `playbook.edit` let a model look up playbooks, write a new one with its Plays, and change one. A model writes and changes playbooks only in its own workspace. It can read the ones in the Playbook Library but can't change them.
+- `runs.list` lists the recent runs in the model's workspace, newest first, with each one's status and why it failed when it did.
 - `runs.read_output` reads what a playbook run produced, step by step. Asked for a step the run doesn't have, it tells the model which steps there are, or that the run has none.
 - `skill.create`, `skill.list` and `skill.read` let a model write a new skill when it needs one, and look up the skills you have.
+- `skill.edit` lets a model improve a saved skill, such as clearer steps or a better name. A playbook that uses the skill follows a new name. Skills from Carpathian can't be changed.
 - `text.encode`, `text.decode`, `text.diff`, `text.hash`, `text.regex_find`, `text.regex_replace` and `text.stats` work on text the model gives them: encode or decode it, compare two versions, hash it, find or replace a pattern, or count its words and lines.
 - `time.now` reads the current date and time, in UTC and in your computer's time zone, with that zone's name, such as `America/New_York`.
 - `time.add`, `time.between` and `time.convert` add a length of time to a date, work out how long it is between two dates, and show a time in another zone, such as 2:30 PM UTC in `Europe/Kyiv`.
 - `units.convert` converts a number between units of the same kind, such as miles to kilometers or °F to °C.
-- `web.fetch` fetches a web page and gives the model its text. It won't fetch an address on your machine or your private network.
+- `web.fetch` fetches a web page and gives the model its text. An error page such as a 404 still comes back, with its code and what the code means, and so does a site that can't be reached, with what went wrong. The model writes either down as a finding and keeps going. It won't fetch an address on your machine or your private network.
 - `workspace.list` lists the files in the model's workspace, with each one's size and when it last changed.
 - `workspace.read` reads a text file in the workspace.
 - `workspace.write` writes a text file in the workspace, replacing what the file held.
@@ -122,11 +127,20 @@ The `synevyr` command does everything the app does here.
 $ synevyr tool list
 TOOL                GRADE  FLOOR  AUTO
 code.run            G1     G1     off
+command.run         G2     G2     off
 math.calculate      G0     G0     off
+memory.edit         G1     G1     off
+memory.save         G1     G1     off
 memory.search       G0     G0     off
 memory.suggest      G1     G1     off
+playbook.create     G1     G1     off
+playbook.edit       G1     G1     off
+playbook.list       G0     G0     off
+playbook.read       G0     G0     off
+runs.list           G0     G0     off
 runs.read_output    G0     G0     off
 skill.create        G1     G1     off
+skill.edit          G1     G1     off
 skill.list          G0     G0     off
 skill.read          G0     G0     off
 text.decode         G0     G0     off
@@ -284,6 +298,19 @@ ollama/llama3.2
 
 Synevyr never works around this by describing the tools in the prompt. Ask a model that takes tools when you need one. The mark lasts until you remove the model's provider.
 
+## Build out a workspace from Chat
+
+Chat can do the setup work for you. Ask in plain words, and the model uses the tools above in the workspace you picked at the top of the sidebar:
+
+- "Make a Port Testing playbook with Plays for reading, listing and fuzzing ports." The model calls `playbook.create`, and the playbook shows up under **Playbooks** in this workspace.
+- "Add a Wait for My OK Play before the fuzzing one." The model reads the playbook with `playbook.read` and changes it with `playbook.edit`.
+- "Remember that the scope is 10.0.0.0/24." The model calls `memory.save`, and the fact shows up under **Workspace Memories**.
+- "Write a skill for reading nmap output." The model calls `skill.create`.
+- "Make the nmap skill also cover UDP scans." The model reads it with `skill.read` and changes it with `skill.edit`.
+- "The scope moved to 10.0.1.0/24." The model finds the old memory with `memory.search` and changes it with `memory.edit`.
+
+A playbook or memory the model makes lands in this workspace only. To use a playbook it made in other workspaces, open it and select **Add to Playbook Library**. Skills are shared by every workspace, so a skill the model changes is changed everywhere.
+
 ## When a model keeps calling
 
 Before each round after its first, Synevyr tells the model how many of its 16 rounds it has used and how long it has worked, such as "You've used 3 of your 16 turns, so 13 are left. You've worked for 2 minutes." The model can plan its work around the limit instead of running into it. Before its last round, the note says tools called in it won't run, so the model answers then.
@@ -323,4 +350,4 @@ A helper can't start helpers of its own. The starter skill **Handing off tasks**
 
 ## Keywords
 
-tutorial, tools, command.run, run a program, nmap, helpers, run.start_helper, side tasks, Handing off tasks, sub-agents, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, turns left, time worked, run.blocked, stuck model, problem report, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings
+tutorial, tools, skill.edit, memory.edit, improve a skill, change a memory, build out a workspace, web.fetch error page, 404, site can't be reached, recon findings, command.run, run a program, nmap, helpers, run.start_helper, side tasks, Handing off tasks, sub-agents, tool calls, models call tools, conversation, New Chat, approval lasts for the chat, local time, time zone, Toolkit, Library, Level list, How levels work, Tool levels, Auto, Set to Auto, Ran without asking (Auto), Chat, tool call card, Needs you, Approve, Decline, Show Result, Approve and Let It Run, approve once and let it run, standing approval, standing, Ran on your standing approval, run on its own, double click, Declined, Stopped, Stop, leave Chat, Approvals, Approvals count, Runs, No tools pill, Model list, Models tab, synevyr tool list, synevyr tool grade, synevyr tool auto, synevyr tool decide, synevyr ask, synevyr models, grade, G0, G1, G2, G3, floor, approve, decline, waiting call, math.calculate, memory.search, memory.suggest, memory tools, runs.read_output, time.now, web.fetch, fetch a web page, code.run, run Python, workspace.list, workspace.read, workspace.write, workspace, no tools, round limit, turns left, time worked, run.blocked, stuck model, problem report, Ctrl-C, no terminal, tool.list, tool.grade, tool.auto, tool.decide, session.tool, session.complete, run.get, run.approve, keyboard focus, next waiting call, Chat heading, decide on the run page, terminal escape, carriage return, Windows line endings

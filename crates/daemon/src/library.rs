@@ -6,7 +6,7 @@ use synevyr_protocol::methods::{self, CopyPlaybookParams, PlaybookSpec, UpdatePl
 use synevyr_protocol::{ErrorCode, RpcError};
 
 use crate::context::{Call, result};
-use crate::playbooks::{Saving, editable, stored, usable};
+use crate::playbooks::{Keeper, Saving, editable, stored, usable};
 use crate::state::Placement;
 
 /// Copies a playbook the person may use into a workspace, or into the Playbook Library when no
@@ -35,7 +35,7 @@ pub async fn copy(call: &Call, params: CopyPlaybookParams) -> Result<Value, RpcE
     let spec = PlaybookSpec { name, ..source.playbook };
     let placement = Placement { workspace: params.workspace, over_hidden: false, copy_of };
     let saving = Saving { spec, replaces: None, kept, placement, named_at: "/as" };
-    result(methods::PLAYBOOK_COPY, &stored(shared, saving).await?)
+    result(methods::PLAYBOOK_COPY, &stored(Keeper::of(shared), saving).await?)
 }
 
 /// Brings a workspace playbook up to date with the Library playbook it's a copy of: the copy
@@ -64,5 +64,5 @@ pub async fn update(call: &Call, params: UpdatePlaybookParams) -> Result<Value, 
     let spec = PlaybookSpec { name: name.clone(), ..library.playbook };
     let placement = Placement { workspace: None, over_hidden: false, copy_of: Some(source) };
     let saving = Saving { spec, replaces: Some(name), kept, placement, named_at: "/name" };
-    result(methods::PLAYBOOK_UPDATE, &stored(shared, saving).await?)
+    result(methods::PLAYBOOK_UPDATE, &stored(Keeper::of(shared), saving).await?)
 }

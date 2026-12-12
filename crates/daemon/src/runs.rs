@@ -158,8 +158,10 @@ pub async fn delete(call: &Call, params: RunParams) -> Result<Value, RpcError> {
 ///
 /// # Errors
 ///
-/// Fails when the store can't be written.
+/// Fails with `WORKSPACE_NOT_FOUND` when the workspace doesn't exist, or when the store can't
+/// be written.
 pub async fn clear(call: &Call, params: ClearRunsParams) -> Result<Value, RpcError> {
+    crate::workspace_admin::known(&call.shared.store, params.workspace).await?;
     call.shared.store.clear_runs(params.workspace).await?;
     result(methods::RUN_CLEAR, &Value::Null)
 }

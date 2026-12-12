@@ -278,7 +278,35 @@ describe("WorkflowEditor", () => {
     fireEvent.pointerDown(button("Writer box"), at(224, 102));
     fireEvent.pointerMove(window, at(264, 152));
     fireEvent.pointerUp(window, at(264, 152));
-    expect(button("Writer box").getAttribute("transform")).toBe("translate(64 74)");
+    expect(button("Writer box").getAttribute("transform")).toBe("translate(64 72)");
+  });
+
+  it("workflow_canvas_arrow_leaves_from_the_dot_and_ends_at_the_next_boxs_left_edge", async () => {
+    await openEditor(joined());
+    const arrow = button("Arrow from Writer to Reviewer: Always").querySelector(".canvas-arrow");
+    const path = arrow?.getAttribute("d") ?? "";
+    expect([path.startsWith("M224 52C"), path.endsWith(" 280 52")]).toEqual([true, true]);
+  });
+
+  it("workflow_canvas_tidy_up_puts_each_box_a_column_after_the_box_it_comes_from", async () => {
+    const sent = savesSent();
+    await openEditor(joined());
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up" }));
+    await save();
+    const spots = sent[0]?.boxes.map((box) => [box.x, box.y]);
+    expect(spots).toEqual([
+      [24, 24],
+      [336, 24],
+    ]);
+  });
+
+  it("workflow_canvas_zoom_in_grows_the_canvas_and_says_by_how_much", async () => {
+    await openEditor(review());
+    const canvas = screen.getByRole("group", { name: "Canvas" });
+    const width = Number(canvas.getAttribute("width"));
+    fireEvent.click(button("Zoom In"));
+    expect(Number(canvas.getAttribute("width"))).toBeCloseTo(width * 1.2);
+    expect(screen.getByText("120%")).not.toBeNull();
   });
 
   it("workflow_editor_save_refused_at_a_rule_marks_that_rules_field", async () => {
@@ -308,6 +336,24 @@ describe("WorkflowEditor", () => {
     type("Input", "Notes");
     await press("Start Run");
     expect(asked).toEqual([{ workspace: 1, workflow: "Review", input: "Notes", max_turns: null }]);
+  });
+
+  it("workflows_list_run_starts_a_run_without_opening_the_editor", async () => {
+    const asked = runsAsked();
+    await openWorkflows([review()]);
+    await press("Run Review");
+    type("Input", "Notes");
+    await press("Start Run");
+    expect(asked).toEqual([{ workspace: 1, workflow: "Review", input: "Notes", max_turns: null }]);
+  });
+
+  it("workflows_list_run_maps_the_workflows_boxes_before_it_starts", async () => {
+    await openWorkflows([joined()]);
+    await press("Run Review");
+    const map = screen.getByRole("group", { name: "What will run" });
+    expect(Array.from(map.querySelectorAll(".run-map-name")).map((box) => box.textContent)).toEqual(
+      ["Writer", "Reviewer"],
+    );
   });
 
   it("workflow_editor_run_without_stopping_starts_an_automatic_run", async () => {

@@ -104,7 +104,7 @@ No playbooks in the category Poetry. Run `synevyr playbook list` to see every pl
 
 Before you ask with a playbook, see what it tells the model and what it lets the model do.
 
-In the app, choose **Edit** on the Researcher's card. Its page holds its name, what it's for, its instructions and its model. Under **Skills**, the switches that are on are the know-how it includes, Source checking through Source synthesis here, listed first in the order the model reads them. Under **Tools**, every tool Synevyr has is listed with its grade in plain words, such as `G2 · Asks you first, reaches outside your machine`. The switches that are on are the tools it offers, and **Pre-authorize** under `web.fetch` is on. Choose **Back** to leave it as it is.
+In the app, choose **Edit** on the Researcher's card. Its page holds its name, what it's for, its instructions and its model. Under **Tools**, every tool Synevyr has is listed with its grade in plain words, such as `G2 · Asks you first, reaches outside your machine`. The switches that are on are the tools it offers, and **Pre-authorize** under `web.fetch` is on. Choose **Back** to leave it as it is.
 
 From a terminal:
 
@@ -123,7 +123,7 @@ You're a researcher. Answer from sources you read, not from memory: fetch the pa
 ```
 
 - **Category** is the group it's listed under, or `none`.
-- **Skills** are the know-how the playbook includes. The model reads each one after the instructions, in this order. [Skills](skills.md) shows how to write your own.
+- **Skills** aren't chosen here. Each answer lists every skill your level allows, and the model reads the ones that fit the task. [Skills](skills.md) shows how to write your own.
 - **Tools** are the only tools the model is offered. The model can't call a tool the playbook leaves out.
 - **Pre-authorized** tools run without waiting for you, even at G2, up to 16 calls of each in one answer. A playbook never covers a call at G3: it waits for you unless you put its tool on Auto in **Toolkit**.
 - **Model** is the model to ask when you don't name one. `not set` means the usual rule: the model you name, or the only one connected.
@@ -136,7 +136,7 @@ You're a researcher. Answer from sources you read, not from memory: fetch the pa
 
 Ask the Writer to tighten a sentence. Its instructions shape the answer, and it offers no tools, so any model works.
 
-In the app, open **Chat**. Beside **Model** is **Playbook**, set to No playbook. Choose **Writer**, and its description shows under the picker. Then send `Tighten this for my team: We are writing to let you know that the meeting has been moved to Thursday.` The Writer stays chosen for the rest of the chat, until you pick another or No playbook. A playbook that sets a model of its own picks that model in **Model** when you choose it, and you can still choose another.
+In the app, open **Chat**. Beside **Model** is **Playbook**, set to No playbook. It lists the playbooks in this workspace. Choose **Writer**, and its description shows under the picker. Then send `Tighten this for my team: We are writing to let you know that the meeting has been moved to Thursday.` The Writer stays chosen for the rest of the chat, until you pick another or No playbook. A playbook that sets a model of its own picks that model in **Model** when you choose it, and you can still choose another.
 
 From a terminal:
 
@@ -202,9 +202,8 @@ In the app, choose **New Playbook** on the Playbooks page, then:
 2. Type `Data` in **Category (optional)**, the heading the Playbooks page lists it under. The categories your playbooks already use show as buttons under the field, so choosing **Data** fills it in spelled the way the others are. Leave it blank and the playbook goes under **No Category**.
 3. Type `You're an analyst. Show your working, then give the answer on a line of its own.` in **Instructions**.
 4. Leave **Model** at Any model, or choose the model to ask when no one names one.
-5. Under **Skills**, turn on any know-how the role should follow. A new playbook starts with five basic ones on: Task breakdown, Source checking, Plain language, Summary writing and Proofreading. Turn off any you don't want. Type in **Search skills** to keep only the skills whose name, description or category holds those words. When more than five skills are off, they fold away behind **Show 12 More Skills**, with your own count, until you open them or search. A skill you turn on moves up with the others that are on, in the order the model reads them, and once two are on, **Move up** and **Move down** change that order.
-6. Under **Tools**, turn on `math.calculate` and `time.now`. A tool that's on shows **Pre-authorize** under it; turn that on for a tool whose calls should run without waiting for you. Its hint reads `While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.` A tool at G3 shows `Runs at G3, and a playbook can't pre-authorize a tool at G3.` instead.
-7. Choose **Save**. You're back on Playbooks, with Analyst's card under **Data**.
+5. Under **Tools**, turn on `math.calculate` and `time.now`. A tool that's on shows **Pre-authorize** under it; turn that on for a tool whose calls should run without waiting for you. Its hint reads `While this playbook works, this tool's calls run without asking you, even at G2, up to 16 in one answer. A call past that waits for you.` A tool at G3 shows `Runs at G3, and a playbook can't pre-authorize a tool at G3.` instead.
+6. Choose **Save**. You're back on Playbooks, with Analyst's card under **Data**.
 
 From a terminal:
 
@@ -233,7 +232,7 @@ $ synevyr ask --workspace 1 --playbook Analyst "What's 17.5% of 2,340?"
 (ollama/llama3.2)
 ```
 
-Synevyr checks a playbook before it saves it, and a refused save changes nothing. In the app, the field it's about turns red with the reason under it, and typing in it or switching the tool or skill clears the mark. From a terminal, the reason starts with `error:`:
+Synevyr checks a playbook before it saves it, and a refused save changes nothing. In the app, the field it's about turns red with the reason under it, and typing in it or switching the tool clears the mark. From a terminal, the reason starts with `error:`:
 
 - A tool no one can call stops with `error: There's no tool named` and the name, and the line under it points you to `synevyr tool list`. So does an integration's tool when its integration is removed while the save runs.
 - A blank tool name, such as `--tool ""`, stops with `error: Every tool the playbook offers needs a name.` A blank `--preauthorize` stops with `error: Every tool the playbook pre-authorizes needs a name.`
@@ -259,7 +258,7 @@ In the app, open a playbook from **Playbooks**, or choose **New Playbook**, and 
 4. **Move up** and **Move down** on each card change the order. **Remove Play** takes one out.
 5. Choose **Save**.
 
-From a terminal, give each Play with `--play`, in order. Write a Play as `model:NAME:INSTRUCTIONS` or `approval:NAME`:
+From a terminal, give each Play with `--play`, in order. Write a Play as `model:NAME:INSTRUCTIONS` or `approval:NAME`. Step 11 covers the third form, `review:NAME`:
 
 ```console
 $ synevyr playbook save --name "Port Testing" --instructions "Test ports on the lab machine." --play "model:Read ports:List the open ports." --play "approval:Wait for my OK" --play "model:Fuzz ports:Send odd input to each open port."
@@ -277,7 +276,7 @@ Plays           Read ports, Wait for my OK (waits for your OK), Fuzz ports
 Test ports on the lab machine.
 ```
 
-This calls `playbook.save` with the Plays in `plays`. Each save sends every Play, so give them all each time, as with tools. A `--play` in another form stops with `error: Write a Play as model:NAME:INSTRUCTIONS or approval:NAME.` The save also stops when:
+This calls `playbook.save` with the Plays in `plays`. Each save sends every Play, so give them all each time, as with tools. A `--play` in another form stops with `error: Write a Play as model:NAME:INSTRUCTIONS, approval:NAME or review:NAME.` The save also stops when:
 
 - Two Plays have one name: `error: Two Plays are called Fuzz ports. Give each its own name.`
 - A model Play has no instructions, such as `--play "model:Scan:"`: `error: Scan needs instructions for the model.`
@@ -306,9 +305,9 @@ A name no `--play` gives stops with `error: No --play is called Scan. Name one o
 
 Run all of Port Testing, or only the Play you need.
 
-In the app, open Port Testing. **Run Playbook** at the top runs every Play in order. **Run** on a Play's card runs that Play alone. A Play you added or renamed shows **Run** once you've saved it. Either one opens a card with **Input**, what the first Play works on, such as `the lab machine at 10.0.0.5`.
+In the app, open **Runs** and choose **New Run**. Pick **Port Testing** in the row of choices. A map of its Plays opens, in the order they run. **Plays** starts at **Every Play**, which runs them in order; pick one Play there to run it alone. Under the map is **Input**, what the first Play works on, such as `the lab machine at 10.0.0.5`. The playbook editor has no run button, so every run starts from the Runs page.
 
-Under **Input**, each Play has a switch, such as **Run Fuzz ports Automatically**, so you can let it go without stopping this time only. A Play saved to run automatically shows its switch on, with the hint `Saved to run automatically.` **Run Without Stopping** turns every switch on at once. A run of one Play shows only that Play's switch.
+Each Play's box on the map has a **Runs on Its Own** switch, so you can let it go without stopping this time only. A Play saved to run automatically shows **Always Runs on Its Own**, already on. **Run Without Stopping** turns every switch on at once. A run of one Play shows only that Play's box and switch.
 
 Choose **Start Run** and the run's page opens. The run works in the workspace chosen at the top of the sidebar. When it reaches Wait for my OK, it waits on **Approvals** until you choose, unless that Play runs automatically.
 
@@ -337,7 +336,7 @@ A Play that ran another playbook, from before workflows came back, is now a mode
 
 In the app, choose **Edit** on the playbook's card, change what you like, and choose **Save**. A playbook Carpathian sent you shows a **From Carpathian** pill in place of **Edit**, since Carpathian keeps it up to date. Saving over it or removing it from a terminal stops with "Firewall review comes from Carpathian, so it can't be changed or removed.", with its own name. To rename it, change **Name**. A chat that has the playbook chosen follows the new name, so **Playbook** in Chat shows it the next time you look.
 
-The editor keeps what the playbook saved, even what Synevyr can't offer right now. A model that isn't connected right now stays chosen in **Model** under its own name, so saving keeps it. A tool Synevyr no longer has, such as one from an integration you removed, stays under **Tools** with a **Missing** pill and the hint "Synevyr has no tool by this name now. Turn it off to take it off this playbook." Turn it off and it stays in the list, off and still marked Missing, so you can turn it back on before you save, such as when its integration is only down for a while. **Save** takes it off the playbook. A skill Synevyr no longer has stays under **Skills** the same way, with a **Missing** pill and its own hint.
+The editor keeps what the playbook saved, even what Synevyr can't offer right now. A model that isn't connected right now stays chosen in **Model** under its own name, so saving keeps it. A tool Synevyr no longer has, such as one from an integration you removed, stays under **Tools** with a **Missing** pill and the hint "Synevyr has no tool by this name now. Turn it off to take it off this playbook." Turn it off and it stays in the list, off and still marked Missing, so you can turn it back on before you save, such as when its integration is only down for a while. **Save** takes it off the playbook.
 
 If the playbook was renamed or deleted somewhere else, such as from a terminal, after Playbooks listed it, choosing **Edit** opens a page that says "This playbook couldn't be found. It may have been renamed or deleted." Choose **Back** to return to Playbooks, which lists it as it is now.
 
@@ -354,9 +353,9 @@ When the name changes, the save renames the playbook, and every Play that runs i
 
 The Playbook Library holds the playbooks you reuse in every project. Each workspace holds its own copies, which you can change for that project alone. Say you test a client's network this month: copy Port Testing into that client's workspace and tune it there, and the Library keeps the original for the next client.
 
-1. Select **Playbook Library** in the sidebar. Each playbook's card has **Add to This Workspace**. Choose it, type a name under **Name in this workspace**, such as `Port Testing`, and confirm. The copy shows under **Playbooks** in **This Workspace**.
+1. Select **Playbook Library** in the sidebar. Each playbook's card has **Add to This Workspace**. Choose it, type a name under **Name in this workspace**, such as `Port Testing`, and confirm. The copy shows under **Playbooks** in **This Workspace**. The library card then reads `In this workspace as Port Testing.`, and its **Add to This Workspace** goes away, since the playbook is already here.
 2. When the Library playbook changes later, the copy's card says `Port Testing in the Playbook Library changed since you added it.` Choose **Update** to take the change. The copy keeps its name and stays in its workspace, and your own changes to it are replaced.
-3. To go the other way, open **Playbooks** in **This Workspace**, choose **Add to Playbook Library** on a playbook you'd like in every project, and type its name under **Name in the Playbook Library**.
+3. To go the other way, open **Playbooks** in **This Workspace**, choose **Add to Playbook Library** on a playbook you'd like in every project, and type its name under **Name in the Playbook Library**. Once it's in the library, the button goes away from that playbook.
 
 From a terminal, copy with `synevyr playbook copy`, naming the copy with `--as` and the workspace by its id from `synevyr workspace list`. Leave out `--workspace` to copy into the Playbook Library instead:
 
@@ -371,12 +370,21 @@ A name another playbook in the same place holds stops with `PLAYBOOK_EXISTS`, so
 
 ## 11. Ask a model to suggest changes
 
-A suggestion is a change to a playbook's description, instructions or skills that a model proposes, with its reason, and that waits for you. Say the Researcher keeps citing pages without their dates: ask for suggestions from a run where that happened, and the model may suggest a line in its instructions about dating sources.
+A suggestion is a change to a playbook's description, instructions, skills or the instructions of its Plays that a model proposes, with its reason, and that waits for you. Say the Researcher keeps citing pages without their dates: ask for suggestions from a run where that happened, and the model may suggest a line in its instructions about dating sources.
+
+To have every run do this on its own, add a Review Play, usually as the last Play:
+
+1. Under **Plays**, choose **Add a Review**. Its **Name** reads `Review the Run`.
+2. Under **Kind of Review**, pick what the model looks for in the run's log. **Review the Run** looks at the whole run. **Learn From Failures** looks at failed steps and tool calls that failed or were turned down. **Cut Wasted Work** looks for repeated or needless calls. **Check the Result** compares the output with the task. **Sharpen the Plays** rewrites any Play's instructions the model misread. Picking one names the Play after it and fills in **What to Look At**.
+3. To write your own, pick **My Own** and say what the model should check in **What to Look At**, such as `Did every source have a date?`.
+4. Choose **Save**. Add more than one review if you'd like, each with its own kind. From a terminal, the same Play is `--play "review:Review the Run:Did every source have a date?"`, and `synevyr playbook show` lists it as `Review the Run (reviews the run)`.
+
+When a run gets to it, the model reads the run so far, its input and each step's output, errors, goal checks and tool calls with their results, and saves one suggestion for this playbook. It can rewrite the playbook's instructions or the instructions of any of its Plays, so each run you keep a suggestion from makes the next one better. It can't add, remove or reorder Plays. The step's output is the model's reason, and what came into the step passes on to the next Play unchanged. The suggestion waits on the **Suggestions** tab like any other, so nothing about the playbook changes until you keep it. If the model's reply isn't a suggestion the playbook can take, the run fails at that step with the reason.
 
 1. Open a saved playbook from **Playbooks** and select the **Suggestions** tab beside **Settings**. A playbook you haven't saved yet has no tabs.
 2. Under **Run to learn from (optional)**, leave **No run, the playbook alone**, or pick a finished run of this playbook, such as **Run 7 of Researcher**. The model reads that run's steps, its goal checks and what it wrote, as well as the playbook.
 3. Select **Ask for Suggestions**. That calls `playbook.suggest`. While the model reads, **Cancel** takes its place, and stops the request. If the reply isn't one the playbook can take, such as one that names a tool, a grade or a skill you haven't saved, **Couldn't get suggestions.** shows with the reason and nothing is stored.
-4. Each suggestion shows as a card, such as **Suggestion 3**, read from `suggestion.list`. **Why** gives the model's reason, and each part it would change shows **Now** beside **Suggested**, so you read both before you choose. The model can't suggest tools, pre-authorizations or a model, so a suggestion never widens what the playbook may do.
+4. Each suggestion shows as a card, such as **Suggestion 3**, read from `suggestion.list`. **Why** gives the model's reason, and each part it would change shows **Now** beside **Suggested**, so you read both before you choose. A Play's new instructions show under its name, such as **Play: Draft**. The model can't suggest tools, pre-authorizations or a model, so a suggestion never widens what the playbook may do.
 5. Select **Keep** to apply it through `suggestion.keep`. The **Settings** tab shows the kept text, and the suggestion leaves the list. If you saved the playbook after the suggestion was made, keeping it could undo your change, so it's refused with **The playbook changed since this suggestion was made, so keeping it could undo that change. Discard it and ask for a new suggestion.**
 6. Select **Discard** to drop it through `suggestion.discard`. The playbook doesn't change. With none left, the tab reads **No suggestions yet**.
 
@@ -444,4 +452,4 @@ Each refusal names the param it's about in its `data.field`:
 
 ## Keywords
 
-tutorial, playbooks, playbook, role, roles, Synevyr app, Playbooks page, Library, New Playbook, playbook editor, Playbook picker, Chat, Who does it, Delete Playbook, double click on Delete Playbook, double click on Delete, starters, starter categories, category, categories, --category, uncategorized, Research, Writing, Data, Defense, From Carpathian, Carpathian playbooks, read only, Security Testing, category chips, chips filter, authorized security testing, written permission to test, scope, Writer, Researcher, Fact checker, Comparison analyst, Summarizer, Technical writer, Data analyst, Query writer, Spreadsheet helper, Detection engineer, Incident responder, Surface mapper, Scan planner, Network assessor, Vulnerability researcher, Web app tester, Header reviewer, Scanner triage, API tester, API spec reviewer, Cloud config reviewer, Server hardening reviewer, Infrastructure code reviewer, Report writer, Executive summary writer, Remediation planner, defensive security, instructions, system message, skills, skill switches, skill order, Move up, Move down, missing skill, Plain language, Source checking, Phishing triage, --skill, memories, tools a playbook offers, pre-authorize, pre-authorized, preauthorized, pre-authorization limit, 16 calls, kept pre-authorization, blank tool name, default model, no tools, G2, G3, approvals, synevyr playbook list, synevyr playbook show, synevyr playbook save, synevyr playbook remove, synevyr ask --playbook, --tool, --preauthorize, --replaces, rename a playbook, rename follows in Chat, Missing tool, model not connected, couldn't be found, edit a starter, playbook.list, playbook.save, playbook.remove, session.complete, protocol 2.0, protocol 2.5, migrated workflows, workflows, PLAYBOOK_NOT_FOUND, PLAYBOOK_EXISTS, PLAYBOOK_IN_USE, PLAYBOOK_NEEDS_TOOLS, TOOL_NOT_FOUND, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, ran without asking, pre-authorized by the playbook, suggestions, Suggestions tab, Ask for Suggestions, Run to learn from, Keep, Discard, Now and Suggested, playbook changed since, No suggestions yet, playbook.suggest, suggestion.list, suggestion.keep, suggestion.discard, category filter, filter by category, Plays, Play, book on one topic, starter Plays, Plays filled in, Assumptions, Check the Plan, Source citing, Port Testing, Add a Play, Add a Wait for My OK, Remove Play, Run Playbook, run one Play, --play, synevyr playbook run, playbook.run, plays, Start Run, Run Automatically, runs automatically, automatic, automatic Plays, --automatic, --automatic-play, Run Without Stopping, Saved to run automatically, unattended run, run without asking, G3 automatic, Play that ran a playbook, playbook kind removed, Add to This Workspace, Add to Playbook Library, Playbook Library copy, Update, changed since you added it, synevyr playbook copy, synevyr playbook update, --as, playbook.copy, playbook.update
+self-improvement, Kind of Review, Learn From Failures, Cut Wasted Work, Check the Result, Sharpen the Plays, My Own, Play instructions suggestion, tutorial, playbooks, playbook, role, roles, Synevyr app, Playbooks page, Library, New Playbook, playbook editor, Playbook picker, Chat, Who does it, Delete Playbook, double click on Delete Playbook, double click on Delete, starters, starter categories, category, categories, --category, uncategorized, Research, Writing, Data, Defense, From Carpathian, Carpathian playbooks, read only, Security Testing, category chips, chips filter, authorized security testing, written permission to test, scope, Writer, Researcher, Fact checker, Comparison analyst, Summarizer, Technical writer, Data analyst, Query writer, Spreadsheet helper, Detection engineer, Incident responder, Surface mapper, Scan planner, Network assessor, Vulnerability researcher, Web app tester, Header reviewer, Scanner triage, API tester, API spec reviewer, Cloud config reviewer, Server hardening reviewer, Infrastructure code reviewer, Report writer, Executive summary writer, Remediation planner, defensive security, instructions, system message, skills, skill switches, skill order, Move up, Move down, missing skill, Plain language, Source checking, Phishing triage, --skill, memories, tools a playbook offers, pre-authorize, pre-authorized, preauthorized, pre-authorization limit, 16 calls, kept pre-authorization, blank tool name, default model, no tools, G2, G3, approvals, synevyr playbook list, synevyr playbook show, synevyr playbook save, synevyr playbook remove, synevyr ask --playbook, --tool, --preauthorize, --replaces, rename a playbook, rename follows in Chat, Missing tool, model not connected, couldn't be found, edit a starter, playbook.list, playbook.save, playbook.remove, session.complete, protocol 2.0, protocol 2.5, migrated workflows, workflows, PLAYBOOK_NOT_FOUND, PLAYBOOK_EXISTS, PLAYBOOK_IN_USE, PLAYBOOK_NEEDS_TOOLS, TOOL_NOT_FOUND, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, ran without asking, pre-authorized by the playbook, suggestions, Suggestions tab, Ask for Suggestions, Run to learn from, Keep, Discard, Now and Suggested, playbook changed since, No suggestions yet, playbook.suggest, suggestion.list, suggestion.keep, suggestion.discard, category filter, filter by category, Plays, Play, book on one topic, starter Plays, Plays filled in, Assumptions, Check the Plan, Source citing, Port Testing, Add a Play, Add a Wait for My OK, Add a Review, Review Play, Review the Run, What to Look At, review:NAME, reviews the run, Remove Play, New Run, run map, Runs on Its Own, Always Runs on Its Own, Every Play, run one Play, --play, synevyr playbook run, playbook.run, plays, Start Run, Run Automatically, runs automatically, automatic, automatic Plays, --automatic, --automatic-play, Run Without Stopping, Saved to run automatically, unattended run, run without asking, G3 automatic, Play that ran a playbook, playbook kind removed, Add to This Workspace, Add to Playbook Library, Playbook Library copy, Update, changed since you added it, synevyr playbook copy, synevyr playbook update, --as, playbook.copy, playbook.update

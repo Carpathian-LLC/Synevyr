@@ -14,9 +14,10 @@ use synevyr_protocol::methods::{
 };
 use synevyr_protocol::{ErrorCode, RpcError};
 
+use crate::account::Account;
 use crate::account_admin;
 use crate::context::{Call, Shared, result};
-use crate::state::{Placement, PlaybookSave, Removal};
+use crate::state::{Placement, PlaybookSave, Removal, Store};
 use crate::tool_admin::{found, no_tool};
 use crate::tools::{Registry, Tool};
 
@@ -65,7 +66,27 @@ pub async fn save(call: &Call, params: SavePlaybookParams) -> Result<Value, RpcE
     }
     let placement = Placement { workspace, ..Placement::default() };
     let saving = Saving { spec: params.playbook, replaces, kept, placement, named_at: "/name" };
-    result(methods::PLAYBOOK_SAVE, &stored(shared, saving).await?)
+    result(methods::PLAYBOOK_SAVE, &stored(Keeper::of(shared), saving).await?)
+}
+
+/// What a playbook is looked up and saved through: the saved state, the tools a playbook may
+/// offer, and the person's account. A handler takes it from [`Shared`], and a playbook tool
+/// from the call it runs in, so a model's save is checked the same way as a person's.
+#[derive(Clone, Copy)]
+pub(crate) struct Keeper<'a> {
+    /// The state store.
+    pub(crate) store: &'a Store,
+    /// The tools a playbook may offer.
+    pub(crate) tools: &'a Registry,
+    /// The person's Carpathian account.
+    pub(crate) account: &'a Account,
+}
+
+impl<'a> Keeper<'a> {
+    /// The keeper `shared` holds.
+    pub(crate) const fn of(shared: &'a Shared) -> Self {
+        Self { store: &shared.store, tools: &shared.tools, account: &shared.account }
+    }
 }
 
 /// A playbook on its way into the store: `spec` as it was sent, saved over the playbook
@@ -92,24 +113,21 @@ pub(crate) struct Saving {
 /// # Errors
 ///
 /// Fails as [`save`] does for the playbook, with `PLAYBOOK_EXISTS` at `named_at`.
-pub(crate) async fn stored(shared: &Shared, saving: Saving) -> Result<PlaybookInfo, RpcError> {
+pub(crate) async fn stored(keeper: Keeper<'_>, saving: Saving) -> Result<PlaybookInfo, RpcError> {
     let Saving { spec, replaces, kept, mut placement, named_at } = saving;
-    let raised = shared.store.tool_grades().await?;
-    let Checked { spec, integrated } = checked(spec, &shared.tools, &raised, &kept)?;
-    account_admin::require_category(&shared.account, &spec.category).await?;
+    let raised = keeper.store.tool_grades().await?;
+    let Checked { spec, integrated } = checked(spec, keeper.tools, &raised, &kept)?;
+    account_admin::require_category(keeper.account, &spec.category).await?;
     let listed = spec.skills;
     let spec = PlaybookSpec { skills: crate::skills::included(&listed)?, ..spec };
-    crate::skills::all_shown(shared, &spec.skills, &listed).await?;
+    crate::skills::all_shown(keeper.store, keeper.account, &spec.skills, &listed).await?;
     let name = spec.name.clone();
     placement.over_hidden =
-        replaces.as_deref() != Some(name.as_str()) && hidden_holds(shared, &name).await?;
+        replaces.as_deref() != Some(name.as_str()) && hidden_holds(keeper, &name).await?;
     let offered = integrated.iter().map(|(_, tool)| tool.clone()).collect();
-    match shared.store.save_playbook_over(spec, replaces, offered, placement).await? {
+    match keeper.store.save_playbook_over(spec, replaces, offered, placement).await? {
         PlaybookSave::Saved(saved) => Ok(*saved),
-        PlaybookSave::NameTaken => {
-            let why = format!("A playbook called {name} is already saved. Choose another name.");
-            Err(RpcError::with_field(ErrorCode::PLAYBOOK_EXISTS, named_at, why))
-        }
+        PlaybookSave::NameTaken => Err(name_taken(keeper, &name, named_at).await?),
         PlaybookSave::NoSkill(skill) => Err(crate::skills::not_included(&listed, &skill)),
         PlaybookSave::NoTool(tool) => {
             let at = integrated.iter().find(|(_, offered)| *offered == tool);
@@ -151,23 +169,55 @@ pub async fn remove(call: &Call, params: RemovePlaybookParams) -> Result<Value, 
 /// doesn't hold the level it needs, the same error either way, and with
 /// `CARPATHIAN_UNREACHABLE` when it's gated and Carpathian can't confirm the level.
 pub async fn usable(shared: &Shared, field: &str, name: &str) -> Result<PlaybookInfo, RpcError> {
-    let info = shared.store.playbook(name).await?.ok_or_else(|| not_found(field, name))?;
+    usable_by(Keeper::of(shared), field, name).await
+}
+
+/// [`usable`], through `keeper`.
+///
+/// # Errors
+///
+/// Fails as [`usable`] does.
+pub(crate) async fn usable_by(
+    keeper: Keeper<'_>,
+    field: &str,
+    name: &str,
+) -> Result<PlaybookInfo, RpcError> {
+    let info = keeper.store.playbook(name).await?.ok_or_else(|| not_found(field, name))?;
     let level = info.carpathian_level.as_deref();
-    if account_admin::admit(&shared.account, &info.playbook.category, level).await? {
+    if account_admin::admit(keeper.account, &info.playbook.category, level).await? {
         Ok(info)
     } else {
         Err(not_found(field, name))
     }
 }
 
+/// The `PLAYBOOK_EXISTS` refusal, at `named_at`, of a save under `name`. When the playbook
+/// holding the name is hidden, it says why, since the person already knows that name: it's
+/// their own, saved before their level ended, or a workflow's box shows it.
+async fn name_taken(keeper: Keeper<'_>, name: &str, named_at: &str) -> Result<RpcError, RpcError> {
+    let info = keeper.store.playbook(name).await?;
+    let shown = info.is_none_or(|info| {
+        keeper.account.admitted(&info.playbook.category, info.carpathian_level.as_deref())
+    });
+    let why = if shown {
+        format!("A playbook called {name} is already saved. Choose another name.")
+    } else {
+        format!(
+            "A playbook called {name} is already saved, hidden until you hold its access level \
+             again. Choose another name."
+        )
+    };
+    Ok(RpcError::with_field(ErrorCode::PLAYBOOK_EXISTS, named_at, why))
+}
+
 /// Whether the playbook called `name` is one Carpathian sent at a level the person doesn't
 /// hold, so a playbook of theirs may take its name.
-async fn hidden_holds(shared: &Shared, name: &str) -> Result<bool, RpcError> {
-    let Some(info) = shared.store.playbook(name).await? else {
+async fn hidden_holds(keeper: Keeper<'_>, name: &str) -> Result<bool, RpcError> {
+    let Some(info) = keeper.store.playbook(name).await? else {
         return Ok(false);
     };
     let level = info.carpathian_level.as_deref();
-    Ok(level.is_some() && !shared.account.admitted(&info.playbook.category, level))
+    Ok(level.is_some() && !keeper.account.admitted(&info.playbook.category, level))
 }
 
 /// The playbook `name` names, when the person may see it and change it.
@@ -180,7 +230,20 @@ pub(crate) async fn editable(
     field: &str,
     name: &str,
 ) -> Result<PlaybookInfo, RpcError> {
-    let info = usable(shared, field, name).await?;
+    editable_by(Keeper::of(shared), field, name).await
+}
+
+/// [`editable`], through `keeper`.
+///
+/// # Errors
+///
+/// Fails as [`editable`] does.
+pub(crate) async fn editable_by(
+    keeper: Keeper<'_>,
+    field: &str,
+    name: &str,
+) -> Result<PlaybookInfo, RpcError> {
+    let info = usable_by(keeper, field, name).await?;
     if info.carpathian_level.is_some() {
         return Err(read_only(field, name));
     }

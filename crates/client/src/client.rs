@@ -2,6 +2,7 @@
 
 mod accounts;
 mod chat;
+mod chat_history;
 mod connect;
 mod integrations;
 mod memories;

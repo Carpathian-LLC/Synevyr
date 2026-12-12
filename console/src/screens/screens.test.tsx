@@ -46,7 +46,7 @@ import { RunView } from "./RunView";
 import { Runs } from "./Runs";
 import { Settings } from "./Settings";
 import { Skills } from "./Skills";
-import { WorkspaceChoice, createWorkspaceChoice } from "../workspace";
+import { WorkspaceChoice, createWorkspaceChoice, createWorkspaceRuns } from "../workspace";
 
 vi.mock("@tauri-apps/api/core", () => import("../test-daemon"));
 
@@ -593,6 +593,30 @@ describe("Chat", () => {
     reply.write("Hello ");
     reply.write("there");
     expect(conversation().queryByText("Hello there")).not.toBeNull();
+  });
+
+  it("chat_conversation_stays_short_until_the_model_answers", async () => {
+    oneModel();
+    const reply = replying();
+    await openChat();
+    expect(screen.getByRole("log").classList.contains("conversation-short")).toBe(true);
+    await send("Hi");
+    expect(screen.getByRole("log").classList.contains("conversation-short")).toBe(true);
+    reply.write("Hello");
+    await settle();
+    expect(screen.getByRole("log").classList.contains("conversation-short")).toBe(false);
+  });
+
+  it("chat_before_the_first_message_lists_what_the_model_can_do_and_has_no_lead", async () => {
+    oneModel();
+    replying();
+    await openChat();
+    expect(document.querySelector(".page-lead")).toBeNull();
+    expect(conversation().queryByText("Build playbooks and the Plays inside them")).not.toBeNull();
+    expect(conversation().queryByText("What should we work on?")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Send" }).textContent).toBe("");
+    await send("Hi");
+    expect(document.querySelector(".chat-start")).toBeNull();
   });
 
   it("chat_finished_reply_names_the_provider_and_model_that_answered", async () => {
@@ -1294,6 +1318,15 @@ describe("Playbooks", () => {
     expect(sent).toEqual([{ name: "Notes for Project", workspace: null, copy: "Notes" }]);
   });
 
+  it("playbooks_already_in_the_library_have_no_add_button_either_way", async () => {
+    await openPlaybooks([playbook({}), inProject("Writer for Project")]);
+    const add = { name: "Add to This Workspace" };
+    expect(cardOf("Writer").queryByRole("button", add)).toBeNull();
+    await press("Playbooks");
+    const library = { name: "Add to Playbook Library" };
+    expect(cardOf("Writer for Project").queryByRole("button", library)).toBeNull();
+  });
+
   it("playbooks_add_refused_on_the_name_shows_why_under_it", async () => {
     const why = "A playbook called Notes is already saved. Choose another name for the copy.";
     refusing("copy_playbook", "/as", why);
@@ -1488,6 +1521,38 @@ describe("Playbooks", () => {
     ]);
   });
 
+  it("playbook_editor_review_play_saves_with_optional_focus_and_no_automatic_switch", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor([], null);
+    fireEvent.click(screen.getByRole("button", { name: "Add a Review" }));
+    const card = cardOf("Play 1");
+    fireEvent.input(card.getByLabelText("What to Look At"), {
+      target: { value: "Check the sums." },
+    });
+    expect(card.queryByLabelText("Run Automatically")).toBeNull();
+    await save();
+    expect((sent as api.SavePlaybook[]).map((spec) => spec.plays)).toEqual([
+      [{ name: "Review the Run", kind: "review", instructions: "Check the sums." }],
+    ]);
+  });
+
+  it("playbook_editor_review_kind_fills_its_name_and_focus_and_my_own_keeps_the_text", async () => {
+    const sent = specsSent("save_playbook", playbook());
+    await openEditor([], null);
+    fireEvent.click(screen.getByRole("button", { name: "Add a Review" }));
+    const card = cardOf("Play 1");
+    const kind = card.getByLabelText("Kind of Review");
+    fireEvent.change(kind, { target: { value: "1" } });
+    const look = card.getByLabelText<HTMLTextAreaElement>("What to Look At").value;
+    fireEvent.change(kind, { target: { value: "own" } });
+    expect((kind as HTMLSelectElement).value).toBe("own");
+    await save();
+    expect((sent as api.SavePlaybook[]).map((spec) => spec.plays)).toEqual([
+      [{ name: "Learn From Failures", kind: "review", instructions: look }],
+    ]);
+    expect(look).toContain("failed");
+  });
+
   it("playbook_editor_save_refused_at_a_play_marks_that_plays_field", async () => {
     refusing("save_playbook", "/plays/2/name", "Two Plays are called Fuzz.");
     await openEditor([portTesting()], "Port Testing");
@@ -1499,150 +1564,12 @@ describe("Playbooks", () => {
     ]);
   });
 
-  const runsAsked = () => {
-    const asked: unknown[] = [];
-    answer("run_playbook", (args) => {
-      asked.push(args["run"]);
-      return never();
-    });
-    return asked;
-  };
-
-  it("playbook_editor_run_on_a_saved_play_starts_a_run_of_that_play", async () => {
-    const asked = runsAsked();
+  it("playbook_editor_has_no_run_buttons", async () => {
     await openEditor([portTesting()], "Port Testing");
-    fireEvent.click(cardOf("Play 3").getByRole("button", { name: "Run" }));
-    type("Input", "10.0.0.5");
-    await press("Start Run");
-    expect(asked).toEqual([
-      {
-        playbook: "Port Testing",
-        play: "Fuzz",
-        input: "10.0.0.5",
-        max_turns: null,
-        workspace: 1,
-      },
-    ]);
-  });
-
-  it("playbook_editor_run_playbook_starts_a_run_of_every_play", async () => {
-    const asked = runsAsked();
-    await openEditor([portTesting()], "Port Testing");
-    await press("Run Playbook");
-    const launcher = cardOf("Run Port Testing");
-    expect(launcher.queryByText("The first Play works on what you give it here.")).not.toBeNull();
-    type("Input", "10.0.0.5");
-    await press("Start Run");
-    expect(asked).toEqual([
-      { playbook: "Port Testing", input: "10.0.0.5", max_turns: null, workspace: 1 },
-    ]);
-  });
-
-  it("playbook_editor_unsaved_play_has_no_run_button", async () => {
-    await openEditor([portTesting()], "Port Testing");
-    fireEvent.click(screen.getByRole("button", { name: "Add a Play" }));
-    expect(cardOf("Play 4").queryByRole("button", { name: "Run" })).toBeNull();
-    expect(cardOf("Play 1").queryByRole("button", { name: "Run" })).not.toBeNull();
-  });
-
-  const launch = async (start: (args: Record<string, unknown>) => unknown) => {
-    answer("run_playbook", start);
-    await openEditor([portTesting()], "Port Testing");
-    await press("Run Playbook");
-  };
-
-  it("launcher_enter_twice_starts_one_run", async () => {
-    await launch(never);
-    const input = screen.getByLabelText("Input");
-    fireEvent.keyDown(input, { key: "Enter" });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await settle();
-    expect(callsTo("run_playbook")).toBe(1);
-  });
-
-  const startRefused = async (failure: api.Failure) => {
-    await launch(() => {
-      throw failure;
-    });
-    await press("Start Run");
-  };
-
-  const NO_INPUT = "The run needs an input for the first step to work on.";
-
-  it("launcher_start_refused_for_the_input_marks_the_input_with_the_reason", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    const input = screen.getByLabelText("Input");
-    expect([input.getAttribute("aria-invalid"), noteOf(input)]).toEqual(["true", NO_INPUT]);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("launcher_typing_in_the_marked_input_clears_the_mark", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    type("Input", "10.0.0.5");
-    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBeNull();
-    expect(screen.queryByText(NO_INPUT)).toBeNull();
-  });
-
-  it("launcher_start_refused_for_no_field_shows_the_notice", async () => {
-    await startRefused({ code: 1200, message: "No playbook is called Port Testing." });
-    expect(screen.getByRole("alert").textContent).toBe("No playbook is called Port Testing.");
-  });
-
-  it("launcher_starting_again_keeps_the_mark_until_the_answer", async () => {
-    await startRefused({ code: -32602, message: NO_INPUT, field: "/input" });
-    answer("run_playbook", never);
-    await press("Start Run");
-    expect(screen.getByLabelText("Input").getAttribute("aria-invalid")).toBe("true");
-  });
-
-  const TURNS = "Turns per step";
-
-  const starting = async (turns: string) => {
-    const asked = runsAsked();
-    await openEditor([portTesting()], "Port Testing");
-    await press("Run Playbook");
-    type("Input", "10.0.0.5");
-    type(TURNS, turns);
-    await press("Start Run");
-    return asked;
-  };
-
-  it.each([
-    [" 8 ", 8],
-    ["", null],
-  ])("launcher_turns_of_%j_starts_a_run_with_max_turns_%s", async (turns, maxTurns) => {
-    expect(await starting(turns)).toEqual([
-      { playbook: "Port Testing", input: "10.0.0.5", max_turns: maxTurns, workspace: 1 },
-    ]);
-  });
-
-  it.each(["0", "65", "2.5", "eight"])(
-    "launcher_turns_of_%s_marks_the_turns_and_starts_nothing",
-    async (turns) => {
-      await starting(turns);
-      const field = screen.getByLabelText(TURNS);
-      expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual([
-        "true",
-        "Enter a whole number from 1 to 64, or leave it blank.",
-      ]);
-      expect(callsTo("run_playbook")).toBe(0);
-    },
-  );
-
-  const NO_TURNS = "A run takes 1 to 64 turns a step.";
-
-  it("launcher_start_refused_for_the_turns_marks_the_turns_with_the_reason", async () => {
-    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
-    const field = screen.getByLabelText(TURNS);
-    expect([field.getAttribute("aria-invalid"), noteOf(field)]).toEqual(["true", NO_TURNS]);
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("launcher_typing_in_the_marked_turns_clears_the_mark", async () => {
-    await startRefused({ code: -32602, message: NO_TURNS, field: "/max_turns" });
-    type(TURNS, "8");
-    expect(screen.getByLabelText(TURNS).getAttribute("aria-invalid")).toBeNull();
-    expect(screen.queryByText(NO_TURNS)).toBeNull();
+    expect([
+      screen.queryByRole("button", { name: "Run Playbook" }),
+      cardOf("Play 1").queryByRole("button", { name: "Run" }),
+    ]).toEqual([null, null]);
   });
 
   const playNamed = (name: string) => {
@@ -2325,7 +2252,7 @@ describe("Runs", () => {
     answer("runs", never);
     render(() => <Runs />);
     await settle();
-    expect(screen.queryByText("No runs yet. Start one from Playbooks.")).toBeNull();
+    expect(screen.queryByText("No runs yet. Choose New Run to start one.")).toBeNull();
     expect(screen.queryAllByText("0")).toHaveLength(0);
   });
 
@@ -2467,6 +2394,25 @@ describe("Runs", () => {
     inWorkspace(4);
     await settle();
     expect(new Set(asked)).toEqual(new Set([4]));
+  });
+
+  it("runs_in_a_workspace_list_empties_once_the_last_workspace_is_deleted", async () => {
+    let listed = [workspace({ id: 4 })];
+    answer("workspaces", () => listed);
+    answer("runs", () => [waitingRun()]);
+    let reload = () => Promise.resolve();
+    render(() => {
+      const choice = createWorkspaceChoice();
+      reload = choice.reload;
+      const [runs] = createWorkspaceRuns(choice);
+      return <p>{`${runs.latest?.length ?? "-"} runs`}</p>;
+    });
+    await settle();
+    expect(screen.queryByText("1 runs")).not.toBeNull();
+    listed = [];
+    await reload();
+    await settle();
+    expect(screen.queryByText("0 runs")).not.toBeNull();
   });
 
   it("runs_delete_on_a_finished_run_deletes_that_run_and_reloads_the_list", async () => {
@@ -2739,16 +2685,93 @@ describe("RunView", () => {
     return watch;
   }
 
-  it("run_view_update_keeps_an_opened_output_open", async () => {
+  const runMap = () => screen.getByRole("group", { name: "Where the run is" });
+  const boxesOnMap = () =>
+    [...runMap().querySelectorAll(".run-map-name")].map((box) => box.textContent);
+  const chooseBox = (name: string) => {
+    const box = [...runMap().querySelectorAll(".run-map-pick")].find(
+      (pick) => pick.querySelector(".run-map-name")?.textContent === name,
+    );
+    if (box) fireEvent.click(box);
+  };
+  const stepNames = () =>
+    [...document.querySelectorAll(".step .step-name")].map((name) => name.textContent);
+
+  it("run_view_maps_every_step_of_a_playbook_run_in_order", async () => {
+    answer("watch_run", () => fullRun({}));
+    render(() => <RunView id={7} />);
+    await settle();
+    expect(boxesOnMap()).toEqual(["Draft", "Check"]);
+  });
+
+  it("run_view_shows_the_running_steps_card_beside_the_map", async () => {
+    answer("watch_run", () => fullRun({}));
+    render(() => <RunView id={7} />);
+    await settle();
+    expect(stepNames()).toEqual(["Check"]);
+  });
+
+  it("run_view_choosing_a_box_shows_its_steps_output_without_a_toggle", async () => {
+    answer("watch_run", () => fullRun({}));
+    render(() => <RunView id={7} />);
+    await settle();
+    chooseBox("Draft");
+    expect([stepNames(), document.querySelector(".step .output")?.textContent]).toEqual([
+      ["Draft"],
+      "First draft",
+    ]);
+  });
+
+  it("run_view_update_keeps_the_chosen_box", async () => {
     const watch = watching();
     render(() => <RunView id={7} />);
     await settle();
     watch.send(fullRun({}));
-    fireEvent.click(screen.getByText("Show Output"));
+    chooseBox("Draft");
     watch.send(
       fullRun({ steps: [step({}), step({ name: "Check", status: "running", output: "Ok" })] }),
     );
-    expect(screen.queryByText("Hide Output")).not.toBeNull();
+    expect(stepNames()).toEqual(["Draft"]);
+  });
+
+  const review = (steps: api.RunStep[], change: Partial<api.Run> = {}) =>
+    fullRun({ playbook: "Review", workflow: "Review", steps, ...change });
+  const reviewSpec: api.Workflow = {
+    workspace: 1,
+    name: "Review",
+    description: "",
+    boxes: [
+      { id: 0, kind: "playbook", playbook: "Writer", x: 24, y: 24 },
+      { id: 1, kind: "playbook", playbook: "Checker", x: 280, y: 24 },
+    ],
+    arrows: [{ from: 0, to: 1, rules: [] }],
+    updated_at: 0,
+  };
+  const workflowRun = (run: api.Run) => {
+    answer("workspaces", () => [workspace()]);
+    answer("workflows", () => [reviewSpec]);
+    answer("watch_run", () => run);
+  };
+  const showWorkflowRun = () =>
+    render(() => (
+      <WorkspaceChoice.Provider value={createWorkspaceChoice()}>
+        <RunView id={7} />
+      </WorkspaceChoice.Provider>
+    ));
+
+  it("run_view_maps_a_workflow_run_on_its_workflows_boxes", async () => {
+    workflowRun(review([step({ name: "Writer", workflow_box: 0 })]));
+    showWorkflowRun();
+    await settle();
+    expect([boxesOnMap(), stepNames()]).toEqual([["Writer", "Checker"], ["Writer"]]);
+  });
+
+  it("run_view_workflow_box_not_reached_says_it_has_not_started", async () => {
+    workflowRun(review([step({ name: "Writer", workflow_box: 0, status: "running" })]));
+    showWorkflowRun();
+    await settle();
+    chooseBox("Checker");
+    expect(cardElement("Checker").textContent).toContain("This box hasn't started yet.");
   });
 
   it("run_view_update_keeps_an_opened_call_result_open", async () => {
@@ -2879,19 +2902,27 @@ describe("RunView", () => {
     );
     render(() => <RunView id={7} />);
     await settle();
-    const metas = stepMetas();
-    expect(metas[0]).toMatch(/^Writer playbook · local\/m · /);
-    expect(metas[1]).toMatch(/^local\/m · /);
+    chooseBox("Draft");
+    expect(stepMetas()[0]).toMatch(/^Writer playbook · local\/m · /);
+    chooseBox("Check");
+    expect(stepMetas()[0]).toMatch(/^local\/m · /);
   });
 
   it("run_view_step_yet_to_start_names_the_model_its_playbook_sets", async () => {
     answer("playbooks", () => [playbook({ model: "cloud/big" })]);
     const pending = { status: "pending", provider: null, model: null, output: "" } as const;
-    const later = step({ ...pending, playbook: "Writer", started_at: null, finished_at: null });
+    const later = step({
+      ...pending,
+      name: "Check",
+      playbook: "Writer",
+      started_at: null,
+      finished_at: null,
+    });
     answer("watch_run", () => fullRun({ steps: [step({}), later] }));
     render(() => <RunView id={7} />);
     await settle();
-    expect(stepMetas()[1]).toBe("Writer playbook · cloud/big");
+    chooseBox("Check");
+    expect(stepMetas()).toEqual(["Writer playbook · cloud/big"]);
   });
 
   it("run_view_finished_call_shows_its_result_on_request", async () => {

@@ -1,5 +1,5 @@
 //! The tools built into the daemon: what each is called, what it takes, the grade it starts
-//! at, and how it runs. Each one's result is JSON or plain text the model reads. The first eleven
+//! at, and how it runs. Each one's result is JSON or plain text the model reads. The first fourteen
 //! are listed here; later ones come in families, each in its own module.
 
 mod described;
@@ -16,6 +16,7 @@ use synevyr_protocol::methods::{Grade, RunInfo};
 
 use super::clock::ClockTool;
 use super::math;
+use super::playbook::PlaybookTool;
 use super::skill::SkillTool;
 use super::text::TextTool;
 use super::web_fetch::{self, FetchRequest, MAX_TEXT_CHARS, WebClient};
@@ -31,6 +32,8 @@ pub(super) const MAX_OUTPUT_CHARS: usize = MAX_TEXT_CHARS;
 pub enum Builtin {
     /// A clock tool, such as `time.convert`.
     Clock(ClockTool),
+    /// A playbook tool, such as `playbook.create`.
+    Playbook(PlaybookTool),
     /// A skill tool, such as `skill.create`.
     Skill(SkillTool),
     /// A text tool, such as `text.diff`.
@@ -41,10 +44,16 @@ pub enum Builtin {
     CommandRun,
     /// `math.calculate`.
     MathCalculate,
+    /// `memory.edit`.
+    MemoryEdit,
+    /// `memory.save`.
+    MemorySave,
     /// `memory.search`.
     MemorySearch,
     /// `memory.suggest`.
     MemorySuggest,
+    /// `runs.list`.
+    RunsList,
     /// `runs.read_output`.
     RunsReadOutput,
     /// `time.now`.
@@ -60,13 +69,16 @@ pub enum Builtin {
 }
 
 impl Builtin {
-    /// The first eleven tools, which no family holds.
-    const FIRST: [Self; 11] = [
+    /// The first fourteen tools, which no family holds.
+    const FIRST: [Self; 14] = [
         Self::CodeRun,
         Self::CommandRun,
         Self::MathCalculate,
+        Self::MemoryEdit,
+        Self::MemorySave,
         Self::MemorySearch,
         Self::MemorySuggest,
+        Self::RunsList,
         Self::RunsReadOutput,
         Self::TimeNow,
         Self::WebFetch,
@@ -79,6 +91,7 @@ impl Builtin {
     pub fn all() -> Vec<Self> {
         let mut all: Vec<Self> = Self::FIRST.into_iter().collect();
         all.extend(ClockTool::ALL.map(Self::Clock));
+        all.extend(PlaybookTool::ALL.map(Self::Playbook));
         all.extend(SkillTool::ALL.map(Self::Skill));
         all.extend(TextTool::ALL.map(Self::Text));
         all.sort_unstable_by_key(|tool| tool.name());
@@ -89,13 +102,17 @@ impl Builtin {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Clock(tool) => tool.name(),
+            Self::Playbook(tool) => tool.name(),
             Self::Skill(tool) => tool.name(),
             Self::Text(tool) => tool.name(),
             Self::CodeRun => "code.run",
             Self::CommandRun => "command.run",
             Self::MathCalculate => "math.calculate",
+            Self::MemoryEdit => "memory.edit",
+            Self::MemorySave => "memory.save",
             Self::MemorySearch => "memory.search",
             Self::MemorySuggest => "memory.suggest",
+            Self::RunsList => "runs.list",
             Self::RunsReadOutput => "runs.read_output",
             Self::TimeNow => "time.now",
             Self::WebFetch => "web.fetch",
@@ -108,20 +125,26 @@ impl Builtin {
     /// The grade it starts at, the lowest it can be set to. A suggestion, a write to the
     /// workspace and a run of code are G1 because each changes only files on this machine,
     /// which a person discards in one step, and code runs with no network. A fetch and a
-    /// command are G2 because a site sees them, as `action-classification.md` section 1.1 grades anything
-    /// seen outside this machine.
+    /// command are G2 because a site sees them, as `action-classification.md` section 1.1
+    /// grades anything seen outside this machine.
     pub const fn floor(self) -> Grade {
         match self {
+            Self::Playbook(tool) => tool.floor(),
             Self::Skill(tool) => tool.floor(),
             Self::Clock(_)
             | Self::Text(_)
             | Self::MathCalculate
             | Self::MemorySearch
+            | Self::RunsList
             | Self::RunsReadOutput
             | Self::TimeNow
             | Self::WorkspaceList
             | Self::WorkspaceRead => Grade::G0,
-            Self::CodeRun | Self::MemorySuggest | Self::WorkspaceWrite => Grade::G1,
+            Self::CodeRun
+            | Self::MemoryEdit
+            | Self::MemorySave
+            | Self::MemorySuggest
+            | Self::WorkspaceWrite => Grade::G1,
             Self::CommandRun | Self::WebFetch => Grade::G2,
         }
     }
@@ -130,13 +153,17 @@ impl Builtin {
     pub const fn description(self) -> &'static str {
         match self {
             Self::Clock(tool) => tool.description(),
+            Self::Playbook(tool) => tool.description(),
             Self::Skill(tool) => tool.description(),
             Self::Text(tool) => tool.description(),
             Self::CodeRun => described::CODE_RUN,
             Self::CommandRun => described::COMMAND_RUN,
             Self::MathCalculate => described::MATH_CALCULATE,
+            Self::MemoryEdit => described::MEMORY_EDIT,
+            Self::MemorySave => described::MEMORY_SAVE,
             Self::MemorySearch => described::MEMORY_SEARCH,
             Self::MemorySuggest => described::MEMORY_SUGGEST,
+            Self::RunsList => described::RUNS_LIST,
             Self::RunsReadOutput => described::RUNS_READ_OUTPUT,
             Self::TimeNow => described::TIME_NOW,
             Self::WebFetch => described::WEB_FETCH,
@@ -150,13 +177,17 @@ impl Builtin {
     pub const fn category(self) -> Option<&'static str> {
         match self {
             Self::Clock(_)
+            | Self::Playbook(_)
             | Self::Skill(_)
             | Self::Text(_)
             | Self::CodeRun
             | Self::CommandRun
             | Self::MathCalculate
+            | Self::MemoryEdit
+            | Self::MemorySave
             | Self::MemorySearch
             | Self::MemorySuggest
+            | Self::RunsList
             | Self::RunsReadOutput
             | Self::TimeNow
             | Self::WebFetch
@@ -287,13 +318,22 @@ fn output_of(info: &RunInfo, only: Option<usize>) -> Value {
     })
 }
 
-/// `web.fetch`. Dropping the future stops the fetch.
+/// `web.fetch`. An error page, or a site that can't be found or reached, is an answer about
+/// the site, so it comes back as one for the model to note. Only a fetch Synevyr refuses to
+/// send fails. Dropping the future stops the fetch.
 pub(super) async fn web_fetch(client: &WebClient, arguments: &Value) -> Result<String, String> {
     let Fetch { url, max_bytes } = arguments_of(Builtin::WebFetch, arguments)?;
-    let fetched = web_fetch::fetch(client, &FetchRequest { url, max_bytes })
-        .await
-        .map_err(|e| e.to_string())?;
-    let page = json!({
+    let request = FetchRequest { url: url.clone(), max_bytes };
+    let fetched = match web_fetch::fetch(client, &request).await {
+        Ok(fetched) => fetched,
+        Err(error) if error.is_finding() => {
+            let what_happened = error.to_string();
+            let unreached = json!({ "url": url, "reached": false, "what_happened": what_happened });
+            return Ok(unreached.to_string());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut page = json!({
         "final_url": fetched.final_url,
         "status": fetched.status,
         "content_type": fetched.content_type,
@@ -303,5 +343,8 @@ pub(super) async fn web_fetch(client: &WebClient, arguments: &Value) -> Result<S
         "truncated": fetched.truncated,
         "bytes_read": fetched.bytes_read
     });
+    if let Some(note) = web_fetch::status_note(fetched.status) {
+        page["note"] = Value::String(note);
+    }
     Ok(page.to_string())
 }

@@ -1,7 +1,6 @@
 """Fixtures shared by the hook tests: a throwaway git repo, a transcript, and a hook runner.
 
-Every test points CLAUDE_PROJECT_DIR and SYNEVYR_HOOK_STATE at temp folders, so no test reads or
-clears the state of a live session.
+Every test points CLAUDE_PROJECT_DIR at a temp repo, so no test reads or changes the real one.
 """
 import datetime
 import json
@@ -59,14 +58,13 @@ class Transcript:
 
 
 class RepoCase(unittest.TestCase):
-    """A test with its own git repo and hook state."""
+    """A test with its own git repo."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.tmp.name) / "repo"
         self.root.mkdir()
-        self.state = pathlib.Path(self.tmp.name) / "state"
-        self.env = {"CLAUDE_PROJECT_DIR": str(self.root), "SYNEVYR_HOOK_STATE": str(self.state)}
+        self.env = {"CLAUDE_PROJECT_DIR": str(self.root)}
         self.saved_env = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
         self.git("init", "-q")

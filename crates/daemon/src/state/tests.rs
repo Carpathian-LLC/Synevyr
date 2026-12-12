@@ -113,3 +113,14 @@ async fn open_a_store_from_before_steps_kept_instructions_clears_its_waiting_run
     drop(old);
     assert_eq!(Store::open(&path).unwrap().run_info(1).await.unwrap(), None);
 }
+
+#[tokio::test]
+async fn keep_access_keeps_one_copy_and_forget_access_deletes_it() {
+    let store = Store::in_memory().unwrap();
+    assert_eq!(store.kept_access().await.unwrap(), None);
+    store.keep_access("{\"a\":1}".into(), 10).await.unwrap();
+    store.keep_access("{\"b\":2}".into(), 20).await.unwrap();
+    assert_eq!(store.kept_access().await.unwrap(), Some(("{\"b\":2}".into(), 20)));
+    store.forget_access().await.unwrap();
+    assert_eq!(store.kept_access().await.unwrap(), None);
+}

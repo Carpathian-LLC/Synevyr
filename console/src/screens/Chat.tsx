@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createResource, onCleanup } from "solid-js";
+import { For, Show, createEffect, createResource, createSignal, onCleanup } from "solid-js";
 
 import * as api from "../api";
 import type { ChatSession, Exchange } from "../chat";
@@ -9,10 +9,11 @@ import { Composer, Conversation, Message } from "../components/Conversation";
 import { ModelField } from "../components/ModelField";
 import { Notice, Unreachable } from "../components/Notice";
 import { Page } from "../components/Page";
+import { PastChats } from "../components/PastChats";
 import { Pill } from "../components/Pill";
 import { PlaybookField } from "../components/PlaybookField";
 import { useNav } from "../nav";
-import { useWorkspaces } from "../workspace";
+import { inWorkspace, useWorkspaces } from "../workspace";
 
 export interface ChatProps {
   session: ChatSession;
@@ -27,6 +28,8 @@ const NOTES: Partial<Record<Exchange["status"], string>> = {
 const answered = (exchange: Exchange) =>
   exchange.status !== "failed" || exchange.reply !== "" || exchange.calls.length > 0;
 
+const responded = (exchange: Exchange) => exchange.reply !== "" || exchange.calls.length > 0;
+
 export function Chat(props: ChatProps) {
   const go = useNav();
   const [listed] = createResource(api.models);
@@ -34,6 +37,14 @@ export function Chat(props: ChatProps) {
   const chat = () => props.session;
   const workspaces = useWorkspaces();
   const workspace = () => workspaces?.current();
+  const [browsing, setBrowsing] = createSignal(false);
+  const opened = (saved: api.SavedChat) => {
+    chat().open(saved);
+    setBrowsing(false);
+  };
+  const deleted = (id: string) => {
+    if (chat().conversation() === id) chat().clear();
+  };
 
   const choices = () => (api.loaded(listed)?.models ?? []).map(api.modelName);
   const chosen = () => {
@@ -57,16 +68,29 @@ export function Chat(props: ChatProps) {
   return (
     <Page
       title="Chat"
-      lead="Chat with any model you've connected. Chats aren't kept after you quit Synevyr."
       fill
       actions={
-        <Button
-          icon="plus"
-          disabled={chat().busy() || chat().exchanges.length === 0}
-          onClick={() => chat().clear()}
-        >
-          New Chat
-        </Button>
+        <>
+          <Show when={workspace()}>
+            <Button
+              icon={browsing() ? "back" : "clock"}
+              disabled={chat().busy()}
+              onClick={() => setBrowsing(!browsing())}
+            >
+              {browsing() ? "Back to Chat" : "Past Chats"}
+            </Button>
+          </Show>
+          <Button
+            icon="plus"
+            disabled={chat().busy() || (chat().exchanges.length === 0 && !browsing())}
+            onClick={() => {
+              chat().clear();
+              setBrowsing(false);
+            }}
+          >
+            New Chat
+          </Button>
+        </>
       }
     >
       <Show when={api.loaded(listed)}>
@@ -85,7 +109,12 @@ export function Chat(props: ChatProps) {
                 }
               />
             </Show>
-            <Show when={found().models.length > 0 && workspace()}>
+            <Show when={browsing() && workspace()}>
+              {(current) => (
+                <PastChats workspace={current().id} onOpen={opened} onDeleted={deleted} />
+              )}
+            </Show>
+            <Show when={!browsing() && found().models.length > 0 && workspace()}>
               <div class="form-pair">
                 <ModelField
                   models={found().models}
@@ -95,7 +124,7 @@ export function Chat(props: ChatProps) {
                 />
                 <PlaybookField
                   label="Playbook"
-                  playbooks={api.loaded(playbooks) ?? []}
+                  playbooks={inWorkspace(api.loaded(playbooks), workspace()?.id)}
                   value={chat().playbook()}
                   hint="Give the model a role, with its own instructions and tools."
                   error={chat().refusedAt("/playbook")}
@@ -109,14 +138,22 @@ export function Chat(props: ChatProps) {
                   </Notice>
                 )}
               </Show>
-              <Conversation>
+              <Conversation short={!chat().exchanges.some(responded)}>
                 <Show when={chat().exchanges.length === 0}>
-                  <div class="empty">Ask anything. The reply shows up as the model writes it.</div>
+                  <div class="chat-start">
+                    <p class="chat-start-title">What should we work on?</p>
+                    <ul>
+                      <li>Read, write and tidy the files here</li>
+                      <li>Build playbooks and the Plays inside them</li>
+                      <li>Write skills</li>
+                      <li>Save workspace memories</li>
+                    </ul>
+                  </div>
                 </Show>
                 <For each={chat().exchanges}>
                   {(exchange) => (
                     <>
-                      <Message from="you" author="You" text={exchange.message} />
+                      <Message from="you" text={exchange.message} />
                       <Show when={answered(exchange)}>
                         <Message
                           from="model"

@@ -10,7 +10,7 @@ use rusqlite::{Connection, Transaction, params};
 use synevyr_protocol::methods::{MadeIn, SkillInfo, SkillSpec};
 
 use super::columns::{key, now, unsigned};
-use super::{Removal, StateError, Store};
+use super::{StateError, Store};
 
 /// The skill tables, and the starters Plain language for Writer and Source checking for
 /// Researcher, each included only where that playbook is still saved. A third, Phishing
@@ -68,6 +68,16 @@ pub(super) const MADE_IN_MIGRATION: &str = "
         CHECK (made_in_run IS NULL OR made_in = 'run');
     ALTER TABLE skills ADD COLUMN made_in_chat TEXT
         CHECK (made_in_chat IS NULL OR made_in = 'chat');
+";
+
+/// The skills each workspace has turned off. A rename of the skill moves the row, and deleting
+/// the skill or the workspace drops it.
+pub(super) const OFF_MIGRATION: &str = "
+    CREATE TABLE workspace_skills_off (
+        workspace INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+        skill     TEXT NOT NULL REFERENCES skills(name) ON DELETE CASCADE ON UPDATE CASCADE,
+        PRIMARY KEY (workspace, skill)
+    ) STRICT;
 ";
 
 /// The columns `skill_info` reads, in its order.
@@ -204,25 +214,65 @@ impl Store {
         .await
     }
 
-    /// Deletes the skill called `name`, unless a playbook includes it.
+    /// The skills `workspace` has turned off, by name, in name order. None for no workspace.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read.
+    pub async fn skills_off(&self, workspace: Option<u64>) -> Result<Vec<String>, StateError> {
+        let Some(workspace) = workspace else {
+            return Ok(Vec::new());
+        };
+        self.run(move |connection| {
+            connection
+                .prepare(
+                    "SELECT skill FROM workspace_skills_off WHERE workspace = ?1 ORDER BY skill",
+                )?
+                .query_map([key(workspace)], |row| row.get(0))?
+                .collect()
+        })
+        .await
+    }
+
+    /// Turns the skill `name` off in `workspace`, or back on when `on`. Either one twice
+    /// changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be written, or the skill or the workspace isn't saved.
+    pub async fn switch_skill(
+        &self,
+        workspace: u64,
+        name: &str,
+        on: bool,
+    ) -> Result<(), StateError> {
+        let name = name.to_owned();
+        self.run(move |connection| {
+            let sql = if on {
+                "DELETE FROM workspace_skills_off WHERE workspace = ?1 AND skill = ?2"
+            } else {
+                "INSERT OR IGNORE INTO workspace_skills_off (workspace, skill) VALUES (?1, ?2)"
+            };
+            connection.execute(sql, params![key(workspace), name])?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Deletes the skill called `name`, taking it out of every playbook that includes it.
+    /// `false` when there's no skill by that name.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be read or written.
-    pub async fn remove_skill(&self, name: &str) -> Result<Removal, StateError> {
+    pub async fn remove_skill(&self, name: &str) -> Result<bool, StateError> {
         let name = name.to_owned();
         self.run(move |connection| {
             let transaction = connection.transaction()?;
-            let users: Vec<String> = transaction
-                .prepare("SELECT playbook FROM playbook_skills WHERE skill = ?1 ORDER BY playbook")?
-                .query_map([&name], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            if !users.is_empty() {
-                return Ok(Removal::InUse(users));
-            }
+            transaction.execute("DELETE FROM playbook_skills WHERE skill = ?1", [&name])?;
             let removed = transaction.execute("DELETE FROM skills WHERE name = ?1", [&name])?;
             transaction.commit()?;
-            Ok(if removed > 0 { Removal::Removed } else { Removal::NotFound })
+            Ok(removed > 0)
         })
         .await
     }

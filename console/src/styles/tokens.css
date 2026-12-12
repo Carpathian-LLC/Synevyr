@@ -73,12 +73,17 @@
   --stat-min-width: 11rem;
   --card-min-width: 20rem;
   --dialog-width: 34rem;
-  --canvas-height: 26rem;
+  --canvas-height: 34rem;
+  --canvas-zoom-width: 3.5rem;
   --canvas-list-width: 14rem;
   --canvas-dash: 6 4;
   --canvas-line: 1.5px;
   --canvas-hit: 14px;
   --canvas-halo: 4px;
+  --map-unit: 1px;
+  --map-height: 26rem;
+  --run-map-min: 36rem;
+  --run-side-min: 20rem;
   --mark-size: 1.75rem;
   --switch-width: 2.25rem;
   --switch-height: 1.25rem;
@@ -92,4 +97,13 @@
   --working-step: 0.16s;
   --files-tree-width: 18rem;
   --editor-min-height: 24rem;
+  --bubble-width: 72%;
+  --chat-start-width: 29rem;
+  --composer-radius: 1.5rem;
+  --composer-height: 3.5rem;
+  --composer-input-height: 3.5rem;
+  --composer-input-max: 10rem;
+  --send-size: 2.5rem;
+  --message-foot-height: 1.75rem;
+  --hidden-size: 1px;
 }

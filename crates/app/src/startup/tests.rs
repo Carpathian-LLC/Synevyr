@@ -30,6 +30,28 @@ fn started_with_a_step_that_fails_shows_its_error_and_answers_false() {
     assert_eq!((ok, shown.as_deref()), (false, Some(expected)));
 }
 
+/// On macOS the steps run inside the system's launch event, so a panic that got out would end
+/// the app with no message, as one copy did on 2026-12-11.
+#[test]
+fn started_with_a_step_that_panics_shows_what_it_said_and_answers_false() {
+    let mut app = mock_builder().build(mock_context(noop_assets())).unwrap();
+    let mut shown = None;
+    let ok = started(&mut app, |_| panic!("the store broke"), |text| shown = Some(text.to_owned()));
+    let expected = "Synevyr hit a bug while it was starting (the store broke). Open it again. If \
+                    it stops again, send this message to Carpathian.";
+    assert_eq!((ok, shown.as_deref()), (false, Some(expected)));
+}
+
+#[test]
+fn started_with_a_step_that_panics_with_no_text_still_shows_a_message() {
+    let mut app = mock_builder().build(mock_context(noop_assets())).unwrap();
+    let mut shown = None;
+    let ok =
+        started(&mut app, |_| std::panic::panic_any(7_u8), |text| shown = Some(text.to_owned()));
+    assert!(!ok);
+    assert!(shown.unwrap().contains("(it gave no details)"));
+}
+
 #[test]
 fn started_with_steps_that_succeed_shows_nothing_and_answers_true() {
     let mut app = mock_builder().build(mock_context(noop_assets())).unwrap();

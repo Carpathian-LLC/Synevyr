@@ -11,6 +11,14 @@ import * as api from "./api";
 
 export const CHOSEN_WORKSPACE = "synevyr.workspace";
 
+export const inWorkspace = (
+  playbooks: readonly api.Playbook[] | undefined,
+  workspace: number | undefined,
+): api.Playbook[] =>
+  workspace === undefined
+    ? []
+    : (playbooks ?? []).filter((playbook) => playbook.workspace === workspace);
+
 export interface WorkspaceChoice {
   listed: Resource<api.Workspace[]>;
   current: Accessor<api.Workspace | undefined>;
@@ -43,15 +51,18 @@ export function useWorkspaces(): WorkspaceChoice | undefined {
   return useContext(WorkspaceChoice);
 }
 
+type RunScope = { workspace: number | undefined } | "none";
+
 export function createWorkspaceRuns(choice: WorkspaceChoice | undefined) {
-  const scope = (): { workspace: number | undefined } | undefined => {
+  const scope = (): RunScope | undefined => {
     if (!choice) return { workspace: undefined };
     const current = choice.current();
-    return current ? { workspace: current.id } : undefined;
+    if (current) return { workspace: current.id };
+    return api.loaded(choice.listed)?.length === 0 ? "none" : undefined;
   };
-  return createResource<api.RunSummary[], { workspace: number | undefined }>(
+  return createResource<api.RunSummary[], RunScope>(
     scope,
-    ({ workspace }) => api.runs(undefined, workspace),
+    (chosen) => (chosen === "none" ? Promise.resolve([]) : api.runs(undefined, chosen.workspace)),
     { storage: api.reconcileBy<api.RunSummary[]>("id") },
   );
 }

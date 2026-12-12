@@ -176,6 +176,7 @@ fn error_code_workspace_codes_are_named_and_sit_in_the_1800_range() {
         (ErrorCode::WORKSPACE_FILE_NOT_FOUND, "WORKSPACE_FILE_NOT_FOUND"),
         (ErrorCode::WORKSPACE_NOT_FOUND, "WORKSPACE_NOT_FOUND"),
         (ErrorCode::WORKSPACE_EXISTS, "WORKSPACE_EXISTS"),
+        (ErrorCode::CHAT_NOT_FOUND, "CHAT_NOT_FOUND"),
     ];
     for (code, name) in codes {
         assert_eq!(code.name(), name);

@@ -84,7 +84,7 @@ export function Suggestions(props: SuggestionsProps) {
     <>
       <Card
         title="Ask for Suggestions"
-        detail="A model reads this playbook, and a finished run that used it if you pick one, then suggests changes to its description, instructions and skills, each with a reason. It can't suggest tools, pre-authorizations or a model, and nothing changes until you press Keep."
+        detail="A model reads this playbook, and a finished run that used it if you pick one, then suggests changes to its description, instructions, skills and the instructions of its Plays, each with a reason. It can't suggest tools, pre-authorizations, a model or new Plays, and nothing changes until you press Keep."
       >
         <SelectField
           label="Run to learn from (optional)"
@@ -183,6 +183,10 @@ function changesIn(suggestion: api.Suggestion): Changed[] {
       now: was.skills.join("\n"),
       suggested: change.skills.join("\n"),
     });
+  }
+  for (const play of change.plays ?? []) {
+    const now = was.plays?.find((old) => old.name === play.name)?.instructions ?? "";
+    changed.push({ label: `Play: ${play.name}`, now, suggested: play.instructions });
   }
   return changed;
 }

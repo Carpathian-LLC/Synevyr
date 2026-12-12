@@ -1,8 +1,8 @@
 //! Conformance: `access.list` and `access.apply` against a fake Carpathian, and how a level
 //! hides playbooks. A playbook in a gated category is hidden without its level: the list leaves
 //! it out, and a chat, a run, a workflow's box, a save or a removal that names it fails as an
-//! unknown name does. When entitlements are too old and Carpathian can't confirm them, a gated playbook
-//! is refused and a Basic one still runs.
+//! unknown name does. When Carpathian can't be reached, a gated playbook stays open through the
+//! offline grace from its last answer, and a Basic one never waits on it.
 
 #![expect(
     clippy::unwrap_used,
@@ -313,6 +313,25 @@ async fn playbook_save_and_remove_of_a_hidden_playbook_fail_as_an_unknown_name_d
     assert_eq!(kept.playbook, firewall_review());
 }
 
+/// The person already knows the name of their own playbook, so a new one under it says why
+/// the name is taken.
+#[tokio::test]
+async fn playbook_save_under_the_name_of_one_s_own_hidden_playbook_says_it_s_hidden() {
+    let (_daemon, mut client, carpathian) = carpathian_daemon().await;
+    saved_while_held(&mut client, &carpathian).await;
+    client.sign_out().await.unwrap();
+    let new = SavePlaybookParams {
+        playbook: PlaybookSpec { category: "Writing".into(), ..firewall_review() },
+        replaces: None,
+        workspace: None,
+    };
+    let (code, field, message) = refusal_with_message(client.save_playbook(&new).await);
+    assert_eq!((code, field.as_deref()), (ErrorCode::PLAYBOOK_EXISTS, Some("/name")));
+    let why = "A playbook called Firewall review is already saved, hidden until you hold its \
+               access level again. Choose another name.";
+    assert_eq!(message, why);
+}
+
 #[tokio::test]
 async fn playbook_save_in_a_gated_category_without_its_level_is_refused_at_the_category() {
     let (_daemon, mut client, carpathian) = carpathian_daemon().await;
@@ -343,6 +362,7 @@ async fn session_complete_with_a_gated_playbook_is_hidden_once_its_approval_has_
     saved_while_held(&mut client, &carpathian).await;
     carpathian.approve_level_until("defense-team", "2026-01-01T00:00:00.000000Z");
     outlive_entitlements().await;
+    client.access().await.unwrap();
     let (code, field) = refusal(chat(&mut client, "Firewall review").await);
     assert_eq!((code, field.as_deref()), (ErrorCode::PLAYBOOK_NOT_FOUND, Some("/playbook")));
     assert_eq!(provider.completions(), Vec::<Value>::new());
@@ -391,20 +411,20 @@ async fn workflow_save_or_playbook_run_naming_a_hidden_playbook_fails_as_an_unkn
     assert_eq!(hidden, unknown);
 }
 
-/// Defense and Security Testing wait on Carpathian once what the daemon knows is old; Basic
-/// playbooks never do.
+/// Offline, a level Carpathian confirmed stays open past the maximum age, and the access list
+/// says when it closes.
 #[tokio::test]
-async fn session_complete_with_stale_entitlements_and_carpathian_offline_refuses_only_gated() {
+async fn session_complete_with_stale_entitlements_and_carpathian_offline_keeps_gated_open() {
     let (_daemon, mut client, carpathian, provider) = gated_daemon().await;
     saved_while_held(&mut client, &carpathian).await;
     carpathian.configure(|settings| settings.offline = true);
-    chat(&mut client, "Firewall review").await.unwrap();
     outlive_entitlements().await;
-    let (code, _, message) = refusal_with_message(chat(&mut client, "Firewall review").await);
-    assert_eq!((code, message.as_str()), (ErrorCode::CARPATHIAN_UNREACHABLE, UNREACHABLE));
+    chat(&mut client, "Firewall review").await.unwrap();
     let shown = listed(&mut client).await;
-    assert!(!shown.contains(&"Firewall review".to_owned()), "{shown:?}");
-    assert!(shown.contains(&"Writer".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"Firewall review".to_owned()), "{shown:?}");
     chat(&mut client, "Writer").await.unwrap();
     assert_eq!(provider.completions().len(), 2);
+    let access = client.access().await.unwrap();
+    assert!(access.stale);
+    assert!(access.closes_at.is_some());
 }

@@ -47,6 +47,22 @@ export interface ChatMessage {
   echo?: string;
 }
 
+export interface ChatSummary {
+  id: string;
+  title: string;
+  model: string;
+  playbook?: string;
+  updated_at: number;
+}
+
+export interface SavedChat extends ChatSummary {
+  messages: ChatMessage[];
+}
+
+export const chats = (workspace: number) => invoke<ChatSummary[]>("chats", { workspace });
+export const chat = (id: string) => invoke<SavedChat>("chat", { id });
+export const deleteChat = (id: string) => invoke<null>("delete_chat", { id });
+
 export interface Answer {
   provider: string;
   model: string;
@@ -125,7 +141,7 @@ export interface Failure {
   field?: string;
 }
 
-export type StepKind = "model" | "approval";
+export type StepKind = "model" | "approval" | "review";
 export type RunStatus = "running" | "waiting" | "succeeded" | "failed" | "cancelled";
 export type StepStatus = "pending" | "running" | "waiting" | "done" | "failed" | "skipped";
 
@@ -137,7 +153,7 @@ export interface StepSpec {
   playbook?: string | null;
 }
 
-export type PlayKind = "model" | "approval";
+export type PlayKind = "model" | "approval" | "review";
 
 export interface PlaySpec {
   name: string;
@@ -234,6 +250,7 @@ export interface Access {
   signed_in: boolean;
   stale: boolean;
   levels: Level[];
+  closes_at?: number;
 }
 
 export interface Application {
@@ -322,6 +339,7 @@ export interface RunStep {
   goal_check?: GoalCheck;
   automatic?: boolean;
   run?: number;
+  workflow_box?: number;
 }
 
 export type GoalVerdict = "met" | "not_met" | "unchecked";
@@ -476,6 +494,8 @@ export const updatePlaybook = (name: string) => invoke<Playbook>("update_playboo
 export const skills = () => invoke<Skill[]>("skills");
 export const saveSkill = (spec: SaveSkill) => invoke<Skill>("save_skill", { spec });
 export const removeSkill = (name: string) => invoke<null>("remove_skill", { name });
+export const switchSkill = (name: string, workspace: number, on: boolean) =>
+  invoke<null>("switch_skill", { name, workspace, on });
 export const memories = (filter: MemoryFilter = {}) =>
   invoke<Memory[]>("memories", {
     workspace: filter.workspace ?? null,
@@ -497,6 +517,7 @@ export interface Workspace {
   files: number;
   bytes: number;
   more: boolean;
+  skills_off?: string[];
 }
 
 export interface WorkspaceFile {
@@ -657,16 +678,23 @@ export function watchRun(request: string, id: number, onChange: (run: Run) => vo
   return invoke<Run>("watch_run", { request, run: id, onChange: channel });
 }
 
+export interface PlayText {
+  name: string;
+  instructions: string;
+}
+
 export interface PlaybookText {
   description: string;
   instructions: string;
   skills: string[];
+  plays?: PlayText[];
 }
 
 export interface PlaybookChange {
   description?: string;
   instructions?: string;
   skills?: string[];
+  plays?: PlayText[];
 }
 
 export interface Suggestion {

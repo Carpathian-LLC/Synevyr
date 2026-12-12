@@ -7,13 +7,6 @@ description: When Synevyr work may be called done, and how to run the review tha
 
 A builder writes the code and the tests that check it, so its tests check what it believed the code should do. Its report is a claim. The reviewer exists to find what the builder could not see.
 
-## What the hooks decide
-
-- `review.py` stamps each changed file a finished `reviewer` agent read after the file's last change. Editing the file again makes it unreviewed.
-- Every turn opens with the REVIEW DEBT list for files this session wrote.
-- A reply that says done while review or verification debt is open is stopped once to correct itself.
-- A reviewer launch is refused without this skill loaded, or when its brief carries a verdict.
-
 ## The brief
 
 Give the reviewer:
@@ -28,8 +21,8 @@ Leave out what the builder said it did, its test counts, any "verified" line, an
 
 1. Launch `subagent_type: "reviewer"`. One reviewer per change, covering every file it touched.
 2. The reviewer fixes what it confirms, failing test first. If someone else fixes a finding, those files need review again.
-3. Tell the user the work is reviewed only when REVIEW DEBT is empty for those files.
+3. Tell the user the work is reviewed only when a finished reviewer read every changed file at its final content.
 
 ## Keywords
 
-review, reviewer, independent review, done, finished, fixed, ready, built not reviewed, review debt, reviewer brief, verdict, builder report
+review, reviewer, independent review, done, finished, fixed, ready, built not reviewed, reviewer brief, verdict, builder report

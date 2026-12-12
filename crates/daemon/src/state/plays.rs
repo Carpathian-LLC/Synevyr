@@ -36,6 +36,19 @@ pub(super) const MIGRATION: &str = "
     ALTER TABLE runs ADD COLUMN play TEXT;
 ";
 
+/// Lets a Play and a run's step be a review. Only the kind checks loosen, so both tables are
+/// edited in place, the way SQLite's ALTER TABLE page describes for a CHECK change that every
+/// row still meets. A rebuild of `run_steps` would cascade its deletes into the tables that
+/// point at it.
+pub(super) const REVIEW_MIGRATION: &str = "
+    PRAGMA writable_schema = ON;
+    UPDATE sqlite_schema
+    SET sql = replace(sql, 'CHECK (kind IN (''model'', ''approval''))',
+                      'CHECK (kind IN (''model'', ''approval'', ''review''))')
+    WHERE type = 'table' AND name IN ('plays', 'run_steps');
+    PRAGMA writable_schema = RESET;
+";
+
 /// Plays that run automatically, and the end of the Play that ran another playbook, since
 /// workflows chain playbooks now. Each such Play becomes a model Play, in its place and under
 /// its name, told to do what the other playbook's model Plays do, in order.
@@ -159,6 +172,7 @@ pub(super) fn plays_of(
         .query_map([playbook], |row| {
             let kind = match row.get::<_, String>(1)?.as_str() {
                 "approval" => PlayKind::Approval,
+                "review" => PlayKind::Review,
                 _ => PlayKind::Model,
             };
             Ok(PlaySpec {
@@ -182,6 +196,7 @@ pub(super) fn write_plays(
         let kind = match play.kind {
             PlayKind::Model => "model",
             PlayKind::Approval => "approval",
+            PlayKind::Review => "review",
         };
         transaction.execute(
             "INSERT INTO plays (playbook, position, name, kind, instructions, automatic)
@@ -201,6 +216,7 @@ fn steps_of(params: &RunPlaybookParams, plays: &[PlaySpec]) -> Vec<StepSpec> {
             let (kind, playbook) = match play.kind {
                 PlayKind::Approval => (StepKind::Approval, None),
                 PlayKind::Model => (StepKind::Model, Some(owner.clone())),
+                PlayKind::Review => (StepKind::Review, Some(owner.clone())),
             };
             StepSpec {
                 name: play.name.clone(),

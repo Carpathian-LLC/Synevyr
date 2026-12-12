@@ -37,8 +37,9 @@ fn negotiate_no_shared_major_fails() {
 
 #[test]
 fn supported_serves_protocol_two_clients() {
-    assert_eq!(CURRENT, v(2, 6));
+    assert_eq!(CURRENT, v(2, 8));
     assert_eq!(negotiate(SUPPORTED, &[CURRENT]), Some(CURRENT));
+    assert_eq!(negotiate(SUPPORTED, &[v(2, 6)]), Some(v(2, 6)));
     assert_eq!(negotiate(SUPPORTED, &[v(2, 5)]), Some(v(2, 5)));
     assert_eq!(negotiate(SUPPORTED, &[v(2, 4)]), Some(v(2, 4)));
     assert_eq!(negotiate(SUPPORTED, &[v(2, 3)]), Some(v(2, 3)));

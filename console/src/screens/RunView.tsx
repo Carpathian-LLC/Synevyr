@@ -1,20 +1,32 @@
-import { Index, Show, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import {
+  Index,
+  Show,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  onMount,
+  untrack,
+} from "solid-js";
 
 import * as api from "../api";
 import { Button } from "../components/Button";
-import { CallList } from "../components/CallCard";
 import { Card } from "../components/Card";
 import { Decision } from "../components/Decision";
-import { GoalCheck } from "../components/GoalCheck";
+import { Markdown } from "../components/Markdown";
 import { Notice } from "../components/Notice";
 import { Page } from "../components/Page";
 import { Revealed } from "../components/Revealed";
+import { RunMap } from "../components/RunMap";
 import { SendInstruction } from "../components/SendInstruction";
 import { Progress } from "../components/Stat";
-import { RunStatusBadge, StepStatusBadge, StepStatusMark } from "../components/Status";
+import { RunStatusBadge } from "../components/Status";
+import { StepView } from "../components/StepView";
 import { StopRun, stoppable } from "../components/StopRun";
 import { LIVE_MS, every, useNav } from "../nav";
-import { ago, elapsed, nowSeconds, plural, writtenSoFar } from "../text";
+import { type MapNode, liveNode, runMapOf } from "../runmap";
+import { ago, elapsed, nowSeconds, plural } from "../text";
+import { useWorkspaces } from "../workspace";
 
 export interface RunViewProps {
   id: number;
@@ -32,6 +44,12 @@ export function RunView(props: RunViewProps) {
   const [stopFailed, setStopFailed] = createSignal<string>();
   const [now, setNow] = createSignal(nowSeconds());
   const [playbooks] = createResource(api.playbooks);
+  const workspaces = useWorkspaces();
+  const [specs] = createResource(
+    () => (run()?.workflow ? workspaces?.current()?.id : undefined),
+    (workspace) => api.workflows(workspace),
+  );
+  const [picked, setPicked] = createSignal<number>();
   const request = crypto.randomUUID();
   const id = untrack(() => props.id);
   const trouble = () => loadFailed() ?? watchFailed();
@@ -99,6 +117,28 @@ export function RunView(props: RunViewProps) {
     return listed ? api.playbookModel(listed, step.playbook) : undefined;
   };
 
+  const map = createMemo(() => {
+    const current = run();
+    if (!current) return undefined;
+    const spec = api.loaded(specs)?.find((one) => one.name === current.workflow);
+    return runMapOf(current, spec);
+  });
+  const chosen = () => {
+    const shown = map();
+    const key = picked();
+    if (!shown) return undefined;
+    const found = shown.nodes.find((node) => node.key === key);
+    return found ?? shown.nodes.find((node) => node.key === liveNode(shown, run()?.steps ?? []));
+  };
+  const stepsOf = (node: MapNode) => node.steps.flatMap((at) => run()?.steps[at] ?? []);
+  const nodeMeta = (node: MapNode) => {
+    const last = stepsOf(node)
+      .filter((step) => step.started_at !== null)
+      .at(-1);
+    if (!last || last.started_at === null) return node.what;
+    return `${node.what} · ${elapsed(last.started_at, last.finished_at ?? now())}`;
+  };
+
   const title = () => {
     const current = run();
     return current ? api.runName(current) : "Run";
@@ -146,7 +186,56 @@ export function RunView(props: RunViewProps) {
               <Progress done={current().steps_done} total={current().steps_total} />
             </div>
             <Decision run={current()} onDecided={refresh} />
-            <SendInstruction run={id} going={going()} />
+            <div class="run-layout">
+              <div class="run-layout-map">
+                <Show when={map()}>
+                  {(shown) => (
+                    <RunMap
+                      label="Where the run is"
+                      map={shown()}
+                      chosen={chosen()?.key}
+                      onChoose={setPicked}
+                      meta={nodeMeta}
+                    />
+                  )}
+                </Show>
+              </div>
+              <div class="run-layout-side">
+                <Show when={chosen()}>
+                  {(node) => (
+                    <Show
+                      when={stepsOf(node()).length > 0}
+                      fallback={
+                        <Card
+                          icon="next"
+                          title={node().name}
+                          detail={
+                            current().finished_at
+                              ? "This box didn't run."
+                              : "This box hasn't started yet."
+                          }
+                        />
+                      }
+                    >
+                      <div class="steps">
+                        <Index each={stepsOf(node())}>
+                          {(step) => (
+                            <StepView
+                              run={id}
+                              step={step()}
+                              playbookModel={playbookModel(step())}
+                              now={now()}
+                              onDecided={refresh}
+                            />
+                          )}
+                        </Index>
+                      </div>
+                    </Show>
+                  )}
+                </Show>
+                <SendInstruction run={id} going={going()} />
+              </div>
+            </div>
             <Show when={current().finished_at}>
               <Summary run={current()} />
             </Show>
@@ -157,19 +246,6 @@ export function RunView(props: RunViewProps) {
                 </Show>
               </pre>
             </Card>
-            <div class="steps">
-              <Index each={current().steps}>
-                {(step) => (
-                  <StepView
-                    run={id}
-                    step={step()}
-                    playbookModel={playbookModel(step())}
-                    now={now()}
-                    onDecided={refresh}
-                  />
-                )}
-              </Index>
-            </div>
           </>
         )}
       </Show>
@@ -200,94 +276,11 @@ function Summary(props: { run: api.Run }) {
     >
       <Show when={props.run.status === "succeeded" && last()}>
         {(step) => (
-          <pre class="output">
-            <Revealed text={step().output} />
-          </pre>
+          <div class="output output-text">
+            <Markdown text={step().output} />
+          </div>
         )}
       </Show>
-    </Card>
-  );
-}
-
-interface StepViewProps {
-  run: number;
-  step: api.RunStep;
-  playbookModel: string | null | undefined;
-  now: number;
-  onDecided: () => Promise<void>;
-}
-
-function automaticLine(step: api.RunStep): string {
-  if (step.kind === "model") return "Runs automatically";
-  return step.status === "done" ? "Passed automatically" : "Passes automatically";
-}
-
-function StepView(props: StepViewProps) {
-  const go = useNav();
-  const [open, setOpen] = createSignal(false);
-  const meta = () => {
-    const parts: string[] = [];
-    if (props.step.kind === "approval") parts.push("Approval");
-    if (props.step.automatic) parts.push(automaticLine(props.step));
-    if (props.step.playbook) parts.push(`${props.step.playbook} playbook`);
-    const answered = props.step.model ? `${props.step.provider ?? ""}/${props.step.model}` : null;
-    const model = answered ?? props.step.requested_model ?? props.playbookModel;
-    if (props.step.kind === "model" && model !== undefined) {
-      parts.push(model ?? "The only model connected");
-    }
-    if (props.step.started_at !== null) {
-      parts.push(elapsed(props.step.started_at, props.step.finished_at ?? props.now));
-    }
-    return parts.join(" · ");
-  };
-  const writing = () => props.step.status === "running" || props.step.status === "waiting";
-  const written = () => writtenSoFar(props.step.output, writing());
-  const showOutput = () => {
-    if (props.step.kind !== "model") return false;
-    if (props.step.status === "waiting") return written() !== "";
-    return props.step.status === "running" || (props.step.status === "done" && open());
-  };
-
-  return (
-    <Card approval={props.step.kind === "approval"}>
-      <div class="step">
-        <StepStatusMark status={props.step.status} />
-        <div class="step-body">
-          <div class="step-head">
-            <div>
-              <div class="step-name">{props.step.name}</div>
-              <div class="step-meta">{meta()}</div>
-            </div>
-            <div class="row">
-              <StepStatusBadge status={props.step.status} />
-              <Show when={props.step.run}>
-                {(child) => (
-                  <Button kind="quiet" onClick={() => go({ to: "run", id: child() })}>
-                    Open Run
-                  </Button>
-                )}
-              </Show>
-              <Show when={props.step.kind === "model" && props.step.status === "done"}>
-                <Button kind="quiet" onClick={() => setOpen(!open())}>
-                  {open() ? "Hide Output" : "Show Output"}
-                </Button>
-              </Show>
-            </div>
-          </div>
-          <Show when={props.step.error}>
-            {(message) => <Notice kind="error">{message()}</Notice>}
-          </Show>
-          <CallList calls={props.step.calls} run={props.run} onDecided={() => props.onDecided()} />
-          <Show when={props.step.goal_check}>{(check) => <GoalCheck check={check()} />}</Show>
-          <Show when={showOutput()}>
-            <pre class="output">
-              <Show when={written()} fallback="Waiting for the model to write...">
-                <Revealed text={props.step.output} writing={writing()} />
-              </Show>
-            </pre>
-          </Show>
-        </div>
-      </div>
     </Card>
   );
 }

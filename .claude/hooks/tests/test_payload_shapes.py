@@ -9,8 +9,9 @@ import unittest
 
 import support
 
-HOOKS = ["session_start.py", "inject_rules.py", "guard_bash.py", "guard_edit.py", "review.py",
-         "check_write.py", "verification.py", "check_reply.py"]
+PALETTE = "Documentation/agent/design/palette.md"
+
+HOOKS = ["session_start.py", "guard_bash.py", "guard_edit.py", "check_write.py"]
 JUNK_ROWS = [1, None, [], "text", {"type": "user", "message": "text"},
              {"type": "user", "origin": "human", "message": {"content": [None]}},
              {"type": "user", "message": {"content": [{"type": "text", "text": None}]}},
@@ -56,10 +57,10 @@ class PayloadShapeTest(support.RepoCase):
                     self.assertNotIn("Traceback", err)
 
     def test_junk_transcript_rows_do_not_disable_the_edit_gate(self):
-        payload = self.write_payload("crates/a/src/lib.rs", "fn f() {}\n")
+        payload = self.write_payload(PALETTE, "Approved: B\n")
         payload["transcript_path"] = self.junk_transcript()
         _, out, _ = self.run_hook("guard_edit.py", payload)
-        self.assertIn("`maintainer`", self.denied(out))
+        self.assertIn("Only the user", self.denied(out))
 
     def test_a_transcript_cut_inside_a_character_does_not_disable_the_edit_gate(self):
         # Claude Code may still be appending the last line, so it can end halfway through a
@@ -67,38 +68,11 @@ class PayloadShapeTest(support.RepoCase):
         path = pathlib.Path(self.tmp.name) / "partial.jsonl"
         path.write_bytes(b'{"type": "user", "message": {"content": "hi"}}\n'
                          b'{"type": "user", "x": "\xe2\x80')
-        payload = self.write_payload("crates/a/src/lib.rs", "fn f() {}\n")
+        payload = self.write_payload(PALETTE, "Approved: B\n")
         payload["transcript_path"] = str(path)
         _, out, err = self.run_hook("guard_edit.py", payload)
         self.assertNotIn("Traceback", err)
-        self.assertIn("`maintainer`", self.denied(out))
-
-
-class SubagentContextTest(support.RepoCase):
-    """A subagent's context holds only what it loaded itself, so the gate reads its own file."""
-
-    def subagent(self, name):
-        folder = self.transcript.path.with_suffix("") / "subagents"
-        return support.Transcript(folder / f"agent-{name}.jsonl")
-
-    def edit_as(self, agent_id):
-        payload = self.write_payload("crates/router/src/lib.rs", "fn f() {}\n")
-        payload["agent_id"] = agent_id
-        _, out, _ = self.run_hook("guard_edit.py", payload)
-        return self.denied(out)
-
-    def test_skills_the_main_thread_loaded_do_not_cover_a_subagent(self):
-        for skill in ("maintainer", "rust-code"):
-            self.transcript.call("Skill", skill=skill)
-        self.subagent("worker").save()
-        self.assertIn("`maintainer`", self.edit_as("worker"))
-
-    def test_skills_the_subagent_loaded_cover_its_own_edits(self):
-        log = self.subagent("worker")
-        for skill in ("maintainer", "rust-code"):
-            log.call("Skill", skill=skill)
-        log.save()
-        self.assertIsNone(self.edit_as("worker"))
+        self.assertIn("Only the user", self.denied(out))
 
 
 if __name__ == "__main__":

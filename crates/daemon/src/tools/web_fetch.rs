@@ -25,7 +25,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE, LOCATION};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Response, Url};
 
-pub use error::FetchError;
+pub use error::{FetchError, status_note};
 pub use guard::{BlockReason, NetworkGuard};
 pub use port::BadPort;
 
@@ -96,7 +96,8 @@ pub struct FetchRequest {
 pub struct Fetched {
     /// Where the page was found, after every redirect.
     pub final_url: String,
-    /// The HTTP status, always a success.
+    /// The HTTP status the site answered with, which may be an error such as 404, with the
+    /// text of the page it sent.
     pub status: u16,
     /// The `Content-Type` the site sent, if any, cut to [`FetchLimits::text_chars`].
     pub content_type: Option<String>,
@@ -146,14 +147,15 @@ impl WebClient {
 }
 
 /// Fetches `request.url`, following redirects, and returns its readable text: HTML turned
-/// into text, text formats as sent, and a description for anything else. Dropping the future
-/// closes the connection and stops reading the page.
+/// into text, text formats as sent, and a description for anything else. A page the site sends
+/// with an error status, such as 404, is returned the same way with that status. Dropping the
+/// future closes the connection and stops reading the page.
 ///
 /// # Errors
 ///
 /// Fails when the URL isn't an absolute `http` or `https` URL, carries credentials, or leads
-/// to an address the guard blocks; when the site can't be found or reached, answers with an
-/// error status, or redirects too many times; and when the fetch runs past its time limit.
+/// to an address the guard blocks; when the site can't be found or reached, or redirects too
+/// many times; and when the fetch runs past its time limit.
 pub async fn fetch(client: &WebClient, request: &FetchRequest) -> Result<Fetched, FetchError> {
     let limit = client.limits.total;
     // Reading runs on a thread the timeout can't stop, so it stops itself at the same moment.
@@ -221,14 +223,12 @@ fn send_failed(error: &reqwest::Error, url: &Url, connect: Duration) -> FetchErr
     FetchError::Unreachable { url: url.to_string(), detail: innermost(error) }
 }
 
-/// Where a redirect points, or `None` when `response` is the page itself.
+/// Where a redirect points, or `None` when `response` is the page itself, an error page
+/// included.
 fn redirect_of(url: &Url, response: &Response) -> Result<Option<Url>, FetchError> {
     let status = response.status();
-    if status.is_success() {
-        return Ok(None);
-    }
     if !status.is_redirection() {
-        return Err(FetchError::Status { url: url.to_string(), status: status.as_u16() });
+        return Ok(None);
     }
     let bad = || FetchError::BadRedirect { url: url.to_string(), status: status.as_u16() };
     let location = response.headers().get(LOCATION).ok_or_else(bad)?;

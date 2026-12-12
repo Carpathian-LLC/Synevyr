@@ -27,7 +27,7 @@ pub enum SkillCommand {
     /// Save a new skill, or edit a saved one with --replaces. Give every field each time,
     /// since the save replaces the whole skill.
     Save(SaveSkill),
-    /// Delete a skill no playbook includes.
+    /// Delete a skill, taking it out of every playbook that includes it.
     Remove {
         /// The skill's name, from `synevyr skill list`.
         name: String,

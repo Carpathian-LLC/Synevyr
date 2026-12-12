@@ -78,7 +78,7 @@ const PARTS: Part[] = [
     icon: "skills",
     name: "Skills",
     page: "skills",
-    what: "Know-how a playbook can use, like Proofreading. Turn skills on for each playbook.",
+    what: "Know-how a model reads while it works, like Proofreading. Models pick the skills they need.",
   },
   {
     icon: "toolkit",

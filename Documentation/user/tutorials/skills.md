@@ -9,12 +9,13 @@ covers:
   - skill.list
   - skill.save
   - skill.remove
+  - skill.switch
   - playbook.save
 ---
 
 # Skills
 
-A skill is know-how a playbook includes: how to do one kind of job well, such as triaging a phishing report or checking a source before citing it. A playbook says who the model is and what it may do. A skill says how to do one part of the work. Write it once, include it in every playbook that needs it, and edit it in one place when your team changes how it works.
+A skill is know-how a model can use: how to do one kind of job well, such as triaging a phishing report or checking a source before citing it. A playbook says who the model is and what it may do. A skill says how to do one part of the work. You don't pick skills for a playbook. Each answer lists every skill your level allows, by name and what it's for, and the model reads the ones that fit the task. Write a skill once, and edit it in one place when your team changes how it works.
 
 Synevyr comes with 92 starter skills, each a short set of steps for one job that says what good work looks like and when it's finished. Research, Writing and Data are the starter playbooks' categories. Studying, Coding, Planning, Business and Support hold skills only:
 
@@ -85,11 +86,13 @@ Choose **Save**. You're back on Skills, with a card for Log reading under **Rese
 
 Synevyr checks a skill before it saves it, and a refused save changes nothing. The field it's about turns red with the reason under it, and typing in it clears the mark. Blank **Know-how** reads "Log reading needs its know-how: what a model does when it uses the skill." A **Name** another skill has reads "A skill called Plain language is already saved. Choose another name.", so saving never replaces a skill by accident.
 
-### 3. Include it in a playbook
+### 3. Let the model use it
 
-Select **Playbooks**, then choose **New Playbook**, or **Edit** on a playbook you saved. Under **Skills**, each skill has a switch, with what it's for under its name. Turn on **Log reading**, then **Source checking**. A skill you turn on moves up with the others that are on, in the order you turned them on, and a double click on its switch never turns on the skill that moves into its place. That's the order the model reads them in, after the playbook's instructions. Once two are on, **Move up** and **Move down** beside each one change the order, one place per click, and a double click moves a skill one place too. Choose **Save**, which calls `playbook.save` with `skills`.
+You don't turn skills on in a playbook. Every answer, in Chat or in a run, lists each skill your level allows by its name and what it's for, after the playbook's instructions. When one fits the task, the model calls `skill.read` to read its steps and follows them. The name matches in any case, so "phishing triage" finds "Phishing triage". Write a clear one-line description so the model knows when to use it: "Reads sign-in logs for signs of a break-in" tells it more than "Logs".
 
-Now choose the playbook in Chat, as in step 3 of [Playbooks](playbooks.md), and the model follows both skills. If Synevyr refuses a skill when you save, such as one removed while the page was open, that skill's switch turns red with the reason under it. Turn it off and save again.
+Choose a playbook in Chat, as in step 3 of [Playbooks](playbooks.md), and ask about a sign-in log. The model reads **Log reading** and follows it. A playbook Carpathian sent, or one saved from a terminal with `--skill`, can still include skills: the model gets those in full every time, and reads the rest when it needs them.
+
+Every skill is on in every workspace until you turn it off. Each card on Skills has a switch named for the workspace you're in, such as **On in Project**. Turn it off and models working in that workspace don't see the skill, even when a playbook includes it. Other workspaces still have it. Turn it back on the same way. The switch calls `skill.switch`.
 
 ### 4. Edit or rename a skill
 
@@ -99,7 +102,7 @@ Choose **Edit** on the skill's card, change what you like, and choose **Save**. 
 
 Open the skill, choose **Delete** at the bottom of its page, then **Delete Skill**. **Cancel** takes the place where **Delete** was, so a second click there cancels instead of deleting, while a double click on **Delete** leaves both open. A double click on **Delete Skill** deletes it once: the second click does nothing, whether it lands while the delete goes through or on Skills once that page has opened. You're back on Skills, and its card is gone. This calls `skill.remove`, and a starter you remove stays removed.
 
-A skill a playbook includes can't be removed, so a playbook never loses know-how by surprise. **Name** turns red, and the reason under it names the playbooks, such as "Log reading is included by Responder. Take it out of those playbooks, then remove it." Turn the skill off under **Skills** in each of them, then remove it.
+Removing a skill takes it out of every playbook that includes it.
 
 ## In a terminal
 
@@ -223,19 +226,9 @@ When the name changes, every playbook that includes the skill follows the new na
 
 ### 12. Remove a skill
 
-A skill a playbook includes can't be removed, so a playbook never loses know-how by surprise:
+Removing a skill takes it out of every playbook that includes it:
 
 ```console
-$ synevyr skill remove "Sign-in log reading"
-error: Sign-in log reading is included by Responder. Take it out of those playbooks, then remove it.
-Run `synevyr playbook show <name>` for each one, then save it again with `synevyr playbook save --replaces <name>`, leaving out this --skill.
-```
-
-Removing a playbook takes its skills out of it, and leaves the skills saved. Remove Responder, and nothing includes your skill any more:
-
-```console
-$ synevyr playbook remove Responder
-Removed Responder.
 $ synevyr skill remove "Sign-in log reading"
 Removed Sign-in log reading.
 ```
@@ -251,17 +244,19 @@ Skills came in protocol 1.5, and `category` in 1.6. These are the methods, and t
 | `skill.list` | none | `skills`: each with `name`, `description`, `category`, `text` and `updated_at` |
 | `skill.save` | `name`, `description`, `category` and `text`, plus `replaces` to edit a saved one | the skill as saved, with `updated_at` |
 | `skill.remove` | `name` | `null` |
+| `skill.switch` | `name`, `workspace` and `on`: false turns the skill off in that workspace, true turns it back on | `null` |
 | `playbook.save` | `skills`: skill names, in the order the model reads them | the playbook as saved, with each skill once |
 
-Each playbook in `playbook.list` carries its `skills` too. Each refusal names the param it's about in its `data.field`:
+Each playbook in `playbook.list` carries its `skills` too. Since protocol 2.11, each workspace in `workspace.list` carries `skills_off`, the names of the skills turned off there, left out when there are none. Each refusal names the param it's about in its `data.field`:
 
 | Code | Name | When |
 | --- | --- | --- |
-| 1600 | `SKILL_NOT_FOUND` | No skill has the name, at `/name` for `skill.remove`, or at its place in `/skills/N` for `playbook.save`, such as `/skills/1` |
+| 1600 | `SKILL_NOT_FOUND` | No skill has the name, at `/name` for `skill.remove` and `skill.switch`, or at its place in `/skills/N` for `playbook.save`, such as `/skills/1` |
 | 1601 | `SKILL_EXISTS` | `skill.save` gives a name another skill holds, at `/name` |
-| 1602 | `SKILL_IN_USE` | `skill.remove` names one a playbook includes, at `/name`. The message names the playbooks |
 
 `category` came in protocol 1.6 and is optional on the wire, and a skill saved without one is uncategorized, so a client that edits a skill sends back the category it read.
+
+`skill.switch` refuses a workspace id no workspace has with `WORKSPACE_NOT_FOUND` at `/workspace`.
 
 `skill.save` refuses anything else wrong with `INVALID_PARAMS` at the field, such as `/text` when it's blank, or `/description` or `/category` when it runs over more than one line. `playbook.save` refuses a blank skill name the same way, at its place in `/skills/N`, with "Every skill the playbook includes needs a name."
 
@@ -273,4 +268,4 @@ Each playbook in `playbook.list` carries its `skills` too. Each refusal names th
 
 ## Keywords
 
-tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, 92 starter skills, starter categories, category, categories, Coding, Planning, Support, Studying, Business, starter playbook skills, improved starters, starters never stop to ask, assumptions, likeliest choice, runs with no one there, Study guide, Flashcards, Practice quiz, New email, Follow-up email, Meeting agenda, Cover letter, Resume bullets, Pivot table, Formula fixing, Chart choice, Percent change, Regular expressions, Shell commands, Pull request description, Project plan, Priority sort, Budget plan, Business case, SWOT analysis, Competitor scan, Research question, Source synthesis, Plain-language rewrite, Email reply, Meeting minutes, Proofreading, Status update, Pros and cons, Source citing, Claim verdict, Code review, Test writing, Code explanation, Error debugging, Commit message, Refactoring, CSV cleanup, Dataset overview, Outlier spotting, Task breakdown, Risk list, Decision record, Troubleshooting steps, Bug report, Log review, Weak setting check, Patch priority, --category, uncategorized, skill list by category, Severity rating, Finding write-up, Plain language, Source checking, Writer, Researcher, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, category filter, filter by category, All, From Carpathian, Carpathian skills, read only
+tutorial, skills, skill, know-how, playbooks, include a skill, in the app, Skills page, New Skill, Know-how field, skill order, Move up, Move down, Delete Skill, double click on Delete Skill, double click on Delete, double click on a skill switch, sidebar Library, starters, 92 starter skills, starter categories, category, categories, Coding, Planning, Support, Studying, Business, starter playbook skills, improved starters, starters never stop to ask, assumptions, likeliest choice, runs with no one there, Study guide, Flashcards, Practice quiz, New email, Follow-up email, Meeting agenda, Cover letter, Resume bullets, Pivot table, Formula fixing, Chart choice, Percent change, Regular expressions, Shell commands, Pull request description, Project plan, Priority sort, Budget plan, Business case, SWOT analysis, Competitor scan, Research question, Source synthesis, Plain-language rewrite, Email reply, Meeting minutes, Proofreading, Status update, Pros and cons, Source citing, Claim verdict, Code review, Test writing, Code explanation, Error debugging, Commit message, Refactoring, CSV cleanup, Dataset overview, Outlier spotting, Task breakdown, Risk list, Decision record, Troubleshooting steps, Bug report, Log review, Weak setting check, Patch priority, --category, uncategorized, skill list by category, Severity rating, Finding write-up, Plain language, Source checking, Writer, Researcher, system message, instructions, skill order, synevyr skill list, synevyr skill show, synevyr skill save, synevyr skill remove, synevyr playbook show, synevyr playbook save --skill, --skill, --replaces, rename a skill, edit a starter, skill.list, skill.save, skill.remove, playbook.save, skills param, blank skill name, INVALID_PARAMS, SKILL_NOT_FOUND, SKILL_EXISTS, SKILL_IN_USE, Cancel in place, protocol 1.5, protocol 1.6, --category none, categories in the app, Category field, No Category, categories in use, grouped by category, category filter, filter by category, All, From Carpathian, Carpathian skills, read only, skill.switch, turn a skill off, On in this workspace, skills_off, per workspace, protocol 2.11

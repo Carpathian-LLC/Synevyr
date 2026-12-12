@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use synevyr_client::Client;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
-    PlaySpec, PlaybookChange, PlaybookInfo, PlaybookSpec, SavePlaybookParams, SaveSkillParams,
-    SkillSpec, SuggestParams, SuggestionInfo,
+    PlayKind, PlaySpec, PlaybookChange, PlaybookInfo, PlaybookSpec, RunStatus, SavePlaybookParams,
+    SaveSkillParams, SkillSpec, StepKind, SuggestParams, SuggestionInfo,
 };
 use synevyr_testkit::{
     FakeProvider, Reply, TestDaemon, at, code, connected_daemon, model_play, playbook_of, refusal,
@@ -276,4 +276,55 @@ async fn suggestion_keep_including_a_skill_deleted_since_is_refused() {
     let refused = code(client.keep_suggestion(suggestion.id).await);
     assert_eq!(refused, ErrorCode::SKILL_NOT_FOUND);
     assert_eq!(saved(&mut client).await.playbook.skills, Vec::<String>::new());
+}
+
+/// A Review Play with `instructions`.
+fn review_play(instructions: &str) -> PlaySpec {
+    PlaySpec {
+        name: "Review".into(),
+        kind: PlayKind::Review,
+        instructions: instructions.into(),
+        automatic: false,
+    }
+}
+
+/// Saves the playbook again with a Review Play after its own.
+async fn with_review(client: &mut Client, instructions: &str) {
+    let mut playbook = analyst();
+    playbook.plays.push(review_play(instructions));
+    let params = SavePlaybookParams { playbook, replaces: Some(PLAYBOOK.into()), workspace: None };
+    client.save_playbook(&params).await.unwrap();
+}
+
+#[tokio::test]
+async fn review_play_suggests_from_the_run_so_far_and_passes_its_input_on() {
+    let review = json!({ "reason": "The run gave no working.", "instructions": BETTER });
+    let (_daemon, mut client, fake) = reviewing(&review).await;
+    with_review(&mut client, "Look hard at the sums.").await;
+    let id = started_run(&mut client, true).await;
+    let run = watched(&mut client, id).await;
+    assert_eq!(run.summary.status, RunStatus::Succeeded, "{run:?}");
+    let step = &run.steps[1];
+    assert_eq!((step.kind, step.output.as_str()), (StepKind::Review, "The run gave no working."));
+    let listed = client.suggestions(Some(PLAYBOOK)).await.unwrap().suggestions;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].run, Some(id));
+    assert_eq!(listed[0].change.instructions.as_deref(), Some(BETTER));
+    let asked = fake.completions().pop().unwrap().to_string();
+    for part in [DRAFT, "6 * 7", "which is still going", "Look hard at the sums."] {
+        assert!(asked.contains(part), "the review left out {part}: {asked}");
+    }
+}
+
+#[tokio::test]
+async fn review_play_without_instructions_saves_and_a_reply_it_cant_read_fails_the_run() {
+    let (_daemon, mut client, _fake) = reviewing(&json!({ "tools": ["web.fetch"] })).await;
+    with_review(&mut client, "").await;
+    let saved_plays = saved(&mut client).await.playbook.plays;
+    assert_eq!(saved_plays.last().map(|play| play.kind), Some(PlayKind::Review));
+    let id = started_run(&mut client, true).await;
+    let run = watched(&mut client, id).await;
+    assert_eq!(run.summary.status, RunStatus::Failed, "{run:?}");
+    assert!(run.steps[1].error.is_some(), "{run:?}");
+    assert_eq!(client.suggestions(None).await.unwrap().suggestions, []);
 }

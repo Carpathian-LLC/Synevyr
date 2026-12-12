@@ -8,11 +8,13 @@ mod review;
 
 use serde_json::Value;
 use synevyr_protocol::methods::{
-    self, ListSuggestionsParams, PlaybookInfo, SuggestParams, SuggestionParams, SuggestionsResult,
+    self, ListSuggestionsParams, PlaybookInfo, RunInfo, SuggestParams, SuggestionInfo,
+    SuggestionParams, SuggestionsResult,
 };
 use synevyr_protocol::{ErrorCode, RpcError};
+use tokio_util::sync::CancellationToken;
 
-use crate::context::{Call, result};
+use crate::context::{Call, Shared, result};
 use crate::model_log::Caller;
 use crate::state::{Keep, SuggestionDraft, editable_text};
 use crate::tool_loop::ask_plain;
@@ -28,37 +30,74 @@ use review::{Reviewed, review_request, suggestion};
 /// errors of any model call, with `PROVIDER_FAILED` when the reply isn't a suggestion the
 /// playbook can take, and with `CANCELLED`.
 pub async fn suggest(call: &Call, params: SuggestParams) -> Result<Value, RpcError> {
-    let store = &call.shared.store;
     let missing = || crate::playbooks::not_found("/playbook", &params.playbook);
-    let playbook = store.playbook(&params.playbook).await?.ok_or_else(missing)?;
+    let playbook = call.shared.store.playbook(&params.playbook).await?.ok_or_else(missing)?;
     let run = match params.run {
         Some(id) => Some(reviewable_run(call, id, &params.playbook).await?),
         None => None,
     };
+    let ask = ReviewAsk {
+        run: run.as_ref(),
+        model: params.model.as_deref(),
+        focus: "",
+        caller: Caller { client: call.client.clone(), step: None },
+        cancel: &call.cancel,
+    };
+    let recorded = review_and_record(&call.shared, &playbook, ask).await?;
+    result(methods::PLAYBOOK_SUGGEST, &recorded)
+}
+
+/// What a review of a playbook reads besides the playbook, and who asks for it.
+pub struct ReviewAsk<'a> {
+    /// The run the model reads, finished or still going, when there is one.
+    pub run: Option<&'a RunInfo>,
+    /// The model to ask, or `None` for the playbook's own model.
+    pub model: Option<&'a str>,
+    /// What the person asked the review to look at. Empty when they didn't say.
+    pub focus: &'a str,
+    /// Who the model log names for the call.
+    pub caller: Caller,
+    /// Stops the model call.
+    pub cancel: &'a CancellationToken,
+}
+
+/// Asks a model to review `playbook`, as `ask` says, and records what it suggests for a person
+/// to keep or discard. Both `playbook.suggest` and a run's review step come here.
+///
+/// # Errors
+///
+/// Fails with the routing and provider errors of the model call, with `PROVIDER_FAILED` when
+/// the reply isn't a suggestion the playbook can take, with `CANCELLED`, and with
+/// `PLAYBOOK_NOT_FOUND` when the playbook is deleted meanwhile.
+pub async fn review_and_record(
+    shared: &Shared,
+    playbook: &PlaybookInfo,
+    ask: ReviewAsk<'_>,
+) -> Result<SuggestionInfo, RpcError> {
+    let name = &playbook.playbook.name;
     let saved_skills: Vec<String> =
-        store.skills().await?.into_iter().map(|skill| skill.skill.name).collect();
-    let was = editable_text(&playbook);
-    let name = &params.playbook;
-    let reviewed = Reviewed { name, text: &was, saved_skills: &saved_skills, run: run.as_ref() };
-    let model = params.model.as_deref().or(playbook.playbook.model.as_deref());
-    let caller = Caller { client: call.client.clone(), step: None };
-    let reply =
-        ask_plain(&call.shared, model, caller, &review_request(&reviewed), &call.cancel).await?;
+        shared.store.skills().await?.into_iter().map(|skill| skill.skill.name).collect();
+    let was = editable_text(playbook);
+    let reviewed =
+        Reviewed { name, text: &was, saved_skills: &saved_skills, run: ask.run, focus: ask.focus };
+    let model = ask.model.or(playbook.playbook.model.as_deref());
+    let request = review_request(&reviewed);
+    let reply = ask_plain(shared, model, ask.caller, &request, ask.cancel).await?;
     let (change, reason) = suggestion(&reply, &was).map_err(|why| unreadable(&why))?;
     let unsaved = change.skills.iter().flatten().find(|skill| !saved_skills.contains(skill));
     if let Some(skill) = unsaved {
         return Err(unreadable(&format!("it named {skill}, which isn't a saved skill")));
     }
     let draft = SuggestionDraft {
-        playbook: params.playbook.clone(),
-        run: params.run,
+        playbook: name.clone(),
+        run: ask.run.map(|run| run.summary.id),
         reason,
         was,
         saved_at: playbook.updated_at,
         change,
     };
-    let recorded = store.record_suggestion(draft).await?.ok_or_else(missing)?;
-    result(methods::PLAYBOOK_SUGGEST, &recorded)
+    let recorded = shared.store.record_suggestion(draft).await?;
+    recorded.ok_or_else(|| crate::playbooks::not_found("/playbook", name))
 }
 
 /// The suggestions waiting for a person, newest first.

@@ -109,9 +109,9 @@ impl<'a> Walk<'a> {
         let done = match &at.work {
             BoxWork::Playbook { playbook } => {
                 let playbook = self.saved_playbook(at.id, playbook).await?;
-                self.playbook_box(&playbook, &input).await?
+                self.playbook_box(at.id, &playbook, &input).await?
             }
-            BoxWork::Wait => self.wait_box(&input).await?,
+            BoxWork::Wait => self.wait_box(at.id, &input).await?,
         };
         let answer = match done {
             Ok(answer) => answer,
@@ -139,9 +139,9 @@ impl<'a> Walk<'a> {
         Ok(now.unwrap_or_else(|| playbook.to_owned()))
     }
 
-    /// Runs `playbook` on `input` as a run of its own, recorded as a step of this run, and
-    /// answers with its last step's answer. Its failure fails this run.
-    async fn playbook_box(&self, playbook: &str, input: &str) -> Result<Step, StateError> {
+    /// Runs `playbook` on `input` as a run of its own, recorded as box `at`'s step of this run,
+    /// and answers with its last step's answer. Its failure fails this run.
+    async fn playbook_box(&self, at: u32, playbook: &str, input: &str) -> Result<Step, StateError> {
         let Driver { shared, id, .. } = self.driver;
         let step = StepSpec {
             name: playbook.to_owned(),
@@ -151,7 +151,7 @@ impl<'a> Walk<'a> {
             playbook: Some(playbook.to_owned()),
             automatic: self.plan.automatic,
         };
-        let position = shared.store.add_step(id, step).await?;
+        let position = shared.store.add_step(id, at, step).await?;
         shared.store.begin_step(id, position, StepStatus::Running).await?;
         shared.engine.announce(id);
         let (status, output, error, next) = match self.box_run(position, playbook, input).await? {
@@ -206,7 +206,7 @@ impl<'a> Walk<'a> {
         let params = RunPlaybookParams {
             playbook: playbook.to_owned(),
             play: None,
-            input: input.to_owned(),
+            input: self.handoff(input),
             max_turns: setup.max_turns,
             workspace: setup.workspace,
             automatic: if self.plan.automatic { plays.collect() } else { Vec::new() },
@@ -227,9 +227,23 @@ impl<'a> Walk<'a> {
         Ok(Ok(run.id))
     }
 
-    /// Waits for a person's OK, recorded as a step of this run, and passes `input` on. A
-    /// rejection fails the run.
-    async fn wait_box(&self, input: &str) -> Result<Step, StateError> {
+    /// What a box's run works on: the workflow's name and task, then `input`, what the box
+    /// before handed on, when a box came before it.
+    fn handoff(&self, input: &str) -> String {
+        let WorkflowPlan { workflow, input: task, .. } = self.plan;
+        let place = format!("This is part of the workflow {}.", workflow.name);
+        if input == task {
+            format!("{place}\n\nThe task:\n{task}")
+        } else {
+            format!(
+                "{place}\n\nThe workflow's task:\n{task}\n\nWhat the box before handed on:\n{input}"
+            )
+        }
+    }
+
+    /// Waits for a person's OK, recorded as box `at`'s step of this run, and passes `input` on.
+    /// A rejection fails the run.
+    async fn wait_box(&self, at: u32, input: &str) -> Result<Step, StateError> {
         let step = StepSpec {
             name: WAIT_STEP.to_owned(),
             kind: StepKind::Approval,
@@ -238,7 +252,7 @@ impl<'a> Walk<'a> {
             playbook: None,
             automatic: self.plan.automatic,
         };
-        let position = self.driver.shared.store.add_step(self.driver.id, step.clone()).await?;
+        let position = self.driver.shared.store.add_step(self.driver.id, at, step.clone()).await?;
         let _asking = self.asking.lock().await;
         self.driver.approval_step(position, &step, input).await
     }

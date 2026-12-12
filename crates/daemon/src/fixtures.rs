@@ -90,7 +90,7 @@ pub(crate) fn playbook(name: &str, tools: &[&str], preauthorized: &[&str]) -> Pl
 }
 
 /// A playbook called `name` with a Play for each of `plays`, in order: a model Play told to
-/// "Do" its name, or a wait for approval.
+/// "Do" its name, a wait for approval, or a review of the run so far.
 pub(crate) fn spec(name: &str, plays: &[(&str, StepKind)]) -> PlaybookSpec {
     let play = |(play, kind): &(&str, StepKind)| match kind {
         StepKind::Model => PlaySpec {
@@ -102,6 +102,12 @@ pub(crate) fn spec(name: &str, plays: &[(&str, StepKind)]) -> PlaybookSpec {
         StepKind::Approval => PlaySpec {
             name: (*play).into(),
             kind: PlayKind::Approval,
+            instructions: String::new(),
+            automatic: false,
+        },
+        StepKind::Review => PlaySpec {
+            name: (*play).into(),
+            kind: PlayKind::Review,
             instructions: String::new(),
             automatic: false,
         },

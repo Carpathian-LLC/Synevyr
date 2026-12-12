@@ -1,6 +1,7 @@
-//! The commands the workspace switcher, the Overview and the Files screen call: make,
-//! list, rename and remove workspaces, list the files and folders in one, show, save, make,
-//! move and delete them, clear a workspace, and open its folder in the system's file manager.
+//! The commands the workspace switcher, the Overview, the Files screen and the Skills screen
+//! call: make, list, rename and remove workspaces, turn a skill off or on in one, list the files
+//! and folders in one, show, save, make, move and delete them, clear a workspace, and open its
+//! folder in the system's file manager.
 
 #[cfg(test)]
 mod tests;
@@ -10,8 +11,8 @@ use std::path::PathBuf;
 use synevyr_protocol::ErrorCode;
 use synevyr_protocol::methods::{
     CreateWorkspaceParams, MakeWorkspacePathParams, MoveWorkspacePathParams, RenameWorkspaceParams,
-    SaveWorkspaceFileParams, WorkspaceFileParams, WorkspaceFilesResult, WorkspaceInfo,
-    WorkspaceParams, WorkspacePath, WorkspaceText,
+    SaveWorkspaceFileParams, SwitchSkillParams, WorkspaceFileParams, WorkspaceFilesResult,
+    WorkspaceInfo, WorkspaceParams, WorkspacePath, WorkspaceText,
 };
 use tauri::{AppHandle, Runtime, State};
 
@@ -49,6 +50,16 @@ pub async fn remove_workspace(
     workspace: u64,
 ) -> Result<(), CommandError> {
     backend.remove_workspace(&WorkspaceParams { workspace }).await
+}
+
+#[tauri::command]
+pub async fn switch_skill(
+    backend: State<'_, Backend>,
+    name: String,
+    workspace: u64,
+    on: bool,
+) -> Result<(), CommandError> {
+    backend.switch_skill(&SwitchSkillParams { name, workspace, on }).await
 }
 
 #[tauri::command]

@@ -1,19 +1,22 @@
 //! The person's Carpathian account as the daemon holds it: the refresh token in the OS
-//! keychain, and the access token, account, levels and entitlements in memory. Nothing here
-//! reaches SQLite, a log line or a protocol reply but the account's name and email and the
-//! levels.
+//! keychain, and the access token, account, levels and entitlements in memory. The levels and
+//! entitlements are also kept in SQLite through [`kept`], so they outlast a restart. Nothing
+//! here reaches a log line or a protocol reply but the account's name and email and the
+//! levels, and no token reaches SQLite.
 
+pub mod kept;
 #[cfg(test)]
 pub(crate) mod tests;
 
 use std::sync::{Arc, Mutex};
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use synevyr_protocol::methods::{AccessResult, AccountInfo, AccountResult, ApplyParams, LevelInfo};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::access::{Decision, Ladder, Level, fresh};
+use crate::access::{Decision, Ladder, Level, fresh, trusted};
 use crate::carpathian::{Carpathian, CarpathianError, Content, Entitlements, SCOPE};
 use crate::context::lock;
 use crate::login::{Login, Session};
@@ -29,12 +32,24 @@ pub struct Account {
     known: Mutex<Known>,
 }
 
+/// The levels and entitlements Carpathian last confirmed, as kept on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Confirmed {
+    /// Every level, lowest rank first.
+    pub levels: Vec<Level>,
+    /// The account and its decisions.
+    pub entitlements: Entitlements,
+}
+
 /// Levels and entitlements, with when each was fetched.
 struct Known {
     ladder: Ladder,
     levels_fetched: Option<Instant>,
     entitlements: Option<Entitlements>,
     fetched: Option<Instant>,
+    /// When Carpathian last confirmed the entitlements, by the wall clock, so they outlast a
+    /// restart and hold through [`OFFLINE_GRACE`](crate::access::OFFLINE_GRACE) offline.
+    confirmed: Option<Timestamp>,
     /// The revision of the content last kept, sent back so Carpathian answers 304 while
     /// nothing changed.
     revision: Option<String>,
@@ -50,6 +65,7 @@ impl Account {
             levels_fetched: None,
             entitlements: None,
             fetched: None,
+            confirmed: None,
             revision: None,
         };
         Self { login: Login::new(carpathian, secrets, REFRESH, SCOPE), known: Mutex::new(known) }
@@ -141,7 +157,8 @@ impl Account {
         }
         let known = lock(&self.known);
         let levels = known.ladder.infos(decisions(&known), Timestamp::now());
-        Ok(AccessResult { signed_in, stale, levels })
+        let closes_at = known.confirmed.filter(|_| stale).map(crate::access::closes_at);
+        Ok(AccessResult { signed_in, stale, levels, closes_at })
     }
 
     /// Sends `application`, already checked, and returns the level with its new status.
@@ -177,9 +194,9 @@ impl Account {
     /// Whether the person may see and use a playbook, skill or tool in `category`, sent by
     /// Carpathian for the level `level` names or saved on this computer when `level` is `None`.
     /// It answers from what the daemon holds, never fetching. Something that needs a level
-    /// beyond the open ones is admitted only while Carpathian confirmed it within
-    /// [`ENTITLEMENT_MAX_AGE`](crate::access::ENTITLEMENT_MAX_AGE), so it's hidden while
-    /// Carpathian can't be reached.
+    /// beyond the open ones is admitted while Carpathian confirmed it within
+    /// [`OFFLINE_GRACE`](crate::access::OFFLINE_GRACE), so being offline hides nothing until
+    /// that runs out.
     #[must_use]
     pub fn admitted(&self, category: &str, level: Option<&str>) -> bool {
         let known = lock(&self.known);
@@ -189,13 +206,15 @@ impl Account {
             Needs::Levels(levels) => {
                 let now = Timestamp::now();
                 let held = |level: &&Level| known.ladder.grants(decisions(&known), level, now);
-                fresh(known.fetched, Instant::now()) && levels.iter().all(held)
+                trusted(known.confirmed, now) && levels.iter().all(held)
             }
         }
     }
 
     /// Like [`Account::admitted`], but asks Carpathian first when something gated is judged
-    /// on entitlements older than the maximum age. Something open never waits on Carpathian.
+    /// on entitlements past [`OFFLINE_GRACE`](crate::access::OFFLINE_GRACE), or none. Within
+    /// it, the answer comes from memory and the background refresh asks Carpathian. Something
+    /// open never waits on Carpathian.
     ///
     /// # Errors
     ///
@@ -210,9 +229,9 @@ impl Account {
             let known = lock(&self.known);
             matches!(needs(&known.ladder, category, level), Needs::Levels(_))
         };
-        if gated && !self.entitlements_fresh() {
+        if gated && !self.entitlements_trusted() {
             let mut session = self.login.session().await;
-            if !self.entitlements_fresh() {
+            if !self.entitlements_trusted() {
                 match self.fetch(&mut session).await {
                     Ok(_) | Err(CarpathianError::SignedOut) => {}
                     Err(error) => return Err(error),
@@ -258,7 +277,49 @@ impl Account {
         let mut known = lock(&self.known);
         known.entitlements = Some(entitlements.clone());
         known.fetched = Some(Instant::now());
+        known.confirmed = Some(Timestamp::now());
         Ok(entitlements)
+    }
+
+    /// Asks Carpathian for the entitlements again when they're older than the maximum age and
+    /// a sign-in is kept, and drops them when no sign-in is kept. A failure to reach
+    /// Carpathian keeps what's held.
+    pub async fn refresh(&self) {
+        match self.signed_in().await {
+            Ok(false) => {
+                self.forget();
+                return;
+            }
+            Ok(true) if !self.entitlements_fresh() => {}
+            Ok(true) | Err(_) => return,
+        }
+        let mut session = self.login.session().await;
+        if let Err(error) = self.fetch(&mut session).await {
+            tracing::info!(%error, "Carpathian couldn't confirm the access levels");
+        }
+    }
+
+    /// The levels and entitlements held and when Carpathian confirmed them, to keep on disk,
+    /// or `None` when no entitlements are held.
+    #[must_use]
+    pub fn confirmed(&self) -> Option<(Confirmed, Timestamp)> {
+        let known = lock(&self.known);
+        let levels = known.ladder.levels().to_vec();
+        let held =
+            known.entitlements.clone().map(|entitlements| Confirmed { levels, entitlements });
+        held.zip(known.confirmed)
+    }
+
+    /// Takes back what Carpathian confirmed at `confirmed`, as kept on disk before a restart.
+    /// It counts as old, so the next check asks Carpathian. A ladder that no longer checks
+    /// out leaves the one held.
+    pub fn restore(&self, kept: Confirmed, confirmed: Timestamp) {
+        let mut known = lock(&self.known);
+        if let Ok(ladder) = Ladder::checked(kept.levels) {
+            known.ladder = ladder;
+        }
+        known.entitlements = Some(kept.entitlements);
+        known.confirmed = Some(confirmed);
     }
 
     /// Runs `call` through [`Login::authorized`], dropping the account and entitlements held
@@ -284,6 +345,7 @@ impl Account {
         let mut known = lock(&self.known);
         known.entitlements = None;
         known.fetched = None;
+        known.confirmed = None;
         known.revision = None;
     }
 
@@ -297,6 +359,11 @@ impl Account {
     /// Whether the entitlements held are younger than the maximum age.
     fn entitlements_fresh(&self) -> bool {
         fresh(lock(&self.known).fetched, Instant::now())
+    }
+
+    /// Whether the entitlements held are within the offline grace.
+    fn entitlements_trusted(&self) -> bool {
+        trusted(lock(&self.known).confirmed, Timestamp::now())
     }
 }
 

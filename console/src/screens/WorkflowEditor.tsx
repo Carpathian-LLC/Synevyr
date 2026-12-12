@@ -20,14 +20,13 @@ import { Notice } from "../components/Notice";
 import { Opened } from "../components/Opened";
 import { Page } from "../components/Page";
 import { WorkflowCanvas } from "../components/WorkflowCanvas";
+import { WorkflowLauncher } from "../components/WorkflowLauncher";
 import { createFormFailure } from "../failure";
 import { useNav } from "../nav";
 import { type Chosen, type WorkflowDraft, arrowAt, ruleFields, withoutArrow } from "../workflow";
-import { useWorkspaces } from "../workspace";
+import { inWorkspace, useWorkspaces } from "../workspace";
 
 const FIELDS = ["/name", "/description"];
-const NONSTOP = "Every box runs automatically. You Decide takes the first arrow that matches.";
-
 export interface WorkflowEditorProps {
   name: string | null;
 }
@@ -150,22 +149,16 @@ function Editor(props: EditorProps) {
       }
     >
       <Show when={failure.banner()}>{(message) => <Notice kind="error">{message()}</Notice>}</Show>
-      <Show when={original && launching()}>
-        <Launcher
-          title={`Run ${original?.name ?? ""}`}
-          detail="The first box works on what you give it here."
-          nonstop={NONSTOP}
-          start={(input, maxTurns, _workspace, automatic) =>
-            api.runWorkflow({
-              workspace,
-              workflow: original?.name ?? "",
-              input,
-              max_turns: maxTurns,
-              ...(automatic.all ? { automatic: true } : {}),
-            })
-          }
-          onClose={() => setLaunching(false)}
-        />
+      <Show when={launching() ? original : undefined}>
+        {(spec) => (
+          <Launcher
+            title={`Run ${spec().name}`}
+            detail="The first box works on what you give it here."
+            onClose={() => setLaunching(false)}
+          >
+            <WorkflowLauncher workspace={workspace} workflow={spec()} />
+          </Launcher>
+        )}
       </Show>
       <Card>
         <div class="form-pair">
@@ -186,7 +179,7 @@ function Editor(props: EditorProps) {
       <WorkflowCanvas
         draft={draft}
         setDraft={setDraft}
-        playbooks={api.loaded(playbooks) ?? []}
+        playbooks={inWorkspace(api.loaded(playbooks), workspace)}
         chosen={chosen()}
         onChoose={setChosen}
       />

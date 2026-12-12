@@ -1,5 +1,6 @@
 //! Playbook suggestions waiting for a person: what a model proposed to change in a playbook's
-//! description, instructions or skills, and the playbook as the model saw it. Nothing here
+//! description, instructions, skills or Plays' instructions, and the playbook as the model saw
+//! it. Nothing here
 //! touches a playbook's tools, pre-authorizations or model, and nothing changes a playbook
 //! until a person keeps a suggestion.
 
@@ -7,7 +8,9 @@
 mod tests;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use synevyr_protocol::methods::{PlaybookChange, PlaybookInfo, PlaybookText, SuggestionInfo};
+use synevyr_protocol::methods::{
+    PlayKind, PlayText, PlaybookChange, PlaybookInfo, PlaybookText, SuggestionInfo,
+};
 
 use super::columns::{key, now, unsigned};
 use super::playbooks::playbook_info;
@@ -41,6 +44,26 @@ pub(super) const MIGRATION: &str = "
         skill      TEXT NOT NULL,
         PRIMARY KEY (suggestion, side, position)
     ) STRICT;
+";
+
+/// The Plays on either side of each suggestion: the model and review Plays' instructions as
+/// the model saw them, and the new instructions it suggests for some of them. A suggestion made
+/// before this takes its playbook's Plays as it stands now, since a save since would have made it
+/// stale anyway.
+pub(super) const PLAYS_MIGRATION: &str = "
+    -- A Play's instructions as the model saw them ('was'), or as it suggests them ('new').
+    CREATE TABLE suggestion_plays (
+        suggestion   INTEGER NOT NULL REFERENCES suggestions(id) ON DELETE CASCADE,
+        side         TEXT NOT NULL CHECK (side IN ('was', 'new')),
+        position     INTEGER NOT NULL CHECK (position >= 0),
+        play         TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        PRIMARY KEY (suggestion, side, position)
+    ) STRICT;
+    INSERT INTO suggestion_plays (suggestion, side, position, play, instructions)
+        SELECT s.id, 'was', p.position, p.name, p.instructions
+        FROM suggestions s JOIN plays p ON p.playbook = s.playbook
+        WHERE p.kind <> 'approval';
 ";
 
 /// A suggestion a model made, before the store numbers it.
@@ -175,10 +198,17 @@ impl Store {
 #[must_use]
 pub fn editable_text(playbook: &PlaybookInfo) -> PlaybookText {
     let spec = &playbook.playbook;
+    let plays = spec.plays.iter().filter(|play| play.kind != PlayKind::Approval);
     PlaybookText {
         description: spec.description.clone(),
         instructions: spec.instructions.clone(),
         skills: spec.skills.clone(),
+        plays: plays
+            .map(|play| PlayText {
+                name: play.name.clone(),
+                instructions: play.instructions.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -207,7 +237,25 @@ fn insert_suggestion(
     let id = transaction.last_insert_rowid();
     write_skills(transaction, id, "was", &draft.was.skills)?;
     write_skills(transaction, id, "new", change.skills.as_deref().unwrap_or_default())?;
+    write_plays(transaction, id, "was", &draft.was.plays)?;
+    write_plays(transaction, id, "new", &change.plays)?;
     Ok(id)
+}
+
+fn write_plays(
+    transaction: &Transaction<'_>,
+    id: i64,
+    side: &str,
+    plays: &[PlayText],
+) -> Result<(), rusqlite::Error> {
+    for (position, play) in (0_i64..).zip(plays) {
+        transaction.execute(
+            "INSERT INTO suggestion_plays (suggestion, side, position, play, instructions)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, side, position, play.name, play.instructions],
+        )?;
+    }
+    Ok(())
 }
 
 fn write_skills(
@@ -240,6 +288,12 @@ fn apply(
     if let Some(skills) = &change.skills {
         super::skills::include(transaction, &suggestion.playbook, skills)?;
     }
+    for play in &change.plays {
+        transaction.execute(
+            "UPDATE plays SET instructions = ?3 WHERE playbook = ?1 AND name = ?2",
+            params![suggestion.playbook, play.name, play.instructions],
+        )?;
+    }
     playbook_info(transaction, &suggestion.playbook)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
 }
 
@@ -264,6 +318,8 @@ fn suggestion_of(
     if new_skills {
         info.change.skills = Some(skills_of(connection, id, "new")?);
     }
+    info.was.plays = plays_of(connection, id, "was")?;
+    info.change.plays = plays_of(connection, id, "new")?;
     Ok(Some((info, saved_at)))
 }
 
@@ -279,11 +335,13 @@ fn suggestion_row(id: i64, row: &Row<'_>) -> Result<(SuggestionInfo, u64, bool),
             description: row.get(3)?,
             instructions: row.get(4)?,
             skills: Vec::new(),
+            plays: Vec::new(),
         },
         change: PlaybookChange {
             description: row.get(6)?,
             instructions: row.get(7)?,
             skills: None,
+            plays: Vec::new(),
         },
         created_at: unsigned(row.get(9)?),
     };
@@ -297,5 +355,21 @@ fn skills_of(connection: &Connection, id: i64, side: &str) -> Result<Vec<String>
              ORDER BY position",
         )?
         .query_map(params![id, side], |row| row.get(0))?
+        .collect()
+}
+
+fn plays_of(
+    connection: &Connection,
+    id: i64,
+    side: &str,
+) -> Result<Vec<PlayText>, rusqlite::Error> {
+    connection
+        .prepare(
+            "SELECT play, instructions FROM suggestion_plays WHERE suggestion = ?1 AND side = ?2
+             ORDER BY position",
+        )?
+        .query_map(params![id, side], |row| {
+            Ok(PlayText { name: row.get(0)?, instructions: row.get(1)? })
+        })?
         .collect()
 }

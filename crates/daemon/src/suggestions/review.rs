@@ -1,6 +1,7 @@
 //! What a model reviewing a playbook is asked, and how its reply is read. The reply may
-//! change the description, the instructions and the skills only: any other part it names,
-//! such as tools, pre-authorizations, grades or the model, makes it no suggestion at all.
+//! change the description, the instructions, the skills and the instructions of the Plays
+//! already there only: any other part it names, such as tools, pre-authorizations, grades, the
+//! model or a Play it doesn't have, makes it no suggestion at all.
 
 #[cfg(test)]
 mod tests;
@@ -9,7 +10,7 @@ use std::fmt::Write as _;
 
 use serde::Deserialize;
 use synevyr_protocol::methods::{
-    ChatMessage, GoalVerdict, PlaybookChange, PlaybookText, Role, RunInfo, RunStepInfo,
+    ChatMessage, GoalVerdict, PlayText, PlaybookChange, PlaybookText, Role, RunInfo, RunStepInfo,
 };
 
 use crate::cut::cap_chars;
@@ -18,12 +19,14 @@ use crate::cut::cap_chars;
 const REVIEWER: &str = "You review a playbook: the instructions a model follows in a chat or a \
      Play. Suggest changes that would help the model do the work better, from the \
      playbook and, when one is given, the record of a run that used it. You may change only the \
-     description, the instructions, and which of the saved skills it includes. You can't change \
-     its tools, which tools run without asking, any grade, or its model, so never suggest that. \
-     Answer with one JSON object and nothing else: {\"reason\": string, \"description\": string, \
-     \"instructions\": string, \"skills\": [string]}. Leave out each part you would keep as it \
-     is. Each skill must be one of the saved skills listed. The reason says what you would change \
-     and why, in two or three sentences.";
+     description, the instructions, which of the saved skills it includes, and the instructions \
+     of its Plays. You can't change its tools, which tools run without asking, any grade, its \
+     model, or which Plays it has, so never suggest that. Answer with one JSON object and nothing \
+     else: {\"reason\": string, \"description\": string, \"instructions\": string, \
+     \"skills\": [string], \"plays\": [{\"name\": string, \"instructions\": string}]}. Leave out \
+     each part you would keep as it is, and each Play you would keep. Each skill must be one of \
+     the saved skills listed, and each Play one of the Plays listed, by its name. The reason says \
+     what you would change and why, in two or three sentences.";
 /// How many characters of any one text from the run, such as an output or a call's result,
 /// the model reads.
 const MAX_RECORD_CHARS: usize = 2_000;
@@ -43,6 +46,8 @@ struct Written {
     instructions: Option<String>,
     #[serde(default)]
     skills: Option<Vec<String>>,
+    #[serde(default)]
+    plays: Vec<PlayText>,
 }
 
 /// The playbook to review, as the model reads it.
@@ -53,8 +58,10 @@ pub struct Reviewed<'a> {
     pub text: &'a PlaybookText,
     /// Every saved skill, by name.
     pub saved_skills: &'a [String],
-    /// A finished run that used it, if the person picked one.
+    /// A run that used it: a finished one the person picked, or the run a review step is in.
     pub run: Option<&'a RunInfo>,
+    /// What the person asked the review to look at. Empty when they didn't say.
+    pub focus: &'a str,
 }
 
 /// The messages that ask a model to review `reviewed`.
@@ -73,8 +80,13 @@ pub fn review_request(reviewed: &Reviewed<'_>) -> Vec<ChatMessage> {
         skills(&text.skills),
         skills(reviewed.saved_skills),
     );
+    write_plays(&mut asked, &text.plays);
     if let Some(run) = reviewed.run {
         write_run(&mut asked, run);
+    }
+    let focus = reviewed.focus.trim();
+    if !focus.is_empty() {
+        let _ = write!(asked, "\nWhat the person wants you to look at:\n{focus}\n");
     }
     let said = |role, content: String| ChatMessage { role, content, echo: None };
     vec![said(Role::System, REVIEWER.to_owned()), said(Role::User, asked)]
@@ -98,18 +110,52 @@ pub fn suggestion(reply: &str, was: &PlaybookText) -> Result<(PlaybookChange, St
         description: changed(written.description, &was.description),
         instructions: changed(written.instructions, &was.instructions),
         skills,
+        plays: changed_plays(written.plays, &was.plays)?,
     };
     Ok((change, reason))
 }
 
+/// The Plays in `written` whose instructions differ from `was`, each once. Fails with why when
+/// one names a Play `was` doesn't hold, such as an approval or one the model made up.
+fn changed_plays(written: Vec<PlayText>, was: &[PlayText]) -> Result<Vec<PlayText>, String> {
+    let mut plays: Vec<PlayText> = Vec::new();
+    for play in written {
+        let Some(old) = was.iter().find(|old| old.name == play.name) else {
+            return Err(format!("it names no Play called {}", play.name));
+        };
+        let new = play.instructions.trim();
+        if new.is_empty() || new == old.instructions.trim() {
+            continue;
+        }
+        plays.retain(|kept| kept.name != play.name);
+        plays.push(PlayText { name: play.name, instructions: new.to_owned() });
+    }
+    Ok(plays)
+}
+
+/// The playbook's model and review Plays, in order, with their instructions.
+fn write_plays(asked: &mut String, plays: &[PlayText]) {
+    if plays.is_empty() {
+        return;
+    }
+    let _ = write!(asked, "\nPlays, in order:\n");
+    for (number, play) in (1_u32..).zip(plays) {
+        let _ = write!(asked, "{number}. {}:\n{}\n", play.name, capped(&play.instructions));
+    }
+}
+
 fn write_run(asked: &mut String, run: &RunInfo) {
     let summary = &run.summary;
+    let state = if summary.finished_at.is_some() {
+        format!("which ended {:?}", summary.status)
+    } else {
+        "which is still going".to_owned()
+    };
     let _ = write!(
         asked,
-        "\nRun {} of the playbook {}, which ended {:?}.\nIts input:\n{}\n",
+        "\nRun {} of the playbook {}, {state}.\nIts input:\n{}\n",
         summary.id,
         summary.playbook,
-        summary.status,
         capped(&run.input),
     );
     if let Some(error) = &summary.error {

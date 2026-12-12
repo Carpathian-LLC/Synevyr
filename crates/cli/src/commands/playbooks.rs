@@ -134,6 +134,7 @@ fn play_line(play: &PlaySpec) -> String {
         (PlayKind::Model | PlayKind::Approval, true) => " (runs automatically)",
         (PlayKind::Approval, false) => " (waits for your OK)",
         (PlayKind::Model, false) => "",
+        (PlayKind::Review, _) => " (reviews the run)",
     };
     format!("{}{how}", play.name)
 }

@@ -55,6 +55,7 @@ fn workspace_info_writes_every_field() {
         files: 2,
         bytes: 30,
         more: false,
+        skills_off: Vec::new(),
     };
     let value = serde_json::to_value(&info).unwrap();
     let expected = json!({
@@ -63,6 +64,20 @@ fn workspace_info_writes_every_field() {
     });
     assert_eq!(value, expected);
     assert_eq!(serde_json::from_value::<WorkspaceInfo>(value).unwrap(), info);
+}
+
+/// A workspace with skills off names them, and one from a daemon before 2.11 has none.
+#[test]
+fn workspace_info_names_its_skills_off_only_when_it_has_some() {
+    let wire = json!({
+        "id": 4, "name": "Site", "description": "", "folder": "/w/4", "files": 0, "bytes": 0,
+        "more": false
+    });
+    let mut info: WorkspaceInfo = serde_json::from_value(wire).unwrap();
+    assert!(info.skills_off.is_empty());
+    info.skills_off = vec!["Plain language".into()];
+    let value = serde_json::to_value(&info).unwrap();
+    assert_eq!(value["skills_off"], json!(["Plain language"]));
 }
 
 #[test]

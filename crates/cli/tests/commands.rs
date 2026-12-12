@@ -290,16 +290,24 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
     let output = stdout(&run(synevyr(daemon.home(), &["tool", "list"])).await);
     let rows: Vec<Vec<&str>> = output.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(
-        rows[..26],
+        rows[..34],
         [
             ["TOOL", "GRADE", "FLOOR", "AUTO"],
             ["code.run", "G1", "G1", "off"],
             ["command.run", "G2", "G2", "off"],
             ["math.calculate", "G0", "G0", "off"],
+            ["memory.edit", "G1", "G1", "off"],
+            ["memory.save", "G1", "G1", "off"],
             ["memory.search", "G0", "G0", "off"],
             ["memory.suggest", "G1", "G1", "off"],
+            ["playbook.create", "G1", "G1", "off"],
+            ["playbook.edit", "G1", "G1", "off"],
+            ["playbook.list", "G0", "G0", "off"],
+            ["playbook.read", "G0", "G0", "off"],
+            ["runs.list", "G0", "G0", "off"],
             ["runs.read_output", "G0", "G0", "off"],
             ["skill.create", "G1", "G1", "off"],
+            ["skill.edit", "G1", "G1", "off"],
             ["skill.list", "G0", "G0", "off"],
             ["skill.read", "G0", "G0", "off"],
             ["text.decode", "G0", "G0", "off"],
@@ -321,7 +329,7 @@ async fn tool_list_names_every_tool_with_its_grade_floor_and_auto() {
         ]
     );
     assert_eq!(
-        output.lines().nth(26),
+        output.lines().nth(34),
         Some("Calls at G2 and G3 wait for you to approve them, unless the tool is on Auto.")
     );
 }
@@ -747,6 +755,29 @@ async fn playbook_save_with_plays_then_show_lists_them_in_order_with_how_each_ru
     let expected =
         vec!["Plays", "Read ports, Wait for my OK (waits for your OK), Fuzz (runs automatically)"];
     assert_eq!(plays, Some(expected), "{}", stderr(&shown));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn playbook_save_with_a_review_play_then_show_marks_it_as_a_review() {
+    let daemon = TestDaemon::start().await.unwrap();
+    let args = [
+        "playbook",
+        "save",
+        "--name",
+        "A",
+        "--instructions",
+        "Work.",
+        "--play",
+        "model:Sum:Add the numbers.",
+        "--play",
+        "review:Look back:Check the sums.",
+    ];
+    let saved = run(synevyr(daemon.home(), &args)).await;
+    assert!(saved.status.success(), "{}", stderr(&saved));
+    let shown = run(synevyr(daemon.home(), &["playbook", "show", "A"])).await;
+    let shown_text = stdout(&shown);
+    let plays = shown_text.lines().find(|line| line.starts_with("Plays")).map(cells);
+    assert_eq!(plays, Some(vec!["Plays", "Sum, Look back (reviews the run)"]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
